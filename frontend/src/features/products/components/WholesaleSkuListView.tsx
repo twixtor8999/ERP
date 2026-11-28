@@ -23,13 +23,15 @@ export function WholesaleSkuListView() {
         res.data.forEach((p: any, idx: number) => {
           const v = Array.isArray(p.variants) && p.variants.length > 0 ? p.variants[0] : null;
           const stock = Number(v?.stock_on_hand ?? p.stock_on_hand ?? 0);
+          const rawGst = Number(p.tax_rate ?? 5);
+          const gst = rawGst > 100 ? rawGst / 100 : rawGst;
           mapped.push({
             id: Number(String(p.id).replace(/\D/g, "").slice(0, 12)) || idx + 1,
             name: p.display_name || p.name,
             code: v?.sku || p.code || `SKU-${idx + 1}`,
             category: p.category || "General",
             hsn: p.hsn_code || "",
-            gst: Number(p.tax_rate ?? 5),
+            gst,
             cost: Number(v?.cost_price ?? p.cost_price ?? 0),
             price: Number(v?.selling_price ?? p.selling_price ?? 0),
             mrp: Number(v?.mrp ?? p.mrp ?? 0),
@@ -160,8 +162,7 @@ export function WholesaleSkuListView() {
         "Status",
         "GRN Price (incl. GST)",
         "Selling Price (incl. GST)",
-        "Margin per unit",
-        "Margin %",
+        "Margin (₹ / unit)",
         "HSN",
         "GST %",
         "Current Stock",
@@ -169,7 +170,6 @@ export function WholesaleSkuListView() {
       ],
       ...filteredSkus.map((s) => {
         const margin = s.price - s.cost;
-        const marginPc = s.price > 0 ? ((margin / s.price) * 100).toFixed(1) + "%" : "0%";
         return [
           s.name,
           s.category,
@@ -177,7 +177,6 @@ export function WholesaleSkuListView() {
           s.cost,
           s.price,
           margin.toFixed(2),
-          marginPc,
           s.hsn,
           s.gst + "%",
           s.stock,
@@ -356,8 +355,8 @@ export function WholesaleSkuListView() {
       <div>
         <h1 className="text-xl sm:text-2xl font-bold text-[#0f2d59]">SKU List</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          All items, A to Z. GRN price and selling price both include GST. Margin % = (selling price − GRN
-          price) ÷ selling price. GST % and HSN as per your SKU file.
+          All items, A to Z. GRN price and selling price both include GST. Margin = selling price − GRN
+          price. GST % and HSN as per your SKU file.
         </p>
       </div>
 
@@ -447,9 +446,8 @@ export function WholesaleSkuListView() {
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Min</th>
                 <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-right">
                   Margin
-                  <div className="text-[9px] font-normal">per unit</div>
+                  <div className="text-[9px] font-normal">per unit (₹)</div>
                 </th>
-                <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-right">Margin %</th>
                 <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-center">Incentive ₹ / unit</th>
                 <th className="py-2.5 px-2.5 text-center w-20">Action</th>
               </tr>
@@ -457,14 +455,13 @@ export function WholesaleSkuListView() {
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="py-10 text-center text-slate-400">
+                  <td colSpan={12} className="py-10 text-center text-slate-400">
                     No SKUs found.
                   </td>
                 </tr>
               ) : (
                 filteredSkus.map((s) => {
                   const margin = s.price - s.cost;
-                  const marginPc = s.price > 0 ? (margin / s.price) * 100 : 0;
                   const isActive = s.status === "Active";
 
                   return (
@@ -517,17 +514,10 @@ export function WholesaleSkuListView() {
                       </td>
                       <td
                         className={`py-2 px-2.5 border-r border-slate-100 text-right font-mono font-semibold ${
-                          margin <= 0 ? "text-rose-600" : "text-slate-800"
+                          margin <= 0 ? "text-rose-600" : "text-emerald-700"
                         }`}
                       >
                         {Number(margin.toFixed(2)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                      </td>
-                      <td
-                        className={`py-2 px-2.5 border-r border-slate-100 text-right font-bold ${
-                          marginPc <= 0 ? "text-rose-600" : "text-emerald-700"
-                        }`}
-                      >
-                        {marginPc.toFixed(1)}%
                       </td>
                       <td className="py-2 px-2.5 border-r border-slate-100 text-center">
                         <input
