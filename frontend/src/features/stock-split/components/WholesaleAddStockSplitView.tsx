@@ -21,6 +21,20 @@ interface SplitItemRow {
   inQty: string;
 }
 
+// Legacy AISB v5 NXSZ unit pattern to extract base family name (e.g. "Fried Gram Fine 30Kg Bag" -> "fried gram fine")
+const NXSZ_REGEX = /\(?\b\d+(?:[.\/]\d+)?\s*(?:kgs?|kilo(?:gram)?s?|gms?|grams?|g|gr|ltrs?|litres?|liters?|l|ml|pcs?|pkts?|nos?)\b\)?|\(?\b(?:half|quarter)\s*kg\b\)?/gi;
+
+export function getProductBaseFamily(name: string): string {
+  if (!name) return '';
+  return String(name)
+    .toLowerCase()
+    .replace(NXSZ_REGEX, ' ')
+    .replace(/\b(?:x|\*)\s*\d+\b/g, ' ')
+    .replace(/[^a-z0-9\u0C80-\u0CFF\u0900-\u097F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 interface SearchableItemDropdownProps {
   options: SplitSkuOption[];
   value: string;
@@ -430,6 +444,17 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                     outQtyNum > 0 && totalInQty > 0
                       ? ((outQtyNum * parentSku.cost) / totalInQty).toFixed(2)
                       : 'auto';
+
+                  // Variation Matching: Filter only sister items sharing the same parent product family
+                  const parentBaseFamily = getProductBaseFamily(parentSku.name);
+                  const matchingVariations = skuOptions.filter((s) => {
+                    if (String(s.id) === String(parentSku.id)) return false;
+                    const childBase = getProductBaseFamily(s.name);
+                    return Boolean(parentBaseFamily && childBase && (childBase === parentBaseFamily || childBase.includes(parentBaseFamily) || parentBaseFamily.includes(childBase)));
+                  });
+
+                  // If matching variations exist, restrict to them; otherwise fall back to remaining items
+                  const selectableChildOptions = matchingVariations.length > 0 ? matchingVariations : skuOptions.filter((s) => String(s.id) !== String(parentSku.id));
                   return (
                     <div
                       key={row.uid}
@@ -451,7 +476,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                             Converted Item <span className="text-rose-500">*</span>
                           </label>
                           <SearchableItemDropdown
-                            options={skuOptions.filter((s) => String(s.id) !== String(parentSku.id))}
+                            options={selectableChildOptions}
                             value={row.childId}
                             onChange={(id) => {
                               const picked = skuOptions.find((s) => String(s.id) === id);
