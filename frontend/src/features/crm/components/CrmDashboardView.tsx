@@ -13,9 +13,9 @@ export function CrmDashboardView() {
 
   const todayIso = getIstDateString();
 
-  const [fromDate, setFromDate] = useState("2026-11-20");
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFrom, setAppliedFrom] = useState("2026-11-20");
+  const [appliedFrom, setAppliedFrom] = useState(todayIso);
   const [appliedTo, setAppliedTo] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
   const [revision, setRevision] = useState(0);
@@ -42,10 +42,9 @@ export function CrmDashboardView() {
     return getStaffMetricsInDateRange(appliedFrom, appliedTo);
   }, [appliedFrom, appliedTo, revision]);
 
-  // Telecallers who either placed orders or are active team telecallers
+  // Telecallers who placed orders in the selected range
   const activeStaff = useMemo(() => {
-    const withOrders = staff.filter((s) => s.ordersCount > 0);
-    return withOrders.length > 0 ? withOrders : staff.slice(0, 3);
+    return staff.filter((s) => s.ordersCount > 0);
   }, [staff]);
 
   const totalSales = useMemo(() => {

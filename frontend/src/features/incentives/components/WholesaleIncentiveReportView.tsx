@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -6,19 +6,19 @@ import {
 } from 'lucide-react';
 import {
   TargetStatusRow,
-  getStoredStatusRows,
   getStoredSkuTargets,
 } from '../data/mockIncentives';
 import { toast } from 'sonner';
 import { getOrdersInDateRange } from '@/features/crm/data/mockCrmReports';
 import { getIstDateString } from '@/lib/utilities/istTime';
+import { fetchIncentives, type ApiIncentive } from '@/lib/api/apiService';
 
 interface Props {
   onBack?: () => void;
 }
 
 export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
-  const [initialRows] = useState<TargetStatusRow[]>(() => getStoredStatusRows());
+  const [apiIncentives, setApiIncentives] = useState<ApiIncentive[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState('');
 
@@ -27,15 +27,36 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
   const [fromDate, setFromDate] = useState(() => today);
   const [toDate, setToDate] = useState(() => today);
 
-  // Compute live incentive rows based on actual orders placed in the selected date range
+  useEffect(() => {
+    fetchIncentives(fromDate.slice(0, 7))
+      .then((list) => {
+        if (Array.isArray(list)) setApiIncentives(list);
+      })
+      .catch(() => {});
+  }, [fromDate]);
+
+  // Compute live incentive rows based on actual orders placed in the selected date range or API incentives
   const rows = useMemo((): TargetStatusRow[] => {
     try {
       const orders = getOrdersInDateRange(fromDate, toDate).filter((o) => o.status !== "cancelled");
       const skuTargets = getStoredSkuTargets().filter((s) => s.isActive && s.inc > 0);
 
-      // If user is reviewing an earlier period where there are no dynamic orders, use baseline status rows
       if (orders.length === 0) {
-        return initialRows;
+        if (apiIncentives.length > 0) {
+          return apiIncentives.map((inc, idx) => ({
+            id: Number(inc.id) || idx + 1,
+            staff: inc.employee_name || 'Staff',
+            type: 'SKU Incentive',
+            targetName: (inc as any).notes || inc.month || 'Incentive',
+            targetQty: 0,
+            achievedQty: 0,
+            targetAmt: 0,
+            achievedAmt: Number(inc.amount) || 0,
+            earned: Number(inc.amount) || 0,
+            status: inc.status === 'paid' ? 'Paid' : 'Earned',
+          })) as unknown as TargetStatusRow[];
+        }
+        return [];
       }
 
       const generatedRows: TargetStatusRow[] = [];
@@ -108,11 +129,11 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
         });
       }
 
-      return generatedRows.length > 0 ? generatedRows : initialRows;
+      return generatedRows;
     } catch {
-      return initialRows;
+      return [];
     }
-  }, [fromDate, toDate, initialRows]);
+  }, [fromDate, toDate, apiIncentives]);
 
   // Unique employees
   const employeesList = useMemo(() => {

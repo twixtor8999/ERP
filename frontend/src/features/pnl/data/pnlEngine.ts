@@ -8,7 +8,6 @@ import {
   VehicleProfitRow,
 } from '../types';
 import {
-  PNL_ORDERS,
   PNL_SKUS,
   PNL_VEHICLES,
   PNL_TRIPS,
@@ -51,10 +50,10 @@ function normalizeDateStr(d: string): string {
   return d;
 }
 
-// Get all orders by combining PNL_ORDERS with live CRM orders
+// Get all orders from live CRM orders (no static mock order injection)
 export function getAllMergedPnlOrders(): PnlOrder[] {
-  const merged: PnlOrder[] = [...PNL_ORDERS];
-  const existingOrderNos = new Set(merged.map((o) => o.no.toLowerCase()));
+  const merged: PnlOrder[] = [];
+  const existingOrderNos = new Set<string>();
 
   try {
     const liveCrmOrders = getAllCrmOrders();

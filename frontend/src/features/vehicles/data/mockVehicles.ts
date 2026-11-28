@@ -485,13 +485,11 @@ const DIESEL_KEY = "ai_smart_bazar_diesel_rates_v2";
 export function getStoredVehicles(): VehicleRecord[] {
   try {
     const raw = localStorage.getItem(VEHICLES_KEY);
-    if (!raw) {
-      localStorage.setItem(VEHICLES_KEY, JSON.stringify(INITIAL_VEHICLES));
-      return INITIAL_VEHICLES;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_VEHICLES;
+    return [];
   }
 }
 
@@ -506,13 +504,11 @@ export function saveStoredVehicles(list: VehicleRecord[]): void {
 export function getStoredTrips(): VehicleTripRecord[] {
   try {
     const raw = localStorage.getItem(TRIPS_KEY);
-    if (!raw) {
-      localStorage.setItem(TRIPS_KEY, JSON.stringify(INITIAL_TRIPS));
-      return INITIAL_TRIPS;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_TRIPS;
+    return [];
   }
 }
 
@@ -527,13 +523,11 @@ export function saveStoredTrips(list: VehicleTripRecord[]): void {
 export function getStoredDieselRates(): DieselRateRecord[] {
   try {
     const raw = localStorage.getItem(DIESEL_KEY);
-    if (!raw) {
-      localStorage.setItem(DIESEL_KEY, JSON.stringify(INITIAL_DIESEL_RATES));
-      return INITIAL_DIESEL_RATES;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_DIESEL_RATES;
+    return [];
   }
 }
 
