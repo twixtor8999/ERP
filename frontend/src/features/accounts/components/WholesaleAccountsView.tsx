@@ -15,7 +15,8 @@ import {
 import { toast } from "sonner";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getStoredSkus } from "../../inventory/data/mockInventory";
-import { getStoredExpenses } from "../../expenses/data/mockExpenses";
+import { getStoredExpenses, loadExpensesFromApi, saveStoredExpenses } from "../../expenses/data/mockExpenses";
+import { fetchAccounts, fetchCrmOrders } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
@@ -203,6 +204,24 @@ export function WholesaleAccountsView() {
   const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
   const [allDatesActive, setAllDatesActive] = useState(false);
+  const [apiRev, setApiRev] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      fetchAccounts(),
+      loadExpensesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredExpenses(list);
+      }),
+      fetchCrmOrders(500),
+    ]).then(() => {
+      if (active) setApiRev((r) => r + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  void apiRev;
   const [pageSearch, setPageSearch] = useState("");
 
   // Sub-tabs on Credit & Debit: 'sheet' | 'list' | 'heads'

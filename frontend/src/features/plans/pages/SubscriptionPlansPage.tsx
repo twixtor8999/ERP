@@ -1,9 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Search, Check, Copy } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
+import { apiClient } from '@/lib/api/client';
 import { PlanUpgradeCheckoutPage } from './PlanUpgradeCheckoutPage';
 
 export interface PlanDef {
@@ -138,6 +139,28 @@ export function SubscriptionPlansPage() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activationCode, setActivationCode] = useState('');
+  const [liveSub, setLiveSub] = useState<{
+    tier?: string;
+    status?: string;
+    renewal_date?: string;
+    branches_used?: number;
+    branches_limit?: number;
+    users_used?: number;
+    users_limit?: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get('/api/v1/admin/subscription')
+      .then((res) => {
+        if (active && res.data) setLiveSub(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const { user } = useAuthStore();
   const invoiceConfig = getInvoiceTemplateConfig();
@@ -191,11 +214,22 @@ export function SubscriptionPlansPage() {
 
       {/* Green Banner Card: Existing account (Matching Screenshot 1) */}
       <div className="bg-[#15803d] text-white p-6 rounded-2xl shadow-sm space-y-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Existing account</h2>
-          <p className="text-emerald-100 text-xs mt-1 font-medium">
-            Full access. No subscription needed.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight">
+              {liveSub?.tier || 'Existing account'}
+            </h2>
+            <p className="text-emerald-100 text-xs mt-1 font-medium">
+              {liveSub
+                ? `Status: ${liveSub.status || 'ACTIVE'} · Renewal: ${liveSub.renewal_date || '—'} · Branches: ${liveSub.branches_used ?? 1}/${liveSub.branches_limit ?? 50} · Users: ${liveSub.users_used ?? 1}/${liveSub.users_limit ?? 500}`
+                : 'Full access. No subscription needed.'}
+            </p>
+          </div>
+          {liveSub?.status && (
+            <span className="px-3 py-1 rounded-full bg-white/20 text-white text-xs font-bold">
+              {liveSub.status}
+            </span>
+          )}
         </div>
 
         {/* Search Bar inside green banner */}

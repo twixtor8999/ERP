@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -12,12 +12,43 @@ import {
   getStoredHsnCodes,
   saveStoredHsnCodes,
 } from '../data/mockHsnData';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
   const [hsnList, setHsnList] = useState<HsnGstRecord[]>(() => getStoredHsnCodes());
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<any[]>('/api/v1/admin/products')
+      .then((res) => {
+        if (!active || !Array.isArray(res.data)) return;
+        const byCode = new Map<string, HsnGstRecord>();
+        getStoredHsnCodes().forEach((h) => byCode.set(h.code, h));
+        res.data.forEach((p: any) => {
+          const code = String(p.hsn_code || '').trim();
+          if (!code) return;
+          const rawGst = Number(p.tax_rate ?? 5);
+          const gst = rawGst > 100 ? rawGst / 100 : rawGst;
+          if (!byCode.has(code)) {
+            byCode.set(code, {
+              code,
+              desc: p.category || p.display_name || p.name || 'SKU Category',
+              gst,
+              updatedAt: new Date().toLocaleDateString('en-IN'),
+            });
+          }
+        });
+        setHsnList(Array.from(byCode.values()));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Form state
   const [editCode, setEditCode] = useState<string | null>(null);

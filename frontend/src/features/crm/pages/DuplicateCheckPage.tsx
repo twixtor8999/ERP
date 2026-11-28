@@ -1,12 +1,14 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Search, CheckCircle2, ShieldCheck, Trash2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { getStoredCustomers } from '@/features/customers/data/mockCustomers';
-import { getStoredSkuProducts } from '@/features/products/data/mockProducts';
-import { getStoredEmployees } from '@/features/employees/data/mockEmployees';
-import { getStoredVendors } from '@/features/purchases/data/mockPurchases';
-import { getStoredVehicles } from '@/features/vehicles/data/mockVehicles';
+import { getStoredCustomers, loadCustomersFromApi, saveStoredCustomers } from '@/features/customers/data/mockCustomers';
+import { getStoredSkuProducts, saveStoredSkuProducts } from '@/features/products/data/mockProducts';
+import { getStoredEmployees, saveStoredEmployees } from '@/features/employees/data/mockEmployees';
+import { getStoredVendors, saveStoredVendors } from '@/features/purchases/data/mockPurchases';
+import { getStoredVehicles, loadVehiclesFromApi, saveStoredVehicles } from '@/features/vehicles/data/mockVehicles';
 import { getAllMergedPnlOrders } from '@/features/pnl/data/pnlEngine';
+import { fetchEmployees, fetchSuppliers, fetchCrmOrders } from '@/lib/api/apiService';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 interface DuplicateGroup {
@@ -130,6 +132,75 @@ export function DuplicateCheckPage() {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>(() => scanRealDuplicates());
+  const [liveInvoicesCount, setLiveInvoicesCount] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      loadCustomersFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredCustomers(list);
+      }),
+      apiClient.get<any[]>('/api/v1/admin/products').then((res) => {
+        if (active && Array.isArray(res.data) && res.data.length > 0) {
+          saveStoredSkuProducts(
+            res.data.map((p: any, i: number) => ({
+              id: i + 1,
+              name: p.display_name || p.name,
+              code: p.variants?.[0]?.sku || p.code || `SKU-${i + 1}`,
+              category: p.category || 'General',
+              hsn: p.hsn_code || '',
+              gst: Number(p.tax_rate ?? 5),
+              cost: Number(p.variants?.[0]?.cost_price ?? 0),
+              price: Number(p.variants?.[0]?.selling_price ?? 0),
+              mrp: Number(p.variants?.[0]?.mrp ?? 0),
+              stock: Number(p.variants?.[0]?.stock_on_hand ?? 0),
+              min: 5,
+              status: p.is_active === false ? 'Inactive' : 'Active',
+              added: '',
+            }))
+          );
+        }
+      }),
+      fetchEmployees().then((emps) => {
+        if (active && Array.isArray(emps) && emps.length > 0) {
+          saveStoredEmployees(
+            emps.map((e, i) => ({
+              id: (e.id as unknown as number) || i + 1,
+              name: e.full_name,
+              ph: e.phone || '',
+              role: e.role || 'Staff',
+            })) as any
+          );
+        }
+      }),
+      fetchSuppliers().then((sups) => {
+        if (active && Array.isArray(sups) && sups.length > 0) {
+          saveStoredVendors(
+            sups.map((s, i) => ({
+              id: (s.id as unknown as number) || i + 1,
+              name: s.name,
+              gstin: s.gstin || '',
+              phone: s.phone || '',
+            })) as any
+          );
+        }
+      }),
+      loadVehiclesFromApi().then((vehs) => {
+        if (active && vehs.length > 0) saveStoredVehicles(vehs);
+      }),
+      fetchCrmOrders(500).then((ords) => {
+        if (active && Array.isArray(ords)) setLiveInvoicesCount(ords.length);
+      }),
+    ]).then(() => {
+      if (!active) return;
+      setDuplicates(scanRealDuplicates());
+      setRefreshTick((t) => t + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const stats = useMemo(() => {
     const customers = getStoredCustomers();
@@ -145,9 +216,9 @@ export function DuplicateCheckPage() {
       employees: employees.length,
       vendors: vendors.length,
       vehicles: vehicles.length,
-      invoices: orders.length,
+      invoices: liveInvoicesCount || orders.length,
     };
-  }, []);
+  }, [liveInvoicesCount, refreshTick]);
 
   const filteredDuplicates = useMemo(() => {
     if (!searchQuery.trim()) return duplicates;

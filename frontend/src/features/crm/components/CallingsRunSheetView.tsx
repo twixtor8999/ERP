@@ -1,8 +1,9 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Check, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { getAllCrmOrders, type CrmOrderRecord } from "@/features/crm/data/mockCrmReports";
+import { apiClient } from "@/lib/api/client";
 
 interface CallingRow {
   sl: number;
@@ -1109,8 +1110,35 @@ export function CallingsRunSheetView() {
   const [village, setVillage] = useState("All villages (1)");
   const [pageSearch, setPageSearch] = useState("");
 
-  const [callings, setCallings] = useState<CallingRow[]>(DEFAULT_CALLINGS);
+  const [callings, setCallings] = useState<CallingRow[]>([]);
   const [copiedMobile, setCopiedMobile] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<{ routes?: string[]; customers?: any[] }>("/api/v1/admin/crm/callings?limit=2500")
+      .then((res) => {
+        if (!active || !res.data?.customers) return;
+        const mapped: CallingRow[] = res.data.customers.map((c: any, idx: number) => ({
+          sl: idx + 1,
+          name: c.name || c.full_name || "Customer",
+          shop: c.shop_name || c.shop || c.name || "Shop",
+          village: c.village || c.route || "—",
+          villageKey: c.village_key || c.route || "V1",
+          mobile: c.phone || c.mobile || "",
+          lastOrder: c.last_order_date || "",
+          lastOrderTimestamp: c.last_order_timestamp || "",
+          remark: c.last_remark || c.remark || "",
+        }));
+        setCallings(mapped);
+      })
+      .catch(() => {
+        if (active) setCallings(DEFAULT_CALLINGS);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleCopy = (mobile: string) => {
     navigator.clipboard?.writeText(mobile);
