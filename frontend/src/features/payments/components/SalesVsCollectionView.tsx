@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Download } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { fetchSettlements, fetchCrmOrders } from "@/lib/api/apiService";
 import {
   STORAGE_KEY_SETTLEMENTS,
   INITIAL_SETTLEMENTS,
@@ -43,14 +44,51 @@ export function SalesVsCollectionView() {
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
+    let active = true;
     const handleUpdate = () => setRefreshKey((k) => k + 1);
     window.addEventListener("storage", handleUpdate);
     window.addEventListener("settlements_updated", handleUpdate);
+
+    Promise.allSettled([fetchSettlements(), fetchCrmOrders(500)]).then(([sRes]) => {
+      if (!active) return;
+      if (sRes.status === "fulfilled" && Array.isArray(sRes.value) && sRes.value.length > 0) {
+        try {
+          const existingRaw = localStorage.getItem(STORAGE_KEY_SETTLEMENTS);
+          const existing: SettlementRow[] = existingRaw ? JSON.parse(existingRaw) : [];
+          if (existing.length === 0) {
+            const mapped: SettlementRow[] = sRes.value.map((s: any, idx: number) => ({
+              sl: idx + 1,
+              date: (s.date || s.settlement_date || todayIso).slice(0, 10),
+              vehicleNumber: s.vehicle_no || s.vehicle_number || "—",
+              driverName: s.driver_name || "—",
+              noOfOrders: Number(s.orders_count) || 0,
+              invoiceAmt: Number(s.total_sales ?? s.invoice_amount) || 0,
+              fullReturn: 0,
+              partialReturn: 0,
+              oldReturn: 0,
+              netAmt: Number(s.total_sales ?? s.net_amount) || 0,
+              qrPayment: Number(s.upi_collected ?? s.qr_payment) || 0,
+              bankPayment: 0,
+              cashReceived: Number(s.cash_collected ?? s.cash_received) || 0,
+              countedCash: Number(s.cash_collected ?? s.counted_cash) || 0,
+              diff: Number(s.variance ?? s.difference) || 0,
+              denominations: null,
+              remarks: "Synced from Railway DB",
+              enteredBy: "System",
+            })) as unknown as SettlementRow[];
+            localStorage.setItem(STORAGE_KEY_SETTLEMENTS, JSON.stringify(mapped));
+          }
+        } catch {}
+      }
+      setRefreshKey((k) => k + 1);
+    });
+
     return () => {
+      active = false;
       window.removeEventListener("storage", handleUpdate);
       window.removeEventListener("settlements_updated", handleUpdate);
     };
-  }, []);
+  }, [todayIso]);
 
   // Synchronize directly with Wholesale Settlement records
   const allSettlements = useMemo<SettlementRow[]>(() => {

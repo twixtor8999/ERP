@@ -9,6 +9,8 @@ import { WholesaleGstReportView } from '../components/WholesaleGstReportView';
 import { WholesaleAiAssistantView } from '../components/WholesaleAiAssistantView';
 import { WholesaleAiCrossCheckView } from '../components/WholesaleAiCrossCheckView';
 import { getIstDateString } from '@/lib/utilities/istTime';
+import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
+import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
 import { toast } from 'sonner';
 
 type ReportTab = 'gst' | 'ai' | 'audit' | 'ca' | 'pnl';
@@ -31,6 +33,23 @@ export function ReportsPage() {
       : 'gst';
 
   const [activeTab, setActiveTab] = useState<ReportTab>(initialTab);
+  const [reportsSyncTick, setReportsSyncTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      syncBackendCrmOrders(),
+      loadExpensesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredExpenses(list);
+      }),
+    ]).then(() => {
+      if (active) setReportsSyncTick((t) => t + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  void reportsSyncTick;
 
   useEffect(() => {
     if (typeParam && ['gst', 'ai', 'audit', 'cross-check', 'ca', 'pnl'].includes(typeParam)) {

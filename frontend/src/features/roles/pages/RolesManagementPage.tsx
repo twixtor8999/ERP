@@ -22,7 +22,7 @@ export function RolesManagementPage() {
     async function loadRoles() {
       try {
         setLoading(true);
-        const res = await apiClient.get("/admin/roles");
+        const res = await apiClient.get("/api/v1/admin/roles");
         setRoles(res.data);
       } catch {
         toast.error("Failed to load roles");

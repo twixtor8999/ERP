@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { WholesaleGstReturnsView } from '../components/WholesaleGstReturnsView';
 import { WholesaleRegisterView } from '../components/WholesaleRegisterView';
+import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
+import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
 
 type CaTabKey =
   | 'gstr'
@@ -25,6 +27,23 @@ export function CaReportsPage() {
 
   const tabParam = (searchParams.get('tab') || searchParams.get('type') || 'gstr') as CaTabKey;
   const [activeTab, setActiveTab] = useState<CaTabKey>(tabParam);
+  const [caSyncTick, setCaSyncTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      syncBackendCrmOrders(),
+      loadExpensesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredExpenses(list);
+      }),
+    ]).then(() => {
+      if (active) setCaSyncTick((t) => t + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  void caSyncTick;
 
   useEffect(() => {
     if (tabParam) {

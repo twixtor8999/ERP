@@ -7,6 +7,9 @@ import { WholesaleCrmWiseProfitView } from '../components/WholesaleCrmWiseProfit
 import { WholesaleVehicleWiseProfitView } from '../components/WholesaleVehicleWiseProfitView';
 import { PnlTab } from '../types';
 import { getIstDateString } from '@/lib/utilities/istTime';
+import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
+import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
+import { loadTripsFromApi, loadVehiclesFromApi } from '@/features/vehicles/data/mockVehicles';
 import { toast } from 'sonner';
 
 export function PnlPage() {
@@ -23,6 +26,25 @@ export function PnlPage() {
   const [fromDate, setFromDate] = useState(todayIst);
   const [toDate, setToDate] = useState(todayIst);
   const [selectedPeriod, setSelectedPeriod] = useState<string>('today');
+  const [pnlSyncTick, setPnlSyncTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([
+      syncBackendCrmOrders(),
+      loadExpensesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredExpenses(list);
+      }),
+      loadTripsFromApi(),
+      loadVehiclesFromApi(),
+    ]).then(() => {
+      if (active) setPnlSyncTick((t) => t + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  void pnlSyncTick;
 
   useEffect(() => {
     if (tabParam && ['pl', 'plo', 'plc', 'plv'].includes(tabParam)) {
