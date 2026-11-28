@@ -11,6 +11,7 @@ import { WholesaleAiCrossCheckView } from '../components/WholesaleAiCrossCheckVi
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
+import { fetchSalesSummaryReport } from '@/lib/api/apiService';
 import { toast } from 'sonner';
 
 type ReportTab = 'gst' | 'ai' | 'audit' | 'ca' | 'pnl';
@@ -42,6 +43,7 @@ export function ReportsPage() {
       loadExpensesFromApi().then((list) => {
         if (active && list.length > 0) saveStoredExpenses(list);
       }),
+      fetchSalesSummaryReport(todayIst, todayIst),
     ]).then(() => {
       if (active) setReportsSyncTick((t) => t + 1);
     });

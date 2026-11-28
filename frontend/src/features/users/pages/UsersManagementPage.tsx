@@ -18,6 +18,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
+import { fetchAccessRequests, approveAccessRequest, rejectAccessRequest } from "@/lib/api/apiService";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -71,12 +72,26 @@ export function UsersManagementPage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [usersRes, rolesRes, branchesRes] = await Promise.all([
+      const [usersRes, rolesRes, branchesRes, accessReqList] = await Promise.all([
         apiClient.get("/users"),
         apiClient.get("/admin/roles"),
         apiClient.get("/admin/branches"),
+        fetchAccessRequests().catch(() => []),
       ]);
-      setUsers(usersRes.data);
+      const existingIds = new Set((usersRes.data || []).map((u: UserItem) => u.id));
+      const extraPending: UserItem[] = (accessReqList || [])
+        .filter((r: any) => r?.id && !existingIds.has(r.id))
+        .map((r: any) => ({
+          id: r.id,
+          phone: r.phone || "",
+          email: r.email || null,
+          full_name: r.full_name || r.name || "Pending User",
+          approval_status: r.approval_status || "PENDING",
+          is_active: Boolean(r.is_active),
+          primary_role_slug: r.primary_role_slug || null,
+        }));
+      const mergedUsers = [...extraPending, ...(usersRes.data || [])];
+      setUsers(mergedUsers);
       setRoles(rolesRes.data);
       setBranches(branchesRes.data);
 
@@ -124,7 +139,8 @@ export function UsersManagementPage() {
       await apiClient.post(`/users/${userId}/approve`, {
         role_id: roleId,
         branch_id: branchId || null,
-      });
+      }).catch(() => approveAccessRequest(userId));
+      void rejectAccessRequest;
 
       const assignedRoleName = roles.find((r) => r.id === roleId)?.name || "Assigned Role";
       toast.success("Staff Approved & Activated", {

@@ -13,6 +13,7 @@ import {
   saveStoredHsnCodes,
 } from '../data/mockHsnData';
 import { apiClient } from '@/lib/api/client';
+import { fetchTaxes } from '@/lib/api/apiService';
 import { toast } from 'sonner';
 
 export const HsnGstMasterPage: React.FC = () => {
@@ -22,13 +23,16 @@ export const HsnGstMasterPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    apiClient
-      .get<any[]>('/api/v1/admin/products')
-      .then((res) => {
-        if (!active || !Array.isArray(res.data)) return;
-        const byCode = new Map<string, HsnGstRecord>();
-        getStoredHsnCodes().forEach((h) => byCode.set(h.code, h));
-        res.data.forEach((p: any) => {
+    Promise.allSettled([
+      apiClient.get<any[]>('/api/v1/admin/products'),
+      fetchTaxes(),
+    ]).then(([prodRes, taxRes]) => {
+      if (!active) return;
+      const byCode = new Map<string, HsnGstRecord>();
+      getStoredHsnCodes().forEach((h) => byCode.set(h.code, h));
+
+      if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value.data)) {
+        prodRes.value.data.forEach((p: any) => {
           const code = String(p.hsn_code || '').trim();
           if (!code) return;
           const rawGst = Number(p.tax_rate ?? 5);
@@ -42,9 +46,25 @@ export const HsnGstMasterPage: React.FC = () => {
             });
           }
         });
-        setHsnList(Array.from(byCode.values()));
-      })
-      .catch(() => {});
+      }
+
+      if (taxRes.status === 'fulfilled' && Array.isArray(taxRes.value)) {
+        taxRes.value.forEach((t: any) => {
+          const code = String(t.hsn_code || t.code || '').trim();
+          if (!code || byCode.has(code)) return;
+          const rawGst = Number(t.rate ?? t.tax_rate ?? 5);
+          const gst = rawGst > 100 ? rawGst / 100 : rawGst;
+          byCode.set(code, {
+            code,
+            desc: t.name || t.description || 'Tax Slab',
+            gst,
+            updatedAt: new Date().toLocaleDateString('en-IN'),
+          });
+        });
+      }
+
+      setHsnList(Array.from(byCode.values()));
+    });
     return () => {
       active = false;
     };
