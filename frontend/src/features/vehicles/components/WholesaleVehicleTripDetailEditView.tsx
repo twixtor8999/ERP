@@ -5,6 +5,7 @@ import {
   getStoredVehicles,
   type VehicleTripRecord,
 } from "../data/mockVehicles";
+import { completeTrip, createExpense, fetchExpenses } from "@/lib/api/apiService";
 import { toast } from "sonner";
 
 interface Props {
@@ -145,6 +146,48 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
       } catch (err) {
         console.error("Failed to auto-sync settlement for closed trip", err);
       }
+    }
+
+    // Sync Vehicle Rent to Railway Expenses (createExpense) if not already recorded for this trip/date
+    if (fixedRentNum > 0) {
+      void fetchExpenses(trip.date, trip.date)
+        .then((existing) => {
+          const alreadyExists = existing.some(
+            (ex) =>
+              (ex.category || "").toLowerCase() === "vehicle rent" &&
+              ((ex as any).vehicle_no === trip.vehNo ||
+                ((ex as any).remarks || (ex as any).description || "").includes(trip.vehNo) ||
+                ((ex as any).remarks || (ex as any).description || "").includes(`TRIP-${trip.id}`))
+          );
+          if (!alreadyExists) {
+            return createExpense({
+              date: trip.date,
+              category: "Vehicle Rent",
+              sub_category: "Trip Vehicle Rent",
+              amount: fixedRentNum,
+              payment_type: "Cash",
+              paid_to: matchedVehicle?.own || "Vehicle Owner",
+              vehicle_no: trip.vehNo,
+              bill_no: `TRIP-${trip.id}`,
+              remarks: `Vehicle rent for ${trip.vehNo} on ${trip.date} (${startKmNum}-${endKmNum} km)`,
+            }).then(() => {
+              toast.success(`Vehicle Rent ₹${fixedRentNum.toLocaleString("en-IN")} synced to Expenses`);
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    // Persist trip completion to Railway backend when closed
+    if (status === "closed" && trip.id) {
+      void completeTrip(trip.id, {
+        fuel_expense: mileageCost,
+        toll_expense: tollNum,
+        driver_allowance: 0,
+        cod_collected: Math.max(0, trip.invoiceAmt - trip.returns),
+        end_odometer: endKmNum,
+        notes: `Trip closed (${startKmNum} to ${endKmNum} km)`,
+      }).catch(() => {});
     }
 
     onSave(updated);
