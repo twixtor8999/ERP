@@ -22,6 +22,13 @@ import {
   isSunday,
   HOLIDAYS_2026,
 } from '../data/mockEmployees';
+import {
+  fetchEmployees,
+  fetchAttendance,
+  fetchSalarySlips,
+  punchAdminAttendance,
+  generateAdminSalarySlips,
+} from '@/lib/api/apiService';
 import { toast } from 'sonner';
 
 interface Props {
@@ -46,7 +53,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
   onOpenSalarySlip,
   onOpenAllSalarySlips,
 }) => {
-  const [employees] = useState<Employee[]>(() => getStoredEmployees());
+  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStoredAttendance());
   const [salaries, setSalaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
   // Today string dynamically defaulting to current real ISO date
@@ -55,6 +62,66 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
     return `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`;
   })();
   const [selectedMonth, setSelectedMonth] = useState(() => todayStr.slice(0, 7));
+
+  useEffect(() => {
+    let active = true;
+    fetchEmployees()
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const mapped: Employee[] = list.map((e) => ({
+          id: e.id as unknown as number,
+          name: e.full_name,
+          phone: e.phone || '',
+          role: e.role || 'Staff',
+          sal: Number((e as any).salary ?? (e as any).base_salary) || 0,
+          join: e.joining_date || todayStr,
+          st: e.status === 'inactive' ? 'inactive' : 'active',
+          acno: '',
+          ifsc: '',
+          bank: '',
+          branch: '',
+        })) as unknown as Employee[];
+        setEmployees(mapped);
+      })
+      .catch(() => {});
+
+    fetchAttendance(`${selectedMonth}-01`, `${selectedMonth}-31`)
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        const mapped: AttendanceRecord[] = rows.map((r, idx) => ({
+          id: (r.id as unknown as number) || idx + 1,
+          emp: r.employee_id as unknown as number,
+          date: r.date,
+          inTime: r.check_in,
+          outTime: r.check_out,
+          ov: r.status === 'HALF_DAY' ? 'HD' : r.status === 'ABSENT' ? 'A' : r.status === 'PRESENT' ? 'P' : undefined,
+        })) as unknown as AttendanceRecord[];
+        setAttendance(mapped);
+      })
+      .catch(() => {});
+
+    fetchSalarySlips(selectedMonth)
+      .then((slips) => {
+        if (!active || !Array.isArray(slips) || slips.length === 0) return;
+        const mapped: SalaryRecord[] = slips.map((s, idx) => ({
+          id: (s.id as unknown as number) || idx + 1,
+          emp: s.employee_id as unknown as number,
+          mon: s.month || selectedMonth,
+          st: s.status === 'paid' || s.status === 'approved' ? 'approved' : 'pending',
+          amt: Number(s.net_salary) || 0,
+          pm: 'Bank Transfer',
+          acct: '',
+          by: 'Admin',
+          date: todayStr,
+        })) as unknown as SalaryRecord[];
+        setSalaries(mapped);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [selectedMonth, todayStr]);
   const [showHolidays, setShowHolidays] = useState(false);
 
   const location = useLocation();
@@ -281,6 +348,17 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
 
     setAttendance(updated);
     saveStoredAttendance(updated);
+    const apiStatusMap: Record<'P' | 'HD' | 'A', 'PRESENT' | 'HALF_DAY' | 'ABSENT'> = {
+      P: 'PRESENT',
+      HD: 'HALF_DAY',
+      A: 'ABSENT',
+    };
+    void punchAdminAttendance({
+      employee_id: String(emp.id),
+      attendance_date: date,
+      status: apiStatusMap[nextOv],
+      notes: fixReason.trim() || 'Admin Override',
+    }).catch(() => {});
     window.dispatchEvent(new Event('attendance_updated'));
     const labelMap = { P: 'Present (P*)', HD: 'Half Day (HD)', A: 'Absent (A)' };
     toast.success(`Marked ${labelMap[nextOv]} for ${emp.name} on ${date}`);
@@ -411,6 +489,12 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
 
     setSalaries(updated);
     saveStoredSalaries(updated);
+    const [yrStr, moStr] = selectedMonth.split('-');
+    void generateAdminSalarySlips({
+      month: Number(moStr) || new Date().getMonth() + 1,
+      year: Number(yrStr) || new Date().getFullYear(),
+      working_days: 30,
+    }).catch(() => {});
     toast.success(`Salary approved for ${emp.name} (₹${approveAmt.toLocaleString('en-IN')})`);
     setApproveModal(null);
   };

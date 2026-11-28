@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Printer,
@@ -16,6 +16,7 @@ import {
   HOLIDAYS_2026,
   numberToIndianWords,
 } from '../data/mockEmployees';
+import { fetchEmployees, fetchAttendance, fetchSalarySlips } from '@/lib/api/apiService';
 import { toast } from 'sonner';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
 
@@ -36,17 +37,9 @@ function getMinutesDiff(inTime?: string, outTime?: string): number {
 }
 
 export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmployeeId }) => {
-  const [employees] = useState<Employee[]>(() => getStoredEmployees());
-  const [attendance] = useState<AttendanceRecord[]>(() => getStoredAttendance());
-  const [salaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
-
-  // Filters
-  const [selectedMonth, setSelectedMonth] = useState('2026-11');
-  const [selectedEmpId, setSelectedEmpId] = useState<number>(() => {
-    if (initialEmployeeId) return initialEmployeeId;
-    const list = getStoredEmployees();
-    return list.length > 0 ? (list[0]?.id ?? 0) : 0;
-  });
+  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStoredAttendance());
+  const [salaries, setSalaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
 
   // Dynamic today ISO date
   const todayIso = (() => {
@@ -54,8 +47,77 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
     return `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`;
   })();
 
-  const [fromDate, setFromDate] = useState('2026-11-20');
+  // Filters
+  const [selectedMonth, setSelectedMonth] = useState(() => todayIso.slice(0, 7));
+  const [selectedEmpId, setSelectedEmpId] = useState<number>(() => {
+    if (initialEmployeeId) return initialEmployeeId;
+    const list = getStoredEmployees();
+    return list.length > 0 ? (list[0]?.id ?? 0) : 0;
+  });
+
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
+
+  useEffect(() => {
+    let active = true;
+    fetchEmployees()
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const mapped: Employee[] = list.map((e) => ({
+          id: e.id as unknown as number,
+          name: e.full_name,
+          phone: e.phone || '',
+          role: e.role || 'Staff',
+          sal: Number((e as any).salary ?? (e as any).base_salary) || 0,
+          join: e.joining_date || todayIso,
+          st: e.status === 'inactive' ? 'inactive' : 'active',
+          acno: '',
+          ifsc: '',
+          bank: '',
+          branch: '',
+        })) as unknown as Employee[];
+        setEmployees(mapped);
+        if (!selectedEmpId && mapped[0]) setSelectedEmpId(mapped[0].id);
+      })
+      .catch(() => {});
+
+    fetchAttendance(`${selectedMonth}-01`, `${selectedMonth}-31`)
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        const mapped: AttendanceRecord[] = rows.map((r, idx) => ({
+          id: (r.id as unknown as number) || idx + 1,
+          emp: r.employee_id as unknown as number,
+          date: r.date,
+          inTime: r.check_in,
+          outTime: r.check_out,
+          ov: r.status === 'HALF_DAY' ? 'HD' : r.status === 'ABSENT' ? 'A' : r.status === 'PRESENT' ? 'P' : undefined,
+        })) as unknown as AttendanceRecord[];
+        setAttendance(mapped);
+      })
+      .catch(() => {});
+
+    fetchSalarySlips(selectedMonth)
+      .then((slips) => {
+        if (!active || !Array.isArray(slips) || slips.length === 0) return;
+        const mapped: SalaryRecord[] = slips.map((s, idx) => ({
+          id: (s.id as unknown as number) || idx + 1,
+          emp: s.employee_id as unknown as number,
+          mon: s.month || selectedMonth,
+          st: s.status === 'paid' || s.status === 'approved' ? 'approved' : 'pending',
+          amt: Number(s.net_salary) || 0,
+          pm: 'Bank Transfer',
+          acct: '',
+          by: 'Admin',
+          date: todayIso,
+        })) as unknown as SalaryRecord[];
+        setSalaries(mapped);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [selectedMonth, todayIso]);
 
   const selectedEmp = useMemo(
     () => employees.find((e) => e.id === selectedEmpId) || employees[0],

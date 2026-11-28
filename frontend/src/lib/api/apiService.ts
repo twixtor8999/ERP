@@ -577,3 +577,42 @@ export async function fetchIncentives(month?: string): Promise<ApiIncentive[]> {
   const res = await apiClient.get<ApiIncentive[]>(`/api/v1/admin/incentives${params}`);
   return Array.isArray(res.data) ? res.data : [];
 }
+
+// ─── ACCOUNTS & CUSTOMER RECEIPTS ────────────────────────────────────────────
+export async function fetchAccounts(): Promise<any[]> {
+  const res = await apiClient.get<any[]>("/api/v1/admin/accounts");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function receiveCustomerPayment(
+  customerId: string,
+  payload: {
+    amount: number;
+    payment_method: "CASH" | "UPI";
+    reference_number?: string;
+    notes?: string;
+  }
+): Promise<any> {
+  const res = await apiClient.post(`/api/v1/admin/customers/${customerId}/receive-payment`, payload);
+  return res.data;
+}
+
+// ─── ATTENDANCE & SALARY SLIPS WRITE ─────────────────────────────────────────
+export async function punchAdminAttendance(payload: {
+  employee_id: string;
+  attendance_date?: string;
+  status: "PRESENT" | "HALF_DAY" | "ABSENT";
+  notes?: string;
+}): Promise<any> {
+  const res = await apiClient.post("/api/v1/admin/attendance", payload);
+  return res.data;
+}
+
+export async function generateAdminSalarySlips(payload: {
+  month: number;
+  year: number;
+  working_days?: number;
+}): Promise<any> {
+  const res = await apiClient.post("/api/v1/admin/salary-slips/generate", payload);
+  return res.data;
+}
