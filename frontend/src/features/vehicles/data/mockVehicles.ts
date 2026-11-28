@@ -478,65 +478,32 @@ export const INITIAL_DIESEL_RATES: DieselRateRecord[] = [
   }
 ];
 
-const VEHICLES_KEY = "ai_smart_bazar_vehicles_v2";
-const TRIPS_KEY = "ai_smart_bazar_vehicle_trips_v2";
-const DIESEL_KEY = "ai_smart_bazar_diesel_rates_v2";
+let memVehicles: VehicleRecord[] = [];
+let memTrips: VehicleTripRecord[] = [];
+let memDieselRates: DieselRateRecord[] = [];
 
 export function getStoredVehicles(): VehicleRecord[] {
-  try {
-    const raw = localStorage.getItem(VEHICLES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return memVehicles;
 }
 
 export function saveStoredVehicles(list: VehicleRecord[]): void {
-  try {
-    localStorage.setItem(VEHICLES_KEY, JSON.stringify(list));
-  } catch (err) {
-    console.error("Failed to save vehicles", err);
-  }
+  memVehicles = Array.isArray(list) ? list : [];
 }
 
 export function getStoredTrips(): VehicleTripRecord[] {
-  try {
-    const raw = localStorage.getItem(TRIPS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return memTrips;
 }
 
 export function saveStoredTrips(list: VehicleTripRecord[]): void {
-  try {
-    localStorage.setItem(TRIPS_KEY, JSON.stringify(list));
-  } catch (err) {
-    console.error("Failed to save vehicle trips", err);
-  }
+  memTrips = Array.isArray(list) ? list : [];
 }
 
 export function getStoredDieselRates(): DieselRateRecord[] {
-  try {
-    const raw = localStorage.getItem(DIESEL_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return memDieselRates;
 }
 
 export function saveStoredDieselRates(list: DieselRateRecord[]): void {
-  try {
-    localStorage.setItem(DIESEL_KEY, JSON.stringify(list));
-  } catch (err) {
-    console.error("Failed to save diesel rates", err);
-  }
+  memDieselRates = Array.isArray(list) ? list : [];
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────

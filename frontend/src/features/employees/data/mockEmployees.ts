@@ -471,93 +471,41 @@ export const INITIAL_OFFER_LETTERS: OfferLetterRecord[] = [
   },
 ];
 
-const EMP_STORAGE_KEY = 'ai_smart_bazar_employees_v2';
-const ATT_STORAGE_KEY = 'ai_smart_bazar_attendance_v2';
-const SAL_STORAGE_KEY = 'ai_smart_bazar_salary_v3';
-const OFF_STORAGE_KEY = 'ai_smart_bazar_offers_v2';
+let memEmployees: Employee[] = [];
+let memAttendance: AttendanceRecord[] = [];
+let memSalarySlips: SalaryRecord[] = [];
+let memOfferLetters: OfferLetterRecord[] = [];
 
 export function getStoredEmployees(): Employee[] {
-  try {
-    const raw = localStorage.getItem(EMP_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(EMP_STORAGE_KEY, JSON.stringify(INITIAL_EMPLOYEES));
-      return INITIAL_EMPLOYEES;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return INITIAL_EMPLOYEES;
-  }
+  return memEmployees;
 }
 
 export function saveStoredEmployees(emps: Employee[]): void {
-  try {
-    localStorage.setItem(EMP_STORAGE_KEY, JSON.stringify(emps));
-  } catch (err) {
-    console.error('Failed to save employees', err);
-  }
+  memEmployees = Array.isArray(emps) ? emps : [];
 }
 
 export function getStoredAttendance(): AttendanceRecord[] {
-  try {
-    const raw = localStorage.getItem(ATT_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(ATT_STORAGE_KEY, JSON.stringify(INITIAL_ATTENDANCE));
-      return INITIAL_ATTENDANCE;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return INITIAL_ATTENDANCE;
-  }
+  return memAttendance;
 }
 
 export function saveStoredAttendance(records: AttendanceRecord[]): void {
-  try {
-    localStorage.setItem(ATT_STORAGE_KEY, JSON.stringify(records));
-  } catch (err) {
-    console.error('Failed to save attendance', err);
-  }
+  memAttendance = Array.isArray(records) ? records : [];
 }
 
 export function getStoredSalarySlips(): SalaryRecord[] {
-  try {
-    const raw = localStorage.getItem(SAL_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(SAL_STORAGE_KEY, JSON.stringify(INITIAL_SALARY_SLIPS));
-      return INITIAL_SALARY_SLIPS;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return INITIAL_SALARY_SLIPS;
-  }
+  return memSalarySlips;
 }
 
 export function saveStoredSalarySlips(records: SalaryRecord[]): void {
-  try {
-    localStorage.setItem(SAL_STORAGE_KEY, JSON.stringify(records));
-  } catch (err) {
-    console.error('Failed to save salary slips', err);
-  }
+  memSalarySlips = Array.isArray(records) ? records : [];
 }
 
 export function getStoredOfferLetters(): OfferLetterRecord[] {
-  try {
-    const raw = localStorage.getItem(OFF_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(OFF_STORAGE_KEY, JSON.stringify(INITIAL_OFFER_LETTERS));
-      return INITIAL_OFFER_LETTERS;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return INITIAL_OFFER_LETTERS;
-  }
+  return memOfferLetters;
 }
 
 export function saveStoredOfferLetters(records: OfferLetterRecord[]): void {
-  try {
-    localStorage.setItem(OFF_STORAGE_KEY, JSON.stringify(records));
-  } catch (err) {
-    console.error('Failed to save offer letters', err);
-  }
+  memOfferLetters = Array.isArray(records) ? records : [];
 }
 
 export function getMonthDays(monthStr: string): string[] {

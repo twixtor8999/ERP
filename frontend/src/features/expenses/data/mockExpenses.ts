@@ -1038,40 +1038,24 @@ export const INITIAL_INWARD_EXPENSES: InwardExpenseRecord[] = [
   }
 ];
 
-const STORAGE_KEY_EXPENSES = "erp_expenses_data_v2";
-const STORAGE_KEY_INWARD = "erp_inward_expenses_data_v2";
+let memExpenses: ExpenseRecord[] = [];
+let memInwardExpenses: InwardExpenseRecord[] = [];
 
 export function getStoredExpenses(): ExpenseRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_EXPENSES);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Failed to load expenses", e);
-  }
-  return INITIAL_EXPENSES;
+  return memExpenses;
 }
 
 export function saveStoredExpenses(list: ExpenseRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_EXPENSES, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save expenses", e);
-  }
+  memExpenses = Array.isArray(list) ? list : [];
 }
 
 import { getStoredPurchases } from "@/features/purchases/data/mockPurchases";
 
 export function getStoredInwardExpenses(): InwardExpenseRecord[] {
   try {
-    let inwardList: InwardExpenseRecord[] = [];
-    const raw = localStorage.getItem(STORAGE_KEY_INWARD);
-    if (raw) {
-      inwardList = JSON.parse(raw);
-    } else {
-      inwardList = INITIAL_INWARD_EXPENSES;
-    }
+    const inwardList: InwardExpenseRecord[] = [...memInwardExpenses];
 
-    // Dynamic sync: Ensure every purchase in mockPurchases is reflected as an Inward Expense
+    // Dynamic sync: Ensure every purchase in purchases state is reflected as an Inward Expense
     const purchases = getStoredPurchases();
     const existingPurchaseIds = new Set(inwardList.filter((e) => e.purchaseId).map((e) => e.purchaseId));
     const existingInvoices = new Set(inwardList.map((e) => e.invoiceNo.trim().toUpperCase()));
@@ -1107,15 +1091,11 @@ export function getStoredInwardExpenses(): InwardExpenseRecord[] {
   } catch (e) {
     console.error("Failed to load inward expenses", e);
   }
-  return INITIAL_INWARD_EXPENSES;
+  return [];
 }
 
 export function saveStoredInwardExpenses(list: InwardExpenseRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_INWARD, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save inward expenses", e);
-  }
+  memInwardExpenses = Array.isArray(list) ? list : [];
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────

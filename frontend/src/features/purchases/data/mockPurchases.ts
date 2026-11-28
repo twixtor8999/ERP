@@ -1892,62 +1892,32 @@ export const INITIAL_PURCHASES: PurchaseRecord[] = [
 
 export const INITIAL_DEBIT_NOTES: DebitNoteRecord[] = [];
 
-const STORAGE_KEY_VENDORS = "erp_purchases_vendors_v2";
-const STORAGE_KEY_PURCHASES = "erp_purchases_list_v2";
-const STORAGE_KEY_DEBITS = "erp_purchases_debits_v2";
+let memVendors: VendorRecord[] = [];
+let memPurchases: PurchaseRecord[] = [];
+let memDebitNotes: DebitNoteRecord[] = [];
 
 export function getStoredVendors(): VendorRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_VENDORS);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Failed to load vendors", e);
-  }
-  return INITIAL_VENDORS;
+  return memVendors;
 }
 
 export function saveStoredVendors(list: VendorRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_VENDORS, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save vendors", e);
-  }
+  memVendors = Array.isArray(list) ? list : [];
 }
 
 export function getStoredPurchases(): PurchaseRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_PURCHASES);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Failed to load purchases", e);
-  }
-  return INITIAL_PURCHASES;
+  return memPurchases;
 }
 
 export function saveStoredPurchases(list: PurchaseRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_PURCHASES, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save purchases", e);
-  }
+  memPurchases = Array.isArray(list) ? list : [];
 }
 
 export function getStoredDebitNotes(): DebitNoteRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_DEBITS);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Failed to load debit notes", e);
-  }
-  return INITIAL_DEBIT_NOTES;
+  return memDebitNotes;
 }
 
 export function saveStoredDebitNotes(list: DebitNoteRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_DEBITS, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save debit notes", e);
-  }
+  memDebitNotes = Array.isArray(list) ? list : [];
 }
 
 export const STATE_CODE_MAP: Record<string, string> = {

@@ -50929,43 +50929,23 @@ export const INITIAL_CUSTOMERS: CustomerRecord[] = [
   }
 ];
 
-const STORAGE_KEY_CUSTOMERS = "erp_customers_data_v3";
-const STORAGE_KEY_ROUTES = "erp_routes_data_v3";
+let memCustomers: CustomerRecord[] = [];
+let memRoutes: RouteRecord[] = [];
 
 export function getStoredCustomers(): CustomerRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_CUSTOMERS);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Failed to load customers from storage", e);
-  }
-  return INITIAL_CUSTOMERS;
+  return memCustomers;
 }
 
 export function saveStoredCustomers(list: CustomerRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_CUSTOMERS, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save customers to storage", e);
-  }
+  memCustomers = Array.isArray(list) ? list : [];
 }
 
 export function getStoredRoutes(): RouteRecord[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_ROUTES);
-    if (raw) return JSON.parse(raw);
-  } catch (e) {
-    console.error("Failed to load routes from storage", e);
-  }
-  return INITIAL_ROUTES;
+  return memRoutes;
 }
 
 export function saveStoredRoutes(list: RouteRecord[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY_ROUTES, JSON.stringify(list));
-  } catch (e) {
-    console.error("Failed to save routes to storage", e);
-  }
+  memRoutes = Array.isArray(list) ? list : [];
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────
