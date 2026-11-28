@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Sliders, Save, Shield, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { apiClient } from "@/lib/api/client";
 import { toast } from "sonner";
 
 export function SystemSettingsPage() {
@@ -12,13 +13,37 @@ export function SystemSettingsPage() {
   const [taxInclusive, setTaxInclusive] = useState(true);
   const [autoBackup, setAutoBackup] = useState(true);
 
-  const handleSave = (e: React.FormEvent) => {
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get("/api/v1/admin/organization")
+      .then((res) => {
+        if (!active || !res.data) return;
+        if (res.data.timezone) setTimezone(res.data.timezone);
+        if (res.data.currency) setCurrency(res.data.currency);
+        if (typeof res.data.tax_inclusive === "boolean") setTaxInclusive(res.data.tax_inclusive);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setTimeout(() => {
+    try {
+      await apiClient.patch("/api/v1/admin/organization", {
+        timezone,
+        currency,
+        tax_inclusive: taxInclusive,
+      });
+      toast.success("Preferences Saved", { description: "Global ERP configuration updated in Railway DB." });
+    } catch {
+      toast.error("Failed to save preferences");
+    } finally {
       setSaving(false);
-      toast.success("Preferences Saved", { description: "Global ERP configuration updated." });
-    }, 600);
+    }
   };
 
   return (

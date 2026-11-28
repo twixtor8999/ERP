@@ -616,3 +616,47 @@ export async function generateAdminSalarySlips(payload: {
   const res = await apiClient.post("/api/v1/admin/salary-slips/generate", payload);
   return res.data;
 }
+
+// ─── ACCESS REQUESTS / CATALOG / TAX / RECONCILE / REPORTS ───────────────────
+export async function fetchAccessRequests(): Promise<any[]> {
+  const res = await apiClient.get<any[]>("/api/v1/admin/access-requests");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function approveAccessRequest(userId: string): Promise<any> {
+  const res = await apiClient.post(`/api/v1/admin/access-requests/${userId}/approve`);
+  return res.data;
+}
+
+export async function rejectAccessRequest(userId: string): Promise<any> {
+  const res = await apiClient.post(`/api/v1/admin/access-requests/${userId}/reject`);
+  return res.data;
+}
+
+export async function fetchCategories(): Promise<any[]> {
+  const res = await apiClient.get<any[]>("/api/v1/admin/categories");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function fetchTaxes(): Promise<any[]> {
+  const res = await apiClient.get<any[]>("/api/v1/admin/taxes");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function fetchUoms(): Promise<any[]> {
+  const res = await apiClient.get<any[]>("/api/v1/admin/uoms");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
+export async function fetchInventoryReconcile(): Promise<any> {
+  const res = await apiClient.get("/api/v1/admin/inventory/reconcile");
+  return res.data;
+}
+
+export async function fetchSalesSummaryReport(dateFrom?: string, dateTo?: string): Promise<any> {
+  const params = new URLSearchParams();
+  if (dateFrom) params.set("start_date", dateFrom);
+  if (dateTo) params.set("end_date", dateTo);
+  const res = await apiClient.get(`/api/v1/reports/sales-summary?${params}`);
+  return res.data;
+}
