@@ -10,6 +10,7 @@ import {
 } from "../data/mockCrmReports";
 import { CrmTeamMemberDetailView } from "./CrmTeamMemberDetailView";
 import { getIstDateString } from "@/lib/utilities/istTime";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 export function CrmTeamReportView() {
   const navigate = useNavigate();
@@ -76,7 +77,35 @@ export function CrmTeamReportView() {
   const totalSalesAmount = useMemo(() => staff.reduce((a, s) => a + s.totalSales, 0), [staff]);
 
   const handleExport = () => {
-    toast.success(`Exporting Team CRM Report (${appliedFrom} to ${appliedTo}) to Excel...`);
+    if (!staff.length) {
+      toast.error("No team report rows to export");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Sales Staff",
+      "Role",
+      "Phone",
+      "Total Calls",
+      "Order Placed Calls",
+      "Orders Taken",
+      "Total Sales Amount",
+    ];
+    const rows = staff.map((s, idx) => {
+      const calls = Object.values(s.callResults).reduce((a, b) => a + b, 0);
+      return [
+        idx + 1,
+        s.name,
+        s.role,
+        s.phone,
+        calls,
+        s.callResults.orderPlaced,
+        s.ordersCount,
+        s.totalSales,
+      ];
+    });
+    downloadCsv(`Team_CRM_Report_${appliedFrom}_to_${appliedTo}`, headers, rows);
+    toast.success(`Exported ${staff.length} team report rows to CSV!`);
   };
 
   const handleSubmitDate = (e: React.FormEvent) => {

@@ -9,6 +9,7 @@ import {
 } from "../data/mockCrmReports";
 import { CrmOrderStatusDetailView } from "./CrmOrderStatusDetailView";
 import { getIstDateString } from "@/lib/utilities/istTime";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 export function CrmOrderStatusView() {
   const navigate = useNavigate();
@@ -66,7 +67,40 @@ export function CrmOrderStatusView() {
   const countCompleted = useMemo(() => orders.filter((o) => o.completedTimestamp).length, [orders]);
 
   const handleExport = () => {
-    toast.success(`Exporting Order Status (${appliedFrom} to ${appliedTo}) to Excel...`);
+    if (!filteredOrders.length) {
+      toast.error("No CRM orders to export");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Order Date",
+      "Order No",
+      "Customer Name",
+      "Shop Name",
+      "Mobile No",
+      "Route",
+      "Village",
+      "Items Count",
+      "Total Amount",
+      "Status",
+      "Staff Name",
+    ];
+    const rows = filteredOrders.map((o, idx) => [
+      idx + 1,
+      o.orderDate,
+      o.orderNo,
+      o.customerName,
+      o.shopName || "-",
+      o.customerPhone || "-",
+      o.route || "-",
+      o.village || "-",
+      o.items?.length || 0,
+      o.total,
+      o.status,
+      o.staffName,
+    ]);
+    downloadCsv(`CRM_Orders_${appliedFrom}_to_${appliedTo}`, headers, rows);
+    toast.success(`Exported ${filteredOrders.length} CRM orders to CSV!`);
   };
 
   const handleSubmitDate = (e: React.FormEvent) => {

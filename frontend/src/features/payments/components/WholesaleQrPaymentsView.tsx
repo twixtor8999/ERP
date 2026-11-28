@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Download, Camera } from "lucide-react";
 import { toast } from "sonner";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { apiClient } from "@/lib/api/client";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { WholesaleQrPaymentDetailView } from "./WholesaleQrPaymentDetailView";
@@ -300,9 +301,36 @@ export function WholesaleQrPaymentsView() {
   const notMatchedCount = filteredPayments.filter((r) => !r.isMatched).length;
 
   const handleExport = () => {
-    toast.success("QR Payments Report Exported", {
-      description: `Downloaded QR_Payments_${fromDate}_to_${toDate}.xlsx`,
-    });
+    if (!filteredPayments.length) {
+      toast.error("No QR payments to export");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Customer / Shop Name",
+      "Invoice No",
+      "Order No",
+      "Amount Paid",
+      "Payment Method",
+      "Vehicle No",
+      "UTR Number",
+      "Status",
+    ];
+    const rows = filteredPayments.map((p, idx) => [
+      idx + 1,
+      p.date,
+      p.customerName,
+      p.invoiceNumber,
+      p.orderNumber,
+      p.qrReceived || p.orderTotal,
+      p.qrReceived > 0 ? "QR / UPI" : "Cash",
+      p.vehicleNo || "-",
+      p.utrNumber || "-",
+      p.isMatched ? "Matched" : "Unmatched",
+    ]);
+    downloadCsv(`QR_Payments_${appliedFromDate}_to_${appliedToDate}`, headers, rows);
+    toast.success(`Exported ${filteredPayments.length} QR payments to CSV!`);
   };
 
   const handleView = () => {

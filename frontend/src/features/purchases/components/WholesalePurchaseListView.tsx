@@ -18,6 +18,7 @@ import {
   type PurchaseRecord,
 } from "../data/mockPurchases";
 import { WholesalePurchaseInvoiceDetailView } from "./WholesalePurchaseInvoiceDetailView";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 
 export function WholesalePurchaseListView() {
@@ -115,7 +116,30 @@ export function WholesalePurchaseListView() {
   };
 
   const handleExport = () => {
-    toast.success(`Exporting Purchase List (${fromDate} to ${toDate}) to Excel...`);
+    if (!filteredPurchases.length) {
+      toast.error("No purchases found to export in this date range");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Vendor Name",
+      "Invoice No",
+      "Total Items",
+      "Total Amount",
+      "Status",
+    ];
+    const rows = filteredPurchases.map((p, idx) => [
+      idx + 1,
+      p.date,
+      p.vendorName,
+      p.invoiceNo,
+      p.totalItems,
+      p.totalAmount,
+      p.status,
+    ]);
+    downloadCsv(`Purchase_List_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${filteredPurchases.length} Purchase Invoices to CSV!`);
   };
 
   const handleAiPriceCheck = () => {

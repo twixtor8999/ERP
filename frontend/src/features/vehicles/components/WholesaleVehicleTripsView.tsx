@@ -16,6 +16,7 @@ import {
 } from "../data/mockVehicles";
 import { WholesaleVehicleTripDetailEditView } from "./WholesaleVehicleTripDetailEditView";
 import { WholesaleVehicleTripDetailsView } from "./WholesaleVehicleTripDetailsView";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 
 export function WholesaleVehicleTripsView() {
@@ -102,7 +103,44 @@ export function WholesaleVehicleTripsView() {
 
 
   const handleExport = () => {
-    toast.success(`Exporting Vehicle Trips (${fromDate} to ${toDate}) to Excel...`);
+    if (!filteredTrips.length) {
+      toast.error("No vehicle trips found to export in this date range");
+      return;
+    }
+    const headers = [
+      "Date",
+      "Vehicle No",
+      "Orders Count",
+      "Invoice Amount",
+      "Returns",
+      "Net Sales",
+      "Start KM",
+      "End KM",
+      "Total KM",
+      "Fixed Rent",
+      "Diesel Expense",
+      "Toll Expense",
+      "Other Expense",
+      "Status",
+    ];
+    const rows = filteredTrips.map((t) => [
+      t.date,
+      t.vehNo,
+      t.ordersCount,
+      t.invoiceAmt,
+      t.returns,
+      t.netSales,
+      t.startKm || "-",
+      t.endKm || "-",
+      t.totalKm || 0,
+      t.fixedRent,
+      t.dieselCost || 0,
+      t.tollCost || 0,
+      t.otherCost || 0,
+      t.status,
+    ]);
+    downloadCsv(`Vehicle_Trips_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${filteredTrips.length} Vehicle Trips to CSV!`);
   };
 
   // Dedicated 2nd Page: Return full detail & edit view when a trip is selected

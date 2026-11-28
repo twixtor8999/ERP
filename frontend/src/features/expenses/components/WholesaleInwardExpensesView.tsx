@@ -19,6 +19,7 @@ import {
 import { getStoredPurchases, saveStoredPurchases } from "@/features/purchases/data/mockPurchases";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { WholesaleInwardExpenseDetailView } from "./WholesaleInwardExpenseDetailView";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 export function WholesaleInwardExpensesView() {
   const navigate = useNavigate();
@@ -124,7 +125,34 @@ export function WholesaleInwardExpensesView() {
   };
 
   const handleExport = () => {
-    toast.success(`Exporting Inward Expenses (${fromDate} to ${toDate}) to Excel...`);
+    if (!filteredExpenses.length) {
+      toast.error("No inward expenses found to export in this date range");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Invoice No",
+      "Invoice Total",
+      "Status",
+      "Approved By",
+      "Approved On",
+      "Vendor Name",
+      "Expenses Type",
+    ];
+    const rows = filteredExpenses.map((e, idx) => [
+      idx + 1,
+      e.date,
+      e.invoiceNo,
+      e.invoiceTotal,
+      e.ap ? "Approved" : "Pending",
+      e.ap?.by || "-",
+      e.ap?.date || "-",
+      e.vendorName,
+      e.expenseType,
+    ]);
+    downloadCsv(`Inward_Expenses_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${filteredExpenses.length} Inward Expenses to CSV!`);
   };
 
   const handleSubmitDate = (e: React.FormEvent) => {

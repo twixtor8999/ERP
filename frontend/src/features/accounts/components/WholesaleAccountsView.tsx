@@ -13,6 +13,7 @@ import {
   Calendar,
 } from "lucide-react";
 import { toast } from "sonner";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getStoredSkus } from "../../inventory/data/mockInventory";
 import { getStoredExpenses } from "../../expenses/data/mockExpenses";
 import { useAuthStore } from "@/stores/auth.store";
@@ -603,9 +604,35 @@ export function WholesaleAccountsView() {
 
   // Handlers
   const handleExport = () => {
-    toast.success("Accounts Export Generated", {
-      description: `Downloaded Accounts_${activeTab.toUpperCase()}_${fromDate}_to_${toDate}.xlsx`,
-    });
+    const rowsToExport = filteredCashRows.concat(filteredBankRows);
+    if (!rowsToExport.length) {
+      toast.error("No account rows to export");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Voucher / Ref",
+      "Party / Customer Name",
+      "Narration",
+      "Type",
+      "Money In / Received (₹)",
+      "Money Out / Paid (₹)",
+      "Balance (₹)",
+    ];
+    const rows = rowsToExport.map((r, idx) => [
+      idx + 1,
+      r.date,
+      r.voucher,
+      r.party,
+      r.narration || "-",
+      r.type,
+      r.moneyIn || 0,
+      r.moneyOut || 0,
+      r.balance || 0,
+    ]);
+    downloadCsv(`Accounts_${activeTab.toUpperCase()}_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${rowsToExport.length} account rows to CSV!`);
   };
 
   const handlePrint = () => {

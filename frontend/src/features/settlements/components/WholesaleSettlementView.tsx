@@ -8,6 +8,7 @@ import { useAuthStore } from "@/stores/auth.store";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { KA28AB3425_SETTLEMENT_ORDERS, SettlementInvoiceOrder } from "../data/mockSettlementOrders";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 function isDeliveredPipelineOrder(po: any): boolean {
   if (!po) return false;
@@ -1017,9 +1018,48 @@ export function WholesaleSettlementView() {
 
   const handleExport = (type = "Vehicle") => {
     setShowExportMenu(false);
-    toast.success(`Exporting ${type} Settlement Report...`, {
-      description: `Downloaded Settlement_${fromDate}_to_${toDate}.xlsx`,
-    });
+    if (!filteredRows.length) {
+      toast.error("No settlement records to export");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Vehicle Number",
+      "Driver Name",
+      "Orders Count",
+      "Invoice Amount",
+      "Full Return",
+      "Partial Return",
+      "Old Return",
+      "Net Amount",
+      "QR / Online Payment",
+      "Cash Received",
+      "Counted Cash (Denominations)",
+      "Cash Difference",
+      "Remarks",
+      "Entered By",
+    ];
+    const rows = filteredRows.map((r, i) => [
+      i + 1,
+      r.date,
+      r.vehicleNumber,
+      r.driverName || "-",
+      r.noOfOrders,
+      r.invoiceAmt,
+      r.fullReturn,
+      r.partialReturn,
+      r.oldReturn,
+      r.netAmt,
+      r.qrPayment,
+      r.cashReceived,
+      r.countedCash ?? "-",
+      r.diff ?? "-",
+      r.remarks || "-",
+      r.enteredBy || "-",
+    ]);
+    downloadCsv(`Settlement_${type}_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${filteredRows.length} ${type} Settlements to CSV!`);
   };
 
   if (activeDenomRow) {

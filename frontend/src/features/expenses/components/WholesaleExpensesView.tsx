@@ -20,6 +20,7 @@ import {
   type ExpenseRecord,
 } from "../data/mockExpenses";
 import { WholesaleExpenseDetailView } from "./WholesaleExpenseDetailView";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 export function WholesaleExpensesView() {
   const navigate = useNavigate();
@@ -227,7 +228,40 @@ export function WholesaleExpensesView() {
   };
 
   const handleExport = () => {
-    toast.success(`Exporting Expenses (${fromDate} to ${toDate}) to Excel...`);
+    if (!filteredExpenses.length) {
+      toast.error("No expenses found to export in this date range");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Category",
+      "Sub Category",
+      "Amount",
+      "Payment Mode",
+      "Paid To",
+      "Vehicle No",
+      "Bill / Invoice No",
+      "Status",
+      "Approved By",
+      "Remarks",
+    ];
+    const rows = filteredExpenses.map((e, idx) => [
+      idx + 1,
+      e.date,
+      e.cat,
+      e.sub || "-",
+      e.amt,
+      e.paymentType,
+      e.paidTo || "-",
+      e.veh || "-",
+      e.billNo || "-",
+      e.ap ? "Approved" : "Pending",
+      e.ap?.by || "-",
+      e.remarks || "-",
+    ]);
+    downloadCsv(`Expenses_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${filteredExpenses.length} Expenses to CSV!`);
   };
 
   const handleSubmitDate = (e: React.FormEvent) => {

@@ -9,6 +9,7 @@ import {
   type CrmStaffMember,
 } from "../data/mockCrmReports";
 import { CrmStaffOrdersDetailView } from "./CrmStaffOrdersDetailView";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getIstDateString } from "@/lib/utilities/istTime";
 
 export function CrmSalesView() {
@@ -81,7 +82,32 @@ export function CrmSalesView() {
   }, [activeStaff, searchQuery]);
 
   const handleExport = () => {
-    toast.success(`Exporting CRM Sales (${appliedFrom} to ${appliedTo}) to Excel...`);
+    if (!filteredStaff.length) {
+      toast.error("No CRM sales rows to export");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Sales Staff",
+      "Phone",
+      "Target Monthly",
+      "Customers Count",
+      "Total Orders",
+      "Total Sales Amount",
+      "Incentive Earned",
+    ];
+    const rows = filteredStaff.map((s, idx) => [
+      idx + 1,
+      s.name,
+      s.phone,
+      s.targetMonthly,
+      s.customersCount,
+      s.ordersCount,
+      s.totalSales,
+      s.incentive,
+    ]);
+    downloadCsv(`CRM_Sales_${appliedFrom}_to_${appliedTo}`, headers, rows);
+    toast.success(`Exported ${filteredStaff.length} CRM sales rows to CSV!`);
   };
 
   const handleSubmitDate = (e: React.FormEvent) => {
