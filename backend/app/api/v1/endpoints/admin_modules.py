@@ -4019,6 +4019,7 @@ class QuickOrderPayload(BaseModel):
     delivery_notes: str | None = None
     idempotency_key: str | None = None
     source: str | None = None
+    merge_into_order_id: str | None = None
 
 
 @router.get("/crm/telecaller/summary")
@@ -4523,6 +4524,102 @@ def place_crm_quick_order(
 
     if not payload.items:
         raise HTTPException(status_code=400, detail="Order must contain at least one item")
+
+    # AISB v4.95 Same-Day Order Merge: Merge items into existing open order if requested
+    target_merge_order = None
+    if payload.merge_into_order_id:
+        target_merge_order = db.scalar(
+            select(Order).where(
+                Order.organization_id == org_id,
+                or_(
+                    Order.id == payload.merge_into_order_id,
+                    Order.order_number == payload.merge_into_order_id,
+                ),
+            )
+        )
+
+    if target_merge_order and str(target_merge_order.status).upper() in (
+        "CONFIRMED", "DRAFT", "PENDING", "PROCESSING", "PLACED", "PACKING"
+    ):
+        order = target_merge_order
+        order_no = order.order_number
+        subtotal = Decimal("0.00")
+        for it in payload.items:
+            subtotal += it.quantity * it.unit_price
+
+        order.total_amount = (order.total_amount or Decimal("0.00")) + subtotal
+        order.subtotal = (order.subtotal or Decimal("0.00")) + subtotal
+        if payload.delivery_notes and payload.delivery_notes.strip():
+            order.delivery_notes = f"{order.delivery_notes or ''}; {payload.delivery_notes.strip()}".strip("; ")
+
+        for it in payload.items:
+            variant = db.scalar(select(ProductVariant).where(ProductVariant.id == it.variant_id))
+            if not variant and it.variant_id:
+                variant = db.scalar(
+                    select(ProductVariant)
+                    .join(Product, ProductVariant.product_id == Product.id)
+                    .where(
+                        Product.organization_id == org_id,
+                        or_(
+                            ProductVariant.sku == it.variant_id,
+                            ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
+                            ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
+                        ),
+                    )
+                )
+            if not variant and it.product_name and it.product_name.strip():
+                pname = it.product_name.strip()
+                variant = db.scalar(
+                    select(ProductVariant)
+                    .join(Product, ProductVariant.product_id == Product.id)
+                    .where(
+                        Product.organization_id == org_id,
+                        func.lower(Product.name) == pname.lower(),
+                    )
+                )
+            if not variant:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Product SKU not found in database: {it.product_name or it.variant_id}",
+                )
+
+            resolved_variant_id = variant.id
+            line_tot = it.quantity * it.unit_price
+            db.add(
+                OrderItem(
+                    id=str(uuid.uuid4()),
+                    order_id=order.id,
+                    product_variant_id=resolved_variant_id,
+                    product_name=variant.product.name if variant.product else (it.product_name or "Item"),
+                    sku=variant.sku,
+                    quantity=it.quantity,
+                    picked_quantity=it.quantity,
+                    picking_status="PICKED",
+                    unit_price=it.unit_price,
+                    total_amount=line_tot,
+                )
+            )
+            reserve_order_item_stock(
+                db=db,
+                org_id=org_id,
+                order_id=order.id,
+                variant_id=resolved_variant_id,
+                qty=it.quantity,
+                order_number=order_no,
+                actor_id=current_user.user_id,
+            )
+
+        customer.current_balance = (customer.current_balance or Decimal("0.00")) + subtotal
+        db.commit()
+        db.refresh(order)
+        return {
+            "success": True,
+            "merged": True,
+            "order_id": order.id,
+            "order_number": order.order_number,
+            "total_amount": float(order.total_amount or 0),
+            "status": order.status,
+        }
 
     # Generate collision-proof sequential order_number & invoice_number
     # (safe even after order deletions)

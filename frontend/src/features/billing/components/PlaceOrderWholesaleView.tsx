@@ -11,6 +11,7 @@ import {
   Trash2,
   Package,
   RotateCcw,
+  AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
@@ -257,6 +258,7 @@ export function PlaceOrderWholesaleView() {
   const [viewingOrderDetails, setViewingOrderDetails] = useState<CustomerOrderRecord | null>(null);
   const [deliveryRemarks, setDeliveryRemarks] = useState("");
   const [showCelebration, setShowCelebration] = useState(false);
+  const [existingOrderToMerge, setExistingOrderToMerge] = useState<CustomerOrderRecord | null>(null);
 
   // Customer creation modal
   const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
@@ -421,11 +423,31 @@ export function PlaceOrderWholesaleView() {
     }
   };
 
-  const handleConfirmOrder = () => {
+  const handleConfirmOrder = (bypassMergePrompt: boolean = false) => {
     if (cartItemCount === 0) {
       toast.error("Cart is empty. Please add items to place an order.");
       return;
     }
+
+    // AISB v4.95 Same-Day Order Merge check:
+    // If the customer already placed an order today that is still in Placed / Packing stage,
+    // prompt user to merge rather than creating a fragmented second bill.
+    if (!bypassMergePrompt && activeCustomerForOrder) {
+      const todayIso = new Date().toISOString().split("T")[0] || "";
+      const existingOpenOrder = allOrders.find((o) => {
+        const matchCust = String(o.customerId) === String(activeCustomerForOrder.id);
+        const orderDateStr = String(o.date || o.at || "");
+        const isToday = Boolean(todayIso && (orderDateStr.startsWith(todayIso) || orderDateStr.includes(todayIso)));
+        const isOpenStage = o.status === "placed" || o.status === "packing";
+        return matchCust && isToday && isOpenStage;
+      });
+
+      if (existingOpenOrder) {
+        setExistingOrderToMerge(existingOpenOrder);
+        return;
+      }
+    }
+
     const orderNo = "ORD-" + Math.floor(1665 + Math.random() * 50);
     const newItems = Object.entries(cart).map(([productId, qty]) => {
       const prod = allProducts.find((p) => p.id === productId);
@@ -487,6 +509,83 @@ export function PlaceOrderWholesaleView() {
     toast.success("Order Placed Successfully!", {
       description: `Order ${orderNo} created for ${activeCustomerForOrder?.name} (${activeCustomerForOrder?.village}) - ₹${cartTotal.toLocaleString("en-IN")}. Sent to Packing tab.`,
     });
+    setShowCelebration(true);
+    setCart({});
+    setIsViewingCart(false);
+    setActiveCustomerForOrder(null);
+  };
+
+  const handleExecuteMerge = (targetOrder: CustomerOrderRecord) => {
+    const newItems = Object.entries(cart).map(([productId, qty]) => {
+      const prod = allProducts.find((p) => p.id === productId);
+      return {
+        skuId: productId,
+        name: prod ? prod.name : "Item",
+        qty: qty,
+        price: prod ? prod.price : 100,
+        amount: (prod ? prod.price : 100) * qty,
+      };
+    });
+
+    const updatedItems = [...(targetOrder.items || [])];
+    for (const newItem of newItems) {
+      const existingIdx = updatedItems.findIndex(
+        (it) => it.skuId === newItem.skuId || it.name.toLowerCase() === newItem.name.toLowerCase()
+      );
+      if (existingIdx >= 0) {
+        const prev = updatedItems[existingIdx];
+        if (prev) {
+          const combinedQty = (prev.qty || 0) + newItem.qty;
+          updatedItems[existingIdx] = {
+            ...prev,
+            qty: combinedQty,
+            amount: combinedQty * (prev.price || newItem.price),
+          };
+        }
+      } else {
+        updatedItems.push(newItem);
+      }
+    }
+
+    const newTotal = (Number(targetOrder.total) || 0) + cartTotal;
+    const mergedRecord: CustomerOrderRecord = {
+      ...targetOrder,
+      items: updatedItems,
+      total: newTotal,
+    };
+
+    setAllOrders((prev) =>
+      prev.map((o) => (o.id === targetOrder.id ? mergedRecord : o))
+    );
+
+    // Call backend with merge_into_order_id
+    void apiClient.post("/api/v1/admin/crm/quick-order", {
+      customer_id: String(activeCustomerForOrder?.id || targetOrder.customerId),
+      customer_name: activeCustomerForOrder?.name || "Customer",
+      customer_phone: activeCustomerForOrder?.phone || "",
+      items: newItems.map((it) => ({
+        variant_id: String(it.skuId),
+        product_name: it.name,
+        quantity: it.qty,
+        unit_price: it.price,
+      })),
+      payment_method: "CASH",
+      paid_amount: 0,
+      delivery_notes: deliveryRemarks.trim() || undefined,
+      source: "STORE",
+      merge_into_order_id: targetOrder.id,
+    })
+      .then(() => {
+        window.dispatchEvent(new Event("crm_order_placed"));
+      })
+      .catch(() => {
+        toast.error("Failed to merge order on server. Please retry.");
+      });
+
+    toast.success(`Items Added to ${targetOrder.orderNo}!`, {
+      description: `Combined ${cartItemCount} item(s) into open order for ${activeCustomerForOrder?.name}. New Total: ₹${newTotal.toLocaleString("en-IN")}.`,
+    });
+    setExistingOrderToMerge(null);
     setShowCelebration(true);
     setCart({});
     setIsViewingCart(false);
@@ -878,7 +977,7 @@ export function PlaceOrderWholesaleView() {
               </div>
               <button
                 type="button"
-                onClick={handleConfirmOrder}
+                onClick={() => handleConfirmOrder(false)}
                 disabled={cartItemCount === 0}
                 className="px-6 py-2.5 bg-[#0d1b4c] hover:bg-[#081233] disabled:opacity-50 text-white text-xs font-black rounded-xl shadow-md transition cursor-pointer"
               >
@@ -1482,6 +1581,76 @@ export function PlaceOrderWholesaleView() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* SAME-DAY ORDER MERGE PROMPT MODAL (AISB v4.95 Specification) */}
+      {/* ======================================================== */}
+      {existingOrderToMerge && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className="p-4 border-b border-amber-100 flex items-center justify-between bg-amber-50/80">
+              <div className="text-sm font-extrabold text-amber-950 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Existing Open Order Found</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExistingOrderToMerge(null)}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-white/80 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <p className="text-xs text-slate-700 leading-relaxed">
+                <b className="text-slate-900">{(activeCustomerForOrder as CustomerOption | null)?.name || "This customer"}</b> already has an open order (
+                <span className="font-bold text-blue-700">{existingOrderToMerge.orderNo}</span>) placed today, currently in{" "}
+                <span className="font-bold uppercase text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded text-[10px]">
+                  {existingOrderToMerge.status}
+                </span>{" "}
+                stage (₹{Number(existingOrderToMerge.total).toLocaleString("en-IN")}).
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                  New Cart Items to Add
+                </div>
+                <div className="font-extrabold text-slate-900 text-sm">
+                  {cartItemCount} item(s) · ₹{cartTotal.toLocaleString("en-IN")}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Total after merging: <b className="text-emerald-700">₹{(Number(existingOrderToMerge.total || 0) + cartTotal).toLocaleString("en-IN")}</b>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-normal">
+                Merging combines these items into a single packing box, single delivery stop, and single customer invoice.
+              </p>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 bg-slate-50/80 flex flex-col sm:flex-row items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setExistingOrderToMerge(null);
+                  handleConfirmOrder(true);
+                }}
+                className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer transition"
+              >
+                Create as Separate Order
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExecuteMerge(existingOrderToMerge)}
+                className="w-full sm:w-auto px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer transition shadow-xs"
+              >
+                ✓ Add items to {existingOrderToMerge.orderNo}
+              </button>
+            </div>
           </div>
         </div>
       )}
