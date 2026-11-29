@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -8,6 +8,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
+import { fetchSuppliers } from "@/lib/api/apiService";
 import {
   getStoredVendors,
   saveStoredVendors,
@@ -22,6 +24,34 @@ export function WholesaleVendorsView() {
   const navigate = useNavigate();
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
   const purchases = getStoredPurchases();
+
+  useEffect(() => {
+    let active = true;
+    fetchSuppliers()
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        const mapped: VendorRecord[] = list.map((s: any, idx: number) => {
+          const g = String(s.gstin || "").trim().toUpperCase();
+          const st = g.length >= 2 ? STATE_CODE_MAP[g.slice(0, 2)] || "Karnataka" : "Karnataka";
+          return {
+            id: Number(String(s.id).replace(/\D/g, "").slice(0, 12)) || idx + 1,
+            name: s.name || s.company_name || "Vendor",
+            gstin: g,
+            ph: s.phone || "",
+            state: st,
+            pan: g.length >= 12 ? g.slice(2, 12) : "",
+            addr: s.address || "",
+            createdAt: new Date().toISOString().slice(0, 10),
+          };
+        });
+        setVendors(mapped);
+        saveStoredVendors(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Create form state
   const [vendorName, setVendorName] = useState("");
@@ -52,7 +82,7 @@ export function WholesaleVendorsView() {
     return "";
   }, [gstin]);
 
-  const handleSaveVendor = (e: React.FormEvent) => {
+  const handleSaveVendor = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!vendorName.trim()) {
@@ -94,14 +124,28 @@ export function WholesaleVendorsView() {
       state: derivedState || "Karnataka",
       pan: derivedPan || cleanGst.slice(2, 12),
       addr: address.trim(),
-      createdAt: new Date().toISOString().split("T")[0] || "2026-11-22",
+      createdAt: new Date().toISOString().slice(0, 10),
     };
+
+    try {
+      await apiClient.post("/api/v1/admin/suppliers", {
+        company_name: newVendor.name,
+        contact_person: newVendor.name,
+        phone: cleanPhone,
+        gstin: cleanGst,
+        address: newVendor.addr,
+      });
+    } catch {
+      toast.error("Failed to save vendor to database");
+      return;
+    }
 
     const updated = [newVendor, ...vendors];
     setVendors(updated);
     saveStoredVendors(updated);
+    window.dispatchEvent(new Event("vendors_updated"));
 
-    toast.success(`Vendor "${newVendor.name}" saved successfully!`);
+    toast.success(`Vendor "${newVendor.name}" saved to Railway DB!`);
 
     // Reset form
     setVendorName("");
