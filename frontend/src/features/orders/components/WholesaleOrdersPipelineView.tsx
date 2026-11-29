@@ -1024,13 +1024,6 @@ export function WholesaleOrdersPipelineView() {
           }
         }
 
-        // 4. Base demo orders (only add if not present, never override real CRM orders)
-        for (const initO of INITIAL_PIPELINE_ORDERS) {
-          if (!orderMap.has(initO.orderNo)) {
-            orderMap.set(initO.orderNo, initO);
-          }
-        }
-
         const merged = Array.from(orderMap.values());
         safeSavePipelineOrders(merged);
         return merged;
