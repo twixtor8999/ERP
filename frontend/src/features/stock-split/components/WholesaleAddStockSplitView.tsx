@@ -35,6 +35,7 @@ export function getProductBaseFamily(name: string): string {
     .replace(CONTAINER_REGEX, ' ')
     .replace(PRICE_REGEX, ' ')
     .replace(/\b(?:x|\*)\s*\d+\b/g, ' ')
+    .replace(/\bbellet\b/g, 'bullet')
     .replace(/[^a-z0-9\u0C80-\u0CFF\u0900-\u097F]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -56,9 +57,13 @@ function getMatchingChildVariations(
   });
 }
 
-const GENERIC_TOKENS = new Set([
+const GENERIC_COMMODITY_TOKENS = new Set([
   'bag', 'box', 'pkt', 'pcs', 'unit', 'and', 'the', 'for', 'with', 'fine', 'item', 'gold',
-  'soap', 'powder', 'oil', 'dal', 'atta', 'flour', 'salt', 'tea', 'sugar'
+  'soap', 'powder', 'oil', 'dal', 'atta', 'flour', 'salt', 'tea', 'sugar',
+  'rice', 'sooji', 'rava', 'wheat', 'grain', 'maida', 'besan', 'poha', 'chana',
+  'mirchi', 'chilli', 'turmeric', 'jeera', 'mustard', 'detergent', 'biscuit', 'biscuits',
+  'paste', 'diaper', 'diapers', 'bath', 'washing', 'cleaner', 'special', 'super', 'loose',
+  'kg', 'kgs', 'kilo', 'gram', 'grams', 'gm', 'gms', 'ltr', 'ltrs', 'litre', 'litres', 'ml'
 ]);
 
 const SPLIT_LINKS_KEY = 'erp_stock_split_links';
@@ -89,25 +94,29 @@ export function getRelatedChildOptions(
 ): { selectableChildOptions: SplitSkuOption[]; suggestedChildIds: Set<string> } {
   const parentIdStr = String(parent.id);
   const parentBaseFamily = getProductBaseFamily(parent.name);
-  const allParentTokens = parentBaseFamily.split(/\s+/).filter((t) => t.length >= 3);
-  const specificTokens = allParentTokens.filter((t) => !GENERIC_TOKENS.has(t));
-  const tokensToMatch = specificTokens.length > 0 ? specificTokens : allParentTokens;
+  const parentBrandTokens = parentBaseFamily
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !GENERIC_COMMODITY_TOKENS.has(t));
 
   const candidates = allSkus.filter((s) => String(s.id) !== parentIdStr);
 
-  // Exact sister pack variations (e.g. Aramane Detergent Soap 60Pcs Box -> 12Pcs Pkt)
+  // 1. Explicitly linked items via "+ Add split item" (AISB v4.55 D.spLink[skuId])
+  const linkedSet = new Set((linkedChildIds || []).map(String));
+  const linkedItems = candidates.filter((s) => linkedSet.has(String(s.id)));
+
+  // 2. Exact sister pack variations (e.g. "Bullet Rice 26Kg Bag" -> "Bullet Rice 5Kg Bag", "Bullet Rice 1Kg Pkt", etc.)
   const exactFamilyVariations = candidates.filter(
     (s) => getProductBaseFamily(s.name) === parentBaseFamily
   );
   const familyIds = new Set(exactFamilyVariations.map((s) => String(s.id)));
 
-  // Explicitly linked items via "+ Add split item" (AISB v4.55 D.spLink[skuId])
-  const linkedSet = new Set((linkedChildIds || []).map(String));
-  const linkedItems = candidates.filter((s) => linkedSet.has(String(s.id)));
-
-  // Related items sharing brand / specific product token AND matching category (e.g. Rice -> other Rice)
-  const relatedItems = candidates.filter((s) => {
+  // 3. Related items sharing the specific brand name within the same category
+  // (e.g. parent has brand token "bullet" -> only items containing "bullet" in the same category)
+  // NEVER matching generic commodity words like "rice", "oil", "soap", etc.
+  const brandVariations = candidates.filter((s) => {
     if (familyIds.has(String(s.id)) || linkedSet.has(String(s.id))) return false;
+    if (parentBrandTokens.length === 0) return false;
+
     const sameCategory =
       parent.category &&
       s.category &&
@@ -115,25 +124,22 @@ export function getRelatedChildOptions(
     if (!sameCategory) return false;
 
     const childBaseFamily = getProductBaseFamily(s.name);
-    return tokensToMatch.some((tok) => childBaseFamily.includes(tok));
+    // Must match ALL distinctive brand tokens of the parent (e.g. "bullet", NOT other rice brands)
+    return parentBrandTokens.every((tok) => childBaseFamily.includes(tok));
   });
 
-  const allRelated = [...exactFamilyVariations, ...linkedItems, ...relatedItems];
-  // Filter out stock <= 0 (hide zero stock in split side to prevent admin confusion)
-  const inStockRelated = allRelated.filter((s) => (Number(s.stock) || 0) > 0);
-  const selectable =
-    inStockRelated.length > 0
-      ? inStockRelated
-      : exactFamilyVariations.length > 0
-        ? exactFamilyVariations
-        : allRelated;
+  const allMatching = [...linkedItems, ...exactFamilyVariations, ...brandVariations];
 
-  // Linked items explicitly added by Owner/Admin must always be available
-  linkedItems.forEach((l) => {
-    if (!selectable.some((s) => String(s.id) === String(l.id))) {
-      selectable.push(l);
+  // Deduplicate items while preserving priority order
+  const seenIds = new Set<string>();
+  const selectable: SplitSkuOption[] = [];
+  for (const item of allMatching) {
+    const idStr = String(item.id);
+    if (!seenIds.has(idStr)) {
+      seenIds.add(idStr);
+      selectable.push(item);
     }
-  });
+  }
 
   return {
     selectableChildOptions: selectable,
@@ -576,6 +582,16 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
     [skuOptions, selectedParentId]
   );
 
+  const linkedForParent = useMemo(
+    () => (parentSku ? splitLinks[String(parentSku.id)] || [] : []),
+    [splitLinks, parentSku]
+  );
+
+  const { selectableChildOptions, suggestedChildIds } = useMemo(() => {
+    if (!parentSku) return { selectableChildOptions: [], suggestedChildIds: new Set<string>() };
+    return getRelatedChildOptions(parentSku, skuOptions, linkedForParent);
+  }, [parentSku, skuOptions, linkedForParent]);
+
   const outQtyNum = Math.max(0, Number(outQtyInput) || 0);
   const totalInQty = splitRows.reduce((sum, r) => sum + Math.max(0, Number(r.inQty) || 0), 0);
   const shrinkageQtyNum = Math.max(0, Number(shrinkageQtyInput) || 0);
@@ -970,13 +986,6 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                       ? ((outQtyNum * parentSku.cost) / totalInQty).toFixed(2)
                       : 'auto';
 
-                  // Only show matching relevant items with stock > 0 + explicitly linked items (AISB v4.55 spLink)
-                  const linkedForParent = splitLinks[String(parentSku.id)] || [];
-                  const { selectableChildOptions, suggestedChildIds } = getRelatedChildOptions(
-                    parentSku,
-                    skuOptions,
-                    linkedForParent
-                  );
                   return (
                     <div
                       key={row.uid}
@@ -1103,13 +1112,16 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                     className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">No shrinkage</option>
-                    {skuOptions
-                      .filter((s) => (Number(s.stock) || 0) > 0)
-                      .map((s) => (
-                        <option key={s.id} value={String(s.id)}>
-                          {s.name} (Stock: {s.stock})
-                        </option>
-                      ))}
+                    {parentSku && (
+                      <option value={String(parentSku.id)}>
+                        {parentSku.name} (Stock: {parentSku.stock})
+                      </option>
+                    )}
+                    {selectableChildOptions.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name} (Stock: {s.stock})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
