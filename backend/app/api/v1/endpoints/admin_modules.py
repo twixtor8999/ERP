@@ -1950,8 +1950,7 @@ def list_admin_employees(
             "has_login": bool(e.user_id),
             "role": r_slug,
         })
-    return res
-ults
+    return results
 
 
 @router.post("/employees", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -2149,8 +2148,7 @@ def list_pending_access_requests(
             "created_at": u.created_at.isoformat() if u.created_at else None,
             "approval_status": u.approval_status,
         })
-    return res
-ults
+    return results
 
 
 @router.post("/access-requests/{user_id}/approve", dependencies=[Depends(require_admin_user)])
@@ -2536,8 +2534,7 @@ def list_admin_expenses(
             "status": e.status,
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
-    return res
-ults
+    return results
 
 
 @router.post("/expenses", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -3162,8 +3159,7 @@ def get_inventory_ledger(
             "created_by": m.created_by,
             "notes": m.notes,
         })
-    return res
-ults
+    return results
 
 
 @router.get("/inventory/reconcile", dependencies=[Depends(require_admin_user)])
@@ -5242,8 +5238,7 @@ def get_crm_orders_status(
             "delivery_notes": o.delivery_notes,
             "items": items_by_order.get(o.id, []),
         })
-    return res
-ults
+    return results
 
 
 def _extract_delivery_note_tag(notes: str | None, tag: str) -> str | None:
@@ -6686,8 +6681,7 @@ def list_stock_splits(
             "operatorName": entry["operatorName"],
             "notes": entry["notes"],
         })
-    return res
-ult
+    return result
 
 
 @router.post("/inventory/stock-split", dependencies=[Depends(require_admin_user)])
