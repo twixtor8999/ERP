@@ -788,17 +788,7 @@ function stripRoleSuffix(name?: string): string {
   return (name || "Staff").replace(/\s*\([^)]*\)\s*$/g, "").trim();
 }
 
-function normalizePipelineOrder(o: PipelineOrder): PipelineOrder {
-  const rawCreator = o.createdBy || "";
-  const isAdminPlaced =
-    /\((super admin|admin|owner|business owner)\)/i.test(rawCreator) ||
-    o.source === "Admin";
-  return {
-    ...o,
-    createdBy: stripRoleSuffix(rawCreator),
-    source: isAdminPlaced ? "Store" : o.source,
-  };
-}
+
 
 export function WholesaleOrdersPipelineView() {
   const navigate = useNavigate();
@@ -939,148 +929,24 @@ export function WholesaleOrdersPipelineView() {
     }
   }, []);
 
-  const lastStorageMapRef = useRef<Map<string, string>>(new Map());
-
-  // Sync real-time orders directly from local storage only when raw payloads changed
-  const syncOrdersFromStorage = useCallback((force = false) => {
-    if (typeof window === "undefined") return;
-
-    try {
-      const relevantKeys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && (key === "crm_wholesale_pipeline_orders" || key.startsWith("crm_reports_") || key === "crm_orders_master")) {
-          relevantKeys.push(key);
-        }
-      }
-      const nextRaw = new Map<string, string>();
-      let unchanged = !force && relevantKeys.length === lastStorageMapRef.current.size;
-      for (const k of relevantKeys) {
-        const val = localStorage.getItem(k) || "";
-        nextRaw.set(k, val);
-        if (unchanged && lastStorageMapRef.current.get(k) !== val) {
-          unchanged = false;
-        }
-      }
-
-      if (unchanged) {
-        return;
-      }
-      lastStorageMapRef.current = nextRaw;
-
-      // 1. Live orders are synced directly from Railway PostgreSQL
-      const pipelineOrders: PipelineOrder[] = [];
-
-      // 2. Read CRM reports across all stored dates in localStorage
-      const reportOrders: PipelineOrder[] = [];
-      const prevOrdersMap = new Map<string, PipelineOrder>(orders.map((o) => [o.orderNo, o]));
-
-      try {
-        for (const key of relevantKeys) {
-          if (key.startsWith("crm_reports_") || key === "crm_orders_master") {
-            const raw = localStorage.getItem(key);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              const list = Array.isArray(parsed) ? parsed : (parsed.my_orders || []);
-              if (Array.isArray(list)) {
-                for (const mo of list) {
-                  const oNo = mo.order_number || mo.orderNo;
-                  if (!oNo) continue;
-                  const prevVeh = prevOrdersMap.get(oNo)?.vehicleNo || "";
-                  reportOrders.push({
-                    id: mo.id || `ord-${oNo}`,
-                    orderNo: oNo,
-                    customerName: mo.customer_name || mo.customerName || "Customer",
-                    shopName: mo.shop_name || mo.shopName || "Kirana Store",
-                    village: mo.village || "Bijapur",
-                    route: mo.route || "Bijapur Route",
-                    createdBy: stripRoleSuffix(mo.telecaller_name || mo.createdBy || "Pushpa Patil"),
-                    source: "CRM",
-                    orderDate: mo.order_date || mo.orderDate || "24-11-2026",
-                    orderTime: mo.order_placed ? (mo.order_placed.split(" ")[1] || "10:30 am") : (mo.orderTime || "10:30 am"),
-                    phone: mo.customer_phone || mo.phone || "",
-                    vehicleNo: (mo.vehicle_no && !/^\d{10,}$/.test(String(mo.vehicle_no)) ? String(mo.vehicle_no) : "") || prevVeh,
-                    total: mo.total_amount || mo.total || 0,
-                    balance: 0,
-                    stage: "packing",
-                    status: mo.status || "placed",
-                    items: (mo.items && mo.items.length > 0)
-                      ? mo.items.map((it: any) => ({
-                        name: it.product_name || it.name,
-                        unit: it.unit || "Unit",
-                        qty: it.quantity || it.qty || 1,
-                        price: it.unit_price || it.price || 0,
-                        rate: it.unit_price || it.price || 0,
-                        gst: "5%",
-                        amount: it.total_amount || it.amount || 0,
-                      }))
-                      : [{ name: "FMCG Grocery Package", unit: "Pkg", qty: 1, price: mo.total_amount || 140, amount: mo.total_amount || 140 }],
-                  });
-                }
-              }
-            }
-          }
-        }
-      } catch { }
-
-      setOrders((prev) => {
-        const orderMap = new Map<string, PipelineOrder>();
-
-        // 1. CRM real-time orders (highest priority so newly placed orders like ORD-0494 appear at ROW 1)
-        for (const ro of reportOrders) {
-          orderMap.set(ro.orderNo, ro);
-        }
-
-        // 2. Authoritative pipeline orders from local storage
-        for (const po of pipelineOrders) {
-          orderMap.set(po.orderNo, normalizePipelineOrder(po));
-        }
-
-        // 3. Prior state orders
-        for (const o of prev) {
-          if (!orderMap.has(o.orderNo)) {
-            orderMap.set(o.orderNo, o);
-          }
-        }
-
-        const merged = Array.from(orderMap.values());
-        safeSavePipelineOrders(merged);
-        return merged;
-      });
-    } catch { }
-  }, []);
-
-  // Fetch on mount, listen to storage events, and check lazily every 15 seconds (skips work if unchanged)
+  // Fetch on mount and poll real-time orders directly from PostgreSQL API every 15 seconds
   useEffect(() => {
     fetchLiveOrders();
-    syncOrdersFromStorage(true);
-
-    const handleStorageChange = (e: StorageEvent) => {
-      if (
-        e.key === "crm_wholesale_pipeline_orders" ||
-        (e.key && e.key.startsWith("crm_reports_")) ||
-        e.key === "crm_orders_master"
-      ) {
-        syncOrdersFromStorage(true);
-      }
-    };
 
     const handleCustomCrmOrder = () => {
       fetchLiveOrders();
     };
 
-    window.addEventListener("storage", handleStorageChange);
     window.addEventListener("crm_order_placed", handleCustomCrmOrder);
     const interval = setInterval(() => {
-      syncOrdersFromStorage(false);
+      fetchLiveOrders();
     }, 15000);
 
     return () => {
-      window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("crm_order_placed", handleCustomCrmOrder);
       clearInterval(interval);
     };
-  }, [fetchLiveOrders, syncOrdersFromStorage]);
+  }, [fetchLiveOrders]);
 
   // Stage filters
   const [routeFilter, setRouteFilter] = useState("");
@@ -2851,7 +2717,6 @@ export function WholesaleOrdersPipelineView() {
             onClick={() => {
               setAppliedFromDate(fromDate);
               setAppliedToDate(toDate);
-              syncOrdersFromStorage();
               fetchLiveOrders(fromDate, toDate);
               toast.info("Filter Applied", { description: `Loaded orders for ${fromDate} to ${toDate}` });
             }}
