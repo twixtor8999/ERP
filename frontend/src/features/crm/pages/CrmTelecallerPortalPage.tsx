@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CallingsRunSheetView } from "../components/CallingsRunSheetView";
 import { FireworksOverlay } from "../components/FireworksOverlay";
 import { getIstDateString, getIstDisplayDate, isDateInRange } from "@/lib/utilities/istTime";
+import { useRealtimeStream } from "@/lib/realtime/useRealtimeStream";
 import {
   Phone,
   ShoppingCart,
@@ -1217,18 +1218,38 @@ export function CrmTelecallerPortalPage() {
       });
 
       loadDashboardData(false);
-    }, 30000);
+    }, 15000);
 
     const onInventoryUpdated = () => {
       loadDashboardData(false);
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadDashboardData(false);
+      }
+    };
     window.addEventListener("inventory_updated", onInventoryUpdated);
+    window.addEventListener("crm_order_placed", onInventoryUpdated);
+    window.addEventListener("focus", onInventoryUpdated);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       clearInterval(syncInterval);
       window.removeEventListener("inventory_updated", onInventoryUpdated);
+      window.removeEventListener("crm_order_placed", onInventoryUpdated);
+      window.removeEventListener("focus", onInventoryUpdated);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, []);
+
+  useRealtimeStream({
+    onEvent: (ev) => {
+      const t = (ev.type || "").toUpperCase();
+      if (t.includes("INVENTORY") || t.includes("ORDER")) {
+        loadDashboardData(false);
+      }
+    },
+  });
 
   // When switching views, immediately refresh data corresponding to that view
   useEffect(() => {
@@ -2490,6 +2511,8 @@ export function CrmTelecallerPortalPage() {
 
       // Notify other open modules to refresh directly from Railway PostgreSQL (no localStorage order writes)
       window.dispatchEvent(new Event("crm_order_placed"));
+      window.dispatchEvent(new Event("inventory_updated"));
+      void loadDashboardData(false);
 
       // Immediately add to ordersList in state so if they view Order Status, it's right at the top
       setOrdersList((prev) => [newOrder, ...prev.filter((o) => o.order_number !== newOrder.order_number)]);

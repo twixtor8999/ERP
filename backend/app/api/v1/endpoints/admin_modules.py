@@ -218,12 +218,15 @@ def list_admin_products(
     )).all()}
 
     # Preload stock balances aggregated by product_variant_id
-    stocks = {}
+    stocks_on_hand: dict[str, float] = {}
+    stocks_reserved: dict[str, float] = {}
     stock_recs = db.scalars(
         select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)
     ).all()
     for sb in stock_recs:
-        stocks[sb.product_variant_id] = stocks.get(sb.product_variant_id, 0.0) + float(sb.quantity_on_hand)
+        vid = sb.product_variant_id
+        stocks_on_hand[vid] = stocks_on_hand.get(vid, 0.0) + float(sb.quantity_on_hand or 0)
+        stocks_reserved[vid] = stocks_reserved.get(vid, 0.0) + float(sb.quantity_reserved or 0)
 
     # Preload alternate barcodes by product_variant_id
     alt_barcodes: dict[str, list[str]] = {}
@@ -242,7 +245,9 @@ def list_admin_products(
 
     for p in products:
         variants = variants_by_prod.get(p.id, [])
-        prod_stock = sum(stocks.get(v.id, 0.0) for v in variants)
+        prod_stock = sum(stocks_on_hand.get(v.id, 0.0) for v in variants)
+        prod_reserved = sum(stocks_reserved.get(v.id, 0.0) for v in variants)
+        prod_available = max(0.0, round(prod_stock - prod_reserved, 4))
 
         # Status filter check
         if status_filter == "LOW_STOCK" and not (0 < prod_stock <= 10):
@@ -294,6 +299,8 @@ def list_admin_products(
             "is_expiry_tracked": p.is_expiry_tracked,
             "is_active": p.is_active,
             "stock_on_hand": prod_stock,
+            "stock_reserved": prod_reserved,
+            "available_stock": prod_available,
             "variants": [
                 {
                     "id": v.id,
@@ -306,7 +313,12 @@ def list_admin_products(
                     "mrp": float(v.mrp or v.selling_price),
                     "wholesale_price": float(v.wholesale_price or 0.0),
                     "min_selling_price": float(v.min_selling_price or 0.0),
-                    "stock_on_hand": stocks.get(v.id, 0.0),
+                    "stock_on_hand": stocks_on_hand.get(v.id, 0.0),
+                    "stock_reserved": stocks_reserved.get(v.id, 0.0),
+                    "available_stock": max(
+                        0.0,
+                        round(stocks_on_hand.get(v.id, 0.0) - stocks_reserved.get(v.id, 0.0), 4),
+                    ),
                     "margin_percentage": (
                         round(float((v.selling_price - v.cost_price) / v.selling_price * 100), 2)
                         if v.selling_price > 0 else 0.0
@@ -317,7 +329,7 @@ def list_admin_products(
             "selling_price": float(variants[0].selling_price) if variants else 0.0,
             "cost_price": float(variants[0].cost_price) if variants else 0.0,
             "mrp": float(variants[0].mrp or variants[0].selling_price) if variants else 0.0,
-            "current_stock": prod_stock,
+            "current_stock": prod_available,
         })
     return res
 
@@ -4604,6 +4616,20 @@ def place_crm_quick_order(
 
     db.commit()
 
+    try:
+        import anyio
+        anyio.from_thread.run(
+            ws_manager.broadcast_event,
+            "INVENTORY_RESERVED",
+            org_id,
+            branch_id or "",
+            f"Order {order_no} placed — stock reserved",
+            {"order_id": order.id, "order_number": order_no},
+            current_user.user_id,
+        )
+    except Exception:
+        pass
+
     return {
         "success": True,
         "id": order.id,
@@ -5557,6 +5583,19 @@ def update_crm_order_stage(
             )
         
         db.commit()
+        try:
+            import anyio
+            anyio.from_thread.run(
+                ws_manager.broadcast_event,
+                "INVENTORY_UPDATED",
+                org_id,
+                order.branch_id or "",
+                f"Order {order.order_number} moved to {stage}",
+                {"order_id": order.id, "order_number": order.order_number, "stage": stage},
+                current_user.user_id,
+            )
+        except Exception:
+            pass
         return {"status": "success", "order_id": order.id, "stage": stage, "db_status": order.status, "restocked_qty": restocked_qty}
 
     return {"status": "cached", "order_id": order_id, "stage": stage}
@@ -6239,7 +6278,7 @@ def _aggregate_daily_order_and_movement_maps(
         mt = (mv_type or "").upper()
         m_ref = (mv_ref_type or "").upper()
 
-        if mt in ("RETURN", "SALES_RETURN") or m_ref == "ORDER_RETURN":
+        if (mt in ("RETURN", "SALES_RETURN") and m_ref != "ORDER_CANCEL") or m_ref == "ORDER_RETURN":
             # Real-time ledger sales return: items restocked back into inventory from order returns
             sales_return[key] = sales_return.get(key, 0.0) + abs(q_val)
         elif mt in ("IN", "PURCHASE"):

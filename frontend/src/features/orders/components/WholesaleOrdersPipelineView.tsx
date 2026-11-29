@@ -851,17 +851,17 @@ export function WholesaleOrdersPipelineView() {
 
             const mappedItems = (bo.items && bo.items.length > 0)
               ? bo.items.map((it: any) => ({
-                  name: it.product_name,
-                  unit: "Unit",
-                  qty: it.quantity,
-                  price: it.unit_price,
-                  rate: it.unit_price,
-                  gst: "5%",
-                  amount: it.total_amount != null ? it.total_amount : (it.quantity || 0) * (it.unit_price || 0),
-                }))
+                name: it.product_name,
+                unit: "Unit",
+                qty: it.quantity,
+                price: it.unit_price,
+                rate: it.unit_price,
+                gst: "5%",
+                amount: it.total_amount != null ? it.total_amount : (it.quantity || 0) * (it.unit_price || 0),
+              }))
               : existing?.items || [
-                  { name: "General FMCG Items", unit: "Pkt", qty: 1, price: bo.total_amount || 100, amount: bo.total_amount || 100 },
-                ];
+                { name: "General FMCG Items", unit: "Pkt", qty: 1, price: bo.total_amount || 100, amount: bo.total_amount || 100 },
+              ];
 
             const computedItemsTotal = mappedItems.reduce((sum: number, it: any) => {
               const r = it.rate ?? it.price ?? 0;
@@ -1785,12 +1785,15 @@ export function WholesaleOrdersPipelineView() {
       });
       safeSavePipelineOrders(updated);
       window.dispatchEvent(new Event("settlements_updated"));
-      window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
     const ordRef = orders.find((o) => o.id === orderId);
     apiClient
       .post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "cancelled", order_no: ordRef?.orderNo, cancel_reason: reason })
+      .then(() => {
+        window.dispatchEvent(new Event("inventory_updated"));
+        window.dispatchEvent(new Event("crm_order_placed"));
+      })
       .catch((err: any) => {
         toast.error(err?.response?.data?.detail || "Failed to cancel order on server");
         window.dispatchEvent(new Event("crm_order_placed"));
@@ -2531,6 +2534,7 @@ export function WholesaleOrdersPipelineView() {
             <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs">
               <span className="text-[11px] text-slate-500 font-medium block">Total</span>
               <span className="text-xl sm:text-2xl font-bold text-slate-900 font-mono mt-0.5 block">
+                {viewingOrder.total.toLocaleString("en-IN")}
                 {effectiveViewingTotal.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
               </span>
             </div>
