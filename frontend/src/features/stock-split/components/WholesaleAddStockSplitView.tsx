@@ -57,14 +57,6 @@ function getMatchingChildVariations(
   });
 }
 
-const GENERIC_COMMODITY_TOKENS = new Set([
-  'bag', 'box', 'pkt', 'pcs', 'unit', 'and', 'the', 'for', 'with', 'fine', 'item', 'gold',
-  'soap', 'powder', 'oil', 'dal', 'atta', 'flour', 'salt', 'tea', 'sugar',
-  'rice', 'sooji', 'rava', 'wheat', 'grain', 'maida', 'besan', 'poha', 'chana',
-  'mirchi', 'chilli', 'turmeric', 'jeera', 'mustard', 'detergent', 'biscuit', 'biscuits',
-  'paste', 'diaper', 'diapers', 'bath', 'washing', 'cleaner', 'special', 'super', 'loose',
-  'kg', 'kgs', 'kilo', 'gram', 'grams', 'gm', 'gms', 'ltr', 'ltrs', 'litre', 'litres', 'ml'
-]);
 
 const SPLIT_LINKS_KEY = 'erp_stock_split_links';
 
@@ -94,9 +86,6 @@ export function getRelatedChildOptions(
 ): { selectableChildOptions: SplitSkuOption[]; suggestedChildIds: Set<string> } {
   const parentIdStr = String(parent.id);
   const parentBaseFamily = getProductBaseFamily(parent.name);
-  const parentBrandTokens = parentBaseFamily
-    .split(/\s+/)
-    .filter((t) => t.length >= 3 && !GENERIC_COMMODITY_TOKENS.has(t));
 
   const candidates = allSkus.filter((s) => String(s.id) !== parentIdStr);
 
@@ -104,31 +93,16 @@ export function getRelatedChildOptions(
   const linkedSet = new Set((linkedChildIds || []).map(String));
   const linkedItems = candidates.filter((s) => linkedSet.has(String(s.id)));
 
-  // 2. Exact sister pack variations (e.g. "Bullet Rice 26Kg Bag" -> "Bullet Rice 5Kg Bag", "Bullet Rice 1Kg Pkt", etc.)
+  // 2. Exact sister pack variations sharing the exact same product family
+  // (e.g. "Bullet Rice 26Kg Bag" -> ONLY "Bullet Rice 10Kg Bag", "Bullet Rice 5Kg Bag", "Bullet Rice 1Kg Pkt")
+  // (e.g. "Daawat Rice 26Kg Bag" -> ONLY "Daawat Rice 10Kg Bag", "Daawat Rice 5Kg Bag", "Daawat Rice 1Kg Pkt")
+  // NEVER matching other brands or generic commodity items!
   const exactFamilyVariations = candidates.filter(
     (s) => getProductBaseFamily(s.name) === parentBaseFamily
   );
   const familyIds = new Set(exactFamilyVariations.map((s) => String(s.id)));
 
-  // 3. Related items sharing the specific brand name within the same category
-  // (e.g. parent has brand token "bullet" -> only items containing "bullet" in the same category)
-  // NEVER matching generic commodity words like "rice", "oil", "soap", etc.
-  const brandVariations = candidates.filter((s) => {
-    if (familyIds.has(String(s.id)) || linkedSet.has(String(s.id))) return false;
-    if (parentBrandTokens.length === 0) return false;
-
-    const sameCategory =
-      parent.category &&
-      s.category &&
-      s.category.toLowerCase().trim() === parent.category.toLowerCase().trim();
-    if (!sameCategory) return false;
-
-    const childBaseFamily = getProductBaseFamily(s.name);
-    // Must match ALL distinctive brand tokens of the parent (e.g. "bullet", NOT other rice brands)
-    return parentBrandTokens.every((tok) => childBaseFamily.includes(tok));
-  });
-
-  const allMatching = [...linkedItems, ...exactFamilyVariations, ...brandVariations];
+  const allMatching = [...linkedItems, ...exactFamilyVariations];
 
   // Deduplicate items while preserving priority order
   const seenIds = new Set<string>();
@@ -344,14 +318,21 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
     const linkedSet = new Set((linkedIds || []).map(String));
     const q = query.trim().toLowerCase();
     const parentCategory = (parentSku.category || '').toLowerCase().trim();
-    const parentBrandTokens = parentBaseFamily
-      .split(/\s+/)
-      .filter((t) => t.length >= 3 && !GENERIC_COMMODITY_TOKENS.has(t));
 
     const filtered = allSkus.filter((s) => {
       if (String(s.id) === parentIdStr) return false;
       if (linkedSet.has(String(s.id))) return false;
-      if (!q) return true;
+      if (!q) {
+        // When opening "+ Add split item" without typing a search query:
+        // ONLY show matching pack variations of this product OR items in the same category (e.g. Rice).
+        // Unrelated items like Water or Biscuits will NEVER show when splitting Rice!
+        const sBase = getProductBaseFamily(s.name);
+        const isFamilyMatch = sBase === parentBaseFamily;
+        const isCategoryMatch = Boolean(
+          parentCategory && (s.category || '').toLowerCase().trim() === parentCategory
+        );
+        return isFamilyMatch || isCategoryMatch;
+      }
       return (
         s.name.toLowerCase().includes(q) ||
         s.skuNo.toLowerCase().includes(q) ||
@@ -359,7 +340,7 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
       );
     });
 
-    // Relevance scoring: exact base family variations first, then brand, then category
+    // Relevance scoring: exact base family variations first, then same category, then name
     return filtered
       .sort((a, b) => {
         const aBase = getProductBaseFamily(a.name);
@@ -368,12 +349,6 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
         const aExact = aBase === parentBaseFamily ? 1 : 0;
         const bExact = bBase === parentBaseFamily ? 1 : 0;
         if (aExact !== bExact) return bExact - aExact;
-
-        const aBrand =
-          parentBrandTokens.length > 0 && parentBrandTokens.every((t) => aBase.includes(t)) ? 1 : 0;
-        const bBrand =
-          parentBrandTokens.length > 0 && parentBrandTokens.every((t) => bBase.includes(t)) ? 1 : 0;
-        if (aBrand !== bBrand) return bBrand - aBrand;
 
         const aCat = parentCategory && (a.category || '').toLowerCase().trim() === parentCategory ? 1 : 0;
         const bCat = parentCategory && (b.category || '').toLowerCase().trim() === parentCategory ? 1 : 0;
@@ -461,7 +436,10 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
             {/* Candidate list to link */}
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden max-h-64 overflow-y-auto">
               {candidates.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400">No items found.</div>
+                <div className="py-8 px-4 text-center space-y-1">
+                  <div className="text-xs font-semibold text-slate-700">No matching pack sizes found in catalog</div>
+                  <div className="text-[11px] text-slate-400">Type in the search bar above to find and link any SKU from the catalog.</div>
+                </div>
               ) : (
                 candidates.map((sku) => {
                   const skuBase = getProductBaseFamily(sku.name);
@@ -586,20 +564,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   }, [loadInventory]);
 
   const skuOptions: SplitSkuOption[] = useMemo(() => {
-    if (liveApiSkus && liveApiSkus.length > 0) {
-      return liveApiSkus.map((s) => ({
-        id: s.variantId || s.id,
-        skuNo: s.code || String(s.id),
-        name: s.name,
-        category: s.category || 'General',
-        stock: s.available ?? s.closing,
-        cost: s.cost,
-        price: s.price,
-        uom: 'Unit',
-      }));
-    }
-    const liveSkus = computeLiveRealtimeSkus(getStoredSkus(), todayIso);
-    return liveSkus.map((s) => ({
+    const fallbackList = computeLiveRealtimeSkus(getStoredSkus(), todayIso).map((s) => ({
       id: s.id,
       skuNo: s.code || String(s.id),
       name: s.name,
@@ -609,6 +574,30 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
       price: s.price,
       uom: 'Unit',
     }));
+
+    if (!liveApiSkus || liveApiSkus.length === 0) {
+      return fallbackList;
+    }
+
+    const liveList: SplitSkuOption[] = liveApiSkus.map((s) => ({
+      id: s.variantId || s.id,
+      skuNo: s.code || String(s.id),
+      name: s.name,
+      category: s.category || 'General',
+      stock: s.available ?? s.closing,
+      cost: s.cost,
+      price: s.price,
+      uom: 'Unit',
+    }));
+
+    // Merge in any catalog SKUs from fallbackList (such as Daawat Rice 10Kg/5Kg/1Kg, Bullet Rice 10Kg/5Kg/1Kg)
+    // that do not yet exist in liveApiSkus so that standard pack variations are always available for split conversion
+    const liveNames = new Set(liveList.map((s) => s.name.trim().toLowerCase()));
+    const missingVariations = fallbackList.filter(
+      (s) => !liveNames.has(s.name.trim().toLowerCase())
+    );
+
+    return [...liveList, ...missingVariations];
   }, [liveApiSkus, todayIso]);
 
   const leftFilteredSkus = useMemo(() => {
