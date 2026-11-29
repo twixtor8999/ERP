@@ -247,28 +247,28 @@ export function CrmOrderStatusView() {
                     className="hover:bg-blue-50/70 transition-colors cursor-pointer group"
                     title="Click to view order details"
                   >
-                    <td className="py-3 px-3 text-center text-gray-500 font-medium">{idx + 1}</td>
+                    <td className="py-3 px-3 text-center text-gray-700 font-medium">{idx + 1}</td>
                     <td className="py-3 px-3">
                       <div className="font-bold text-gray-900">{o.customerName}</div>
-                      <div className="text-[11px] text-gray-500">{o.customerPhone}</div>
+                      <div className="text-[11px] text-gray-600">{o.customerPhone}</div>
                     </td>
-                    <td className="py-3 px-3 font-mono font-bold text-blue-700 group-hover:underline">{o.orderNo}</td>
-                    <td className="py-3 px-3 text-center text-xs text-gray-700 whitespace-nowrap">
+                    <td className="py-3 px-3 font-mono font-bold text-blue-700 group-hover:underline whitespace-nowrap">{o.orderNo}</td>
+                    <td className={`py-3 px-3 text-center text-xs whitespace-nowrap ${o.placedTimestamp ? "text-gray-800 font-medium" : "text-gray-400"}`}>
                       {o.placedTimestamp || "—"}
                     </td>
-                    <td className="py-3 px-3 text-center text-gray-400">
+                    <td className={`py-3 px-3 text-center text-xs whitespace-nowrap ${o.packedTimestamp ? "text-gray-800 font-medium" : "text-gray-400"}`}>
                       {o.packedTimestamp || "—"}
                     </td>
-                    <td className="py-3 px-3 text-center text-gray-400">
+                    <td className={`py-3 px-3 text-center text-xs whitespace-nowrap ${o.dispatchedTimestamp ? "text-gray-800 font-medium" : "text-gray-400"}`}>
                       {o.dispatchedTimestamp || "—"}
                     </td>
-                    <td className="py-3 px-3 text-center text-gray-400">
+                    <td className={`py-3 px-3 text-center text-xs whitespace-nowrap ${o.outForDeliveryTimestamp ? "text-gray-800 font-medium" : "text-gray-400"}`}>
                       {o.outForDeliveryTimestamp || "—"}
                     </td>
-                    <td className="py-3 px-3 text-center text-gray-400">
+                    <td className={`py-3 px-3 text-center text-xs whitespace-nowrap ${o.deliveredTimestamp ? "text-gray-800 font-medium" : "text-gray-400"}`}>
                       {o.deliveredTimestamp || "—"}
                     </td>
-                    <td className="py-3 px-3 text-center text-gray-400">
+                    <td className={`py-3 px-3 text-center text-xs whitespace-nowrap ${o.completedTimestamp ? "text-gray-800 font-medium" : "text-gray-400"}`}>
                       {o.completedTimestamp || "—"}
                     </td>
                     <td className="py-3 px-3 text-center font-bold text-blue-700 text-xs whitespace-nowrap">
