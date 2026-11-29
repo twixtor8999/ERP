@@ -1627,6 +1627,13 @@ export function WholesaleOrdersPipelineView() {
 
   const handleMoveToDelivery = (orderId: string) => {
     const ordRef = orders.find((o) => o.id === orderId);
+    const assignedVehicle = (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)")
+      ? selectedVehicle
+      : (ordRef?.vehicleNo || "");
+    if (!assignedVehicle || assignedVehicle === "Select Vehicle No" || assignedVehicle === "Vehicle No") {
+      toast.error("Please select a Vehicle No before moving to Delivery.");
+      return;
+    }
     const nowD = new Date();
     const dStr = `${nowD.getDate().toString().padStart(2, "0")}-${(nowD.getMonth() + 1).toString().padStart(2, "0")}-${nowD.getFullYear()}`;
     const timeStr = nowD.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).toLowerCase();
@@ -2235,7 +2242,7 @@ export function WholesaleOrdersPipelineView() {
                 onChange={(e) => setSelectedVehicle(e.target.value)}
                 className="px-2.5 py-1 border border-slate-300 rounded-md bg-white font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
               >
-                <option value="">Select Vehicle No</option>
+                <option value="">Vehicle No</option>
                 {availableVehicleOptions.map((veh) => (
                   <option key={veh} value={veh}>
                     {veh}
@@ -3144,7 +3151,7 @@ export function WholesaleOrdersPipelineView() {
                           onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
                           className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
                         >
-                          <option value="">Select Vehicle No</option>
+                          <option value="">Vehicle No</option>
                           {availableVehicleOptions.map((veh) => (
                             <option key={veh} value={veh}>
                               {veh}
@@ -3246,7 +3253,7 @@ export function WholesaleOrdersPipelineView() {
                           onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
                           className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
                         >
-                          <option value="">Select Vehicle No</option>
+                          <option value="">Vehicle No</option>
                           {availableVehicleOptions.map((veh) => (
                             <option key={veh} value={veh}>
                               {veh}
@@ -3372,7 +3379,7 @@ export function WholesaleOrdersPipelineView() {
                           onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
                           className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
                         >
-                          <option value="">Select Vehicle No</option>
+                          <option value="">Vehicle No</option>
                           {availableVehicleOptions.map((veh) => (
                             <option key={veh} value={veh}>
                               {veh}
