@@ -329,6 +329,11 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
     }
   }, [isOpen]);
 
+  const parentBaseFamily = useMemo(
+    () => getProductBaseFamily(parentSku.name),
+    [parentSku]
+  );
+
   const linkedSkus = useMemo(() => {
     const set = new Set((linkedIds || []).map(String));
     return allSkus.filter((s) => set.has(String(s.id)));
@@ -338,19 +343,46 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
     const parentIdStr = String(parentSku.id);
     const linkedSet = new Set((linkedIds || []).map(String));
     const q = query.trim().toLowerCase();
-    return allSkus
-      .filter((s) => {
-        if (String(s.id) === parentIdStr) return false;
-        if (linkedSet.has(String(s.id))) return false;
-        if (!q) return true;
-        return (
-          s.name.toLowerCase().includes(q) ||
-          s.skuNo.toLowerCase().includes(q) ||
-          (s.category || '').toLowerCase().includes(q)
-        );
+    const parentCategory = (parentSku.category || '').toLowerCase().trim();
+    const parentBrandTokens = parentBaseFamily
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !GENERIC_COMMODITY_TOKENS.has(t));
+
+    const filtered = allSkus.filter((s) => {
+      if (String(s.id) === parentIdStr) return false;
+      if (linkedSet.has(String(s.id))) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.skuNo.toLowerCase().includes(q) ||
+        (s.category || '').toLowerCase().includes(q)
+      );
+    });
+
+    // Relevance scoring: exact base family variations first, then brand, then category
+    return filtered
+      .sort((a, b) => {
+        const aBase = getProductBaseFamily(a.name);
+        const bBase = getProductBaseFamily(b.name);
+
+        const aExact = aBase === parentBaseFamily ? 1 : 0;
+        const bExact = bBase === parentBaseFamily ? 1 : 0;
+        if (aExact !== bExact) return bExact - aExact;
+
+        const aBrand =
+          parentBrandTokens.length > 0 && parentBrandTokens.every((t) => aBase.includes(t)) ? 1 : 0;
+        const bBrand =
+          parentBrandTokens.length > 0 && parentBrandTokens.every((t) => bBase.includes(t)) ? 1 : 0;
+        if (aBrand !== bBrand) return bBrand - aBrand;
+
+        const aCat = parentCategory && (a.category || '').toLowerCase().trim() === parentCategory ? 1 : 0;
+        const bCat = parentCategory && (b.category || '').toLowerCase().trim() === parentCategory ? 1 : 0;
+        if (aCat !== bCat) return bCat - aCat;
+
+        return a.name.localeCompare(b.name);
       })
       .slice(0, 60);
-  }, [allSkus, parentSku, linkedIds, query]);
+  }, [allSkus, parentSku, linkedIds, query, parentBaseFamily]);
 
   if (!isOpen) return null;
 
@@ -431,24 +463,39 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
               {candidates.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-400">No items found.</div>
               ) : (
-                candidates.map((sku) => (
-                  <div
-                    key={sku.id}
-                    className="p-2.5 hover:bg-blue-50/50 flex items-center justify-between gap-2 text-xs transition"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <span className="font-medium text-slate-800">{sku.name}</span>
-                      <span className="text-[11px] text-slate-400 ml-2">· stock {sku.stock || 0}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onLink(String(sku.id))}
-                      className="inline-flex items-center gap-1 px-3 py-1 bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white text-xs font-semibold rounded-lg shadow-2xs cursor-pointer transition shrink-0"
+                candidates.map((sku) => {
+                  const skuBase = getProductBaseFamily(sku.name);
+                  const isMatchingFamily = skuBase === parentBaseFamily;
+                  return (
+                    <div
+                      key={sku.id}
+                      className={`p-2.5 hover:bg-blue-50/50 flex items-center justify-between gap-2 text-xs transition ${
+                        isMatchingFamily ? 'bg-emerald-50/40 border-l-2 border-emerald-500' : ''
+                      }`}
                     >
-                      ＋ Link
-                    </button>
-                  </div>
-                ))
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-900">{sku.name}</span>
+                          {isMatchingFamily && (
+                            <span className="text-[10px] px-1.5 py-0.5 bg-emerald-100 text-emerald-800 font-bold rounded">
+                              Matching Size
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {sku.skuNo} · {sku.category || 'Commodity'} · stock: <b>{sku.stock || 0}</b>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onLink(String(sku.id))}
+                        className="inline-flex items-center gap-1 px-3 py-1 bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white text-xs font-semibold rounded-lg shadow-2xs cursor-pointer transition shrink-0"
+                      >
+                        ＋ Link
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
