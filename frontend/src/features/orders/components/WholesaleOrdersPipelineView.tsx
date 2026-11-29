@@ -824,14 +824,30 @@ export function WholesaleOrdersPipelineView() {
       const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
         setOrders((prev) => {
-          const prevMap = new Map(prev.map((o) => [o.orderNo, o]));
+          const prevMap = new Map<string, PipelineOrder>();
+          for (const o of prev) {
+            if (o.orderNo) {
+              prevMap.set(o.orderNo, o);
+              prevMap.set(o.orderNo.replace("-B", ""), o);
+              prevMap.set(o.orderNo.toLowerCase(), o);
+            }
+            if (o.id) {
+              prevMap.set(String(o.id), o);
+            }
+          }
           const merged: PipelineOrder[] = [];
 
           for (const bo of res.data) {
-            const orderNo = bo.order_number || `ORD-${bo.id}`;
-            const existing = prevMap.get(orderNo);
+            const rawOrderNo = bo.order_number || `ORD-${bo.id}`;
+            const orderNo = rawOrderNo;
+            const cleanOrderNo = rawOrderNo.replace("-B", "");
+            const existing =
+              prevMap.get(rawOrderNo) ||
+              prevMap.get(cleanOrderNo) ||
+              prevMap.get(String(bo.id)) ||
+              prevMap.get(rawOrderNo.toLowerCase());
 
-            // Determine stage based on db status or previous stage (never revert locally delivered/returned orders back to delivery)
+            // Determine stage based on db status, timestamp indicators, or existing stage
             let stage: PipelineOrder["stage"] = "packing";
             const sUpper = (bo.status || "").toUpperCase();
             if (sUpper === "DELIVERED") stage = "completed";
@@ -841,8 +857,16 @@ export function WholesaleOrdersPipelineView() {
             else if (sUpper === "OUT_FOR_DELIVERY") stage = "delivery";
             else if (sUpper === "DISPATCHED") stage = "dispatch";
             else if (sUpper === "INVOICED" || sUpper === "INVOICE" || sUpper === "PACKED") stage = "invoice";
-            else if (existing) stage = existing.stage;
-            else stage = "packing";
+            else if (existing) {
+              // Preserve forward stage transition made in current session (never downgrade back to packing)
+              stage = existing.stage;
+            } else if (bo.dispatched && bo.dispatched !== "—") {
+              stage = "dispatch";
+            } else if (bo.packed_confirmed && bo.packed_confirmed !== "—") {
+              stage = "invoice";
+            } else {
+              stage = "packing";
+            }
 
             const mappedItems = (bo.items && bo.items.length > 0)
               ? bo.items.map((it: any) => ({
@@ -1515,7 +1539,12 @@ export function WholesaleOrdersPipelineView() {
       const updated = prev.map((o) => {
         if (o.id === orderId) {
           toast.success(`Invoice ${o.invoiceNo || o.orderNo} Dispatched!`, {
-            description: `Opened Tax Invoice print view & moved order to 3) Dispatch`,
+            description: `Moved order to 3) Dispatch stage.`,
+            action: {
+              label: "View in Dispatch →",
+              onClick: () => navigate("/orders?tab=dispatch"),
+            },
+            duration: 8000,
           });
           return {
             ...o,
@@ -3088,8 +3117,31 @@ export function WholesaleOrdersPipelineView() {
                 <tbody className="divide-y divide-slate-100 font-semibold">
                   {currentStageOrders.length === 0 ? (
                     <tr>
-                      <td colSpan={13} className="py-8 text-center text-slate-400 font-bold">
-                        No invoiced orders ready. Move orders from Packing to create invoices.
+                      <td colSpan={13} className="py-10 text-center">
+                        <div className="max-w-md mx-auto space-y-2">
+                          <p className="text-slate-700 font-bold text-xs">
+                            No invoiced orders waiting in this stage.
+                          </p>
+                          <p className="text-slate-400 text-[11px]">
+                            Dispatched orders automatically move forward to <b>3) Dispatch</b>.
+                          </p>
+                          <div className="pt-2 flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => navigate('/orders?tab=dispatch')}
+                              className="px-3.5 py-1.5 bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                            >
+                              Go to 3) Dispatch Orders →
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigate('/orders?tab=packing')}
+                              className="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold shadow-2xs cursor-pointer transition-colors"
+                            >
+                              View 1) Packing Queue
+                            </button>
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   ) : (
