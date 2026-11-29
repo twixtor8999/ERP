@@ -192,20 +192,16 @@ export function SidebarNav({ onItemClick, searchQuery = "", isCollapsed = false 
       );
     }
     if (item.href.startsWith("/p-and-l?tab=")) {
-      const tabParam = item.href.split("?")[1] || "";
-      if (item.href === "/p-and-l?tab=pl") {
-        return (
-          currentPath === "/p-and-l" &&
-          (!currentSearch || currentSearch === "?tab=pl" || currentSearch.includes("tab=pl"))
-        );
+      const targetTab = new URLSearchParams(item.href.split("?")[1] || "").get("tab");
+      const activeTab = new URLSearchParams(currentSearch).get("tab");
+      if (targetTab === "pl") {
+        return currentPath === "/p-and-l" && (!activeTab || activeTab === "pl");
       }
-      return currentPath === "/p-and-l" && currentSearch.includes(tabParam);
+      return currentPath === "/p-and-l" && activeTab === targetTab;
     }
     if (item.href === "/p-and-l") {
-      return (
-        currentPath === "/p-and-l" &&
-        (!currentSearch || currentSearch === "?tab=pl" || currentSearch.includes("tab=pl"))
-      );
+      const activeTab = new URLSearchParams(currentSearch).get("tab");
+      return currentPath === "/p-and-l" && (!activeTab || activeTab === "pl");
     }
     if (item.href.startsWith("/inventory?tab=")) {
       const tabParam = item.href.split("?")[1] || "";
