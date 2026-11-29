@@ -25,6 +25,7 @@ import {
   getStoredInwardExpenses,
   saveStoredInwardExpenses,
   type InwardExpenseRecord,
+  addExpenseToApi,
 } from "@/features/expenses/data/mockExpenses";
 
 interface LiveSkuOption {
@@ -617,6 +618,37 @@ export function WholesaleNewPurchaseView() {
       saveStoredInwardExpenses([newInward, ...currentInward]);
     } catch (err) {
       console.error("Failed to sync inward expense:", err);
+    }
+
+    // Auto-create Cash Expenses for Transportation and Unloading (matching AISB v5.00 nxPurExp500)
+    try {
+      const tc = Number(transportationCharges) || 0;
+      if (tc > 0) {
+        await addExpenseToApi({
+          date: newPurchase.date,
+          cat: "Procurement",
+          sub: "Transport to warehouse",
+          amt: tc,
+          paymentType: "Cash",
+          paidTo: newPurchase.vendorName,
+          billNo: newPurchase.invoiceNo,
+          remarks: `Transportation charges · Purchase ${newPurchase.invoiceNo} · ${newPurchase.vendorName}`,
+        });
+      }
+      if (summary.unloadingTotal > 0) {
+        await addExpenseToApi({
+          date: newPurchase.date,
+          cat: "Loading & Unloading",
+          sub: "Purchase Unloading",
+          amt: summary.unloadingTotal,
+          paymentType: "Cash",
+          paidTo: newPurchase.vendorName,
+          billNo: newPurchase.invoiceNo,
+          remarks: `Unloading charges · Purchase ${newPurchase.invoiceNo} · ${newPurchase.vendorName}`,
+        });
+      }
+    } catch (err) {
+      console.error("Failed to auto-create purchase expenses:", err);
     }
 
     toast.success("Purchase saved to server & stock updated!");

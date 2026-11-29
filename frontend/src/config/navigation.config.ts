@@ -195,6 +195,7 @@ export const navigationItems: NavItem[] = [
       { title: "2) Order Wise Profit", href: "/p-and-l?tab=plo" },
       { title: "3) CRM Wise Profit", href: "/p-and-l?tab=plc" },
       { title: "4) Vehicle Wise Profit", href: "/p-and-l?tab=plv" },
+      { title: "5) Profit Sharing", href: "/p-and-l?tab=pls" },
     ],
   },
   { title: "Plans & Billing", href: "/plans-billing" },

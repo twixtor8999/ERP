@@ -163,6 +163,39 @@ export function compareOrdersNewestFirst(a: Pick<PipelineOrder, "orderDate" | "o
   return extractNumericOrderNo(b.orderNo) - extractNumericOrderNo(a.orderNo);
 }
 
+/** 
+ * Sort orders geographically by Route (A-Z) -> Village (A-Z) -> Customer Name (A-Z) -> Order No descending fallback.
+ * Matches AISB v5.02 / v5.07 nxRVC502 specification for physical truck delivery routes.
+ */
+export function compareOrdersRouteVillageCustomer(
+  a: Pick<PipelineOrder, "route" | "village" | "customerName" | "shopName" | "orderNo">,
+  b: Pick<PipelineOrder, "route" | "village" | "customerName" | "shopName" | "orderNo">
+): number {
+  const aRoute = (a.route || "").trim().toLowerCase();
+  const bRoute = (b.route || "").trim().toLowerCase();
+  if (aRoute !== bRoute) {
+    if (!aRoute) return 1;
+    if (!bRoute) return -1;
+    return aRoute.localeCompare(bRoute);
+  }
+
+  const aVill = (a.village || "").trim().toLowerCase();
+  const bVill = (b.village || "").trim().toLowerCase();
+  if (aVill !== bVill) {
+    if (!aVill) return 1;
+    if (!bVill) return -1;
+    return aVill.localeCompare(bVill);
+  }
+
+  const aCust = (a.shopName || a.customerName || "").trim().toLowerCase();
+  const bCust = (b.shopName || b.customerName || "").trim().toLowerCase();
+  if (aCust !== bCust) {
+    return aCust.localeCompare(bCust);
+  }
+
+  return extractNumericOrderNo(b.orderNo) - extractNumericOrderNo(a.orderNo);
+}
+
 export const INITIAL_PIPELINE_ORDERS: PipelineOrder[] = [
   {
     id: "ord-1672",
@@ -1117,7 +1150,18 @@ export function WholesaleOrdersPipelineView() {
         o.vehicleNo === selectedVehicle;
 
       return matchDate && matchSearch && matchRoute && matchVillage && matchVehicle;
-    }).sort(compareOrdersNewestFirst);
+    }).sort((a, b) => {
+      // In Packing, Invoice, Dispatch, and Delivery: group geographically by Route -> Village -> Customer (matching AISB v5.02 / v5.07)
+      if (
+        activeTab.includes("pack") ||
+        activeTab.includes("inv") ||
+        activeTab.includes("disp") ||
+        activeTab.includes("dlv")
+      ) {
+        return compareOrdersRouteVillageCustomer(a, b);
+      }
+      return compareOrdersNewestFirst(a, b);
+    });
   }, [orders, activeTab, appliedFromDate, appliedToDate, pageSearch, routeFilter, villageFilter, selectedVehicle, justMovedToInvoiceIds]);
 
   // Stage Totals
@@ -1546,11 +1590,19 @@ export function WholesaleOrdersPipelineView() {
             },
             duration: 8000,
           });
+          const historyEntry: OrderHistoryItem = {
+            when: new Date().toISOString().replace("T", " ").substring(0, 16),
+            from: "Invoice",
+            to: "Dispatch",
+            by: stripRoleSuffix(useAuthStore.getState().user?.fullName || "Staff"),
+            where: `dispatch (${assignedVehicle})`,
+          };
           return {
             ...o,
             stage: "dispatch" as const,
             vehicleNo: assignedVehicle,
             dispatchedAt: timestampStr,
+            history: [...(o.history || []), historyEntry],
           };
         }
         return o;
@@ -1595,11 +1647,19 @@ export function WholesaleOrdersPipelineView() {
           toast.success(`Order ${o.orderNo} Moved to Delivery!`, {
             description: `Vehicle ${assignedVehicle} carried over to 4) Delivery.`,
           });
+          const historyEntry: OrderHistoryItem = {
+            when: new Date().toISOString().replace("T", " ").substring(0, 16),
+            from: "Dispatch",
+            to: "Delivery",
+            by: stripRoleSuffix(useAuthStore.getState().user?.fullName || "Staff"),
+            where: `delivery (${assignedVehicle})`,
+          };
           return {
             ...o,
             stage: "delivery" as const,
             vehicleNo: assignedVehicle,
             outForDeliveryAt: timestampStr,
+            history: [...(o.history || []), historyEntry],
           };
         }
         return o;
@@ -1682,6 +1742,13 @@ export function WholesaleOrdersPipelineView() {
           toast.success(`Order ${o.orderNo} Delivered & Settled!`, {
             description: `Assigned vehicle ${assignedVehicle}. Moved to Vehicle Settlement & 5) Orders Report.`,
           });
+          const historyEntry: OrderHistoryItem = {
+            when: new Date().toISOString().replace("T", " ").substring(0, 16),
+            from: "Delivery",
+            to: "Completed",
+            by: stripRoleSuffix(useAuthStore.getState().user?.fullName || "Staff"),
+            where: `delivered (${assignedVehicle})`,
+          };
           return {
             ...o,
             stage: "completed" as const,
@@ -1692,6 +1759,7 @@ export function WholesaleOrdersPipelineView() {
             paymentMode: o.paymentMode || "Cash",
             cashPaid: typeof o.cashPaid === "number" ? o.cashPaid : (o.total || 0),
             qrPaid: typeof o.qrPaid === "number" ? o.qrPaid : 0,
+            history: [...(o.history || []), historyEntry],
           };
         }
         return o;
@@ -2555,6 +2623,31 @@ export function WholesaleOrdersPipelineView() {
             </table>
           </div>
         </div>
+
+        {/* Stage Movement History Trail (AISB v5.11 sth) */}
+        {viewingOrder.history && viewingOrder.history.length > 0 && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+            <div className="text-[11px] font-bold text-slate-700 flex items-center justify-between">
+              <span>Order Movement History</span>
+              <span className="text-slate-400 font-normal">
+                {viewingOrder.history.length} stage change(s)
+              </span>
+            </div>
+            <div className="divide-y divide-slate-200/60 text-xs">
+              {viewingOrder.history.map((h, i) => (
+                <div key={i} className="py-1.5 flex items-center justify-between text-slate-600">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-900">{h.from}</span>
+                    <span className="text-slate-400">→</span>
+                    <span className="font-semibold text-blue-700">{h.to}</span>
+                    <span className="text-[11px] text-slate-400">by {h.by}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono">{h.when}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Action Buttons at bottom right matching Image 2 */}
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">

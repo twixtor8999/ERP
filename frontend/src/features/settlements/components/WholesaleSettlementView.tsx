@@ -59,7 +59,28 @@ function summarizeDeliveredGroup(orders: any[], oldReturn = 0, bankPayment = 0) 
 }
 
 function mapPipelineOrdersToInvoiceOrders(orders: any[], fallbackDate: string): SettlementInvoiceOrder[] {
-  return orders.map((po: any, idx: number) => {
+  // Sort vehicle settlement orders by Route (A to Z) -> Village (A to Z) -> Customer Name (A to Z)
+  const sorted = [...orders].sort((a: any, b: any) => {
+    const aRoute = (a.route || "").trim().toLowerCase();
+    const bRoute = (b.route || "").trim().toLowerCase();
+    if (aRoute !== bRoute) {
+      if (!aRoute) return 1;
+      if (!bRoute) return -1;
+      return aRoute.localeCompare(bRoute);
+    }
+    const aVill = (a.village || "").trim().toLowerCase();
+    const bVill = (b.village || "").trim().toLowerCase();
+    if (aVill !== bVill) {
+      if (!aVill) return 1;
+      if (!bVill) return -1;
+      return aVill.localeCompare(bVill);
+    }
+    const aCust = (a.shopName || a.customerName || "").trim().toLowerCase();
+    const bCust = (b.shopName || b.customerName || "").trim().toLowerCase();
+    return aCust.localeCompare(bCust);
+  });
+
+  return sorted.map((po: any, idx: number) => {
     const total = Number(po.total) || 0;
     const isFullRet = po.stage === "return" || String(po.status || "").toLowerCase() === "returned";
     const explicitRet = Number(po.returnAmount) || 0;

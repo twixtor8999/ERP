@@ -178,6 +178,35 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
         .catch(() => {});
     }
 
+    // Sync Diesel / Fuel Expense to Expenses if mileage cost > 0
+    if (mileageCost > 0) {
+      void fetchExpenses(trip.date, trip.date)
+        .then((existing) => {
+          const fuelExists = existing.some(
+            (ex) =>
+              (ex.category || "").toLowerCase().includes("fuel") &&
+              ((ex as any).vehicle_no === trip.vehNo ||
+                ((ex as any).bill_no || "").includes(`TRIP-${trip.id}-FUEL`))
+          );
+          if (!fuelExists) {
+            return createExpense({
+              date: trip.date,
+              category: "Vehicle Fuel & Diesel",
+              sub_category: "Trip Diesel Expense",
+              amount: mileageCost,
+              payment_type: "Cash",
+              paid_to: "Petrol Pump / Fuel",
+              vehicle_no: trip.vehNo,
+              bill_no: `TRIP-${trip.id}-FUEL`,
+              remarks: `Diesel for ${trip.vehNo} · ${totalKmCalc} km @ ₹${perKmRate}/km · ${trip.date}`,
+            }).then(() => {
+              toast.success(`Trip Diesel ₹${mileageCost.toLocaleString("en-IN")} synced to Expenses`);
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
     // Persist trip completion to Railway backend when closed
     if (status === "closed" && trip.id) {
       void completeTrip(trip.id, {
