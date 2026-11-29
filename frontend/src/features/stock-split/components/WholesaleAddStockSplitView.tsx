@@ -1121,9 +1121,9 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
               <div>
                 <button
                   type="button"
-                  onClick={() => handleOpenSkuPicker()}
+                  onClick={() => setSplitRows((prev) => [...prev, createSplitRow(prev.length)])}
                   className="w-7 h-7 rounded-full bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white inline-flex items-center justify-center shadow-sm cursor-pointer"
-                  title="Add split item from SKU list"
+                  title="Add another split item"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
