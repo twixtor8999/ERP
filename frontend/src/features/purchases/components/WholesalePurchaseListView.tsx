@@ -25,11 +25,11 @@ export function WholesalePurchaseListView() {
   const navigate = useNavigate();
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => getStoredPurchases());
 
-  // Load from Railway backend on mount
+  // Load from Railway backend on mount (preserving newly created pending entries)
   useEffect(() => {
     loadPurchasesFromApi().then((data) => {
       if (data && data.length > 0) setPurchases(data);
-    }).catch(() => { /* keep localStorage */ });
+    }).catch(() => { /* keep in-memory */ });
   }, []);
 
   // Dynamic today (IST) and earliest purchase date

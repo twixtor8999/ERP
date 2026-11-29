@@ -2278,8 +2278,14 @@ export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): 
       createdAt: p.created_at || isoDate,
     };
   });
-  saveStoredPurchases(mapped);
-  return mapped;
+  const existingLocal = getStoredPurchases();
+  const seenInv = new Set(mapped.map((m) => m.invoiceNo.trim().toUpperCase()));
+  const merged = [
+    ...existingLocal.filter((l) => !seenInv.has((l.invoiceNo || "").trim().toUpperCase())),
+    ...mapped,
+  ];
+  saveStoredPurchases(merged);
+  return merged;
 }
 
 export async function loadVendorsFromApi(): Promise<VendorRecord[]> {
