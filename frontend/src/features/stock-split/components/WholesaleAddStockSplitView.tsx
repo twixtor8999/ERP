@@ -39,6 +39,22 @@ export function getProductBaseFamily(name: string): string {
     .trim();
 }
 
+/**
+ * Strictly match sister variations sharing the exact same normalized product family
+ * across all SKUs (never substring-matching generic terms like "sooji" or cross-matching "soap" vs "powder").
+ */
+function getMatchingChildVariations(
+  parent: SplitSkuOption,
+  allSkus: SplitSkuOption[]
+): SplitSkuOption[] {
+  const parentBaseFamily = getProductBaseFamily(parent.name);
+  if (!parentBaseFamily) return [];
+  return allSkus.filter((s) => {
+    if (String(s.id) === String(parent.id)) return false;
+    return getProductBaseFamily(s.name) === parentBaseFamily;
+  });
+}
+
 interface SearchableItemDropdownProps {
   options: SplitSkuOption[];
   value: string;
@@ -165,7 +181,6 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const todayIso = getIstDateString();
 
   const [leftSearch, setLeftSearch] = useState('');
-  const [showAllItems, setShowAllItems] = useState(true);
   const [selectedParentId, setSelectedParentId] = useState<string>('');
   const [outQtyInput, setOutQtyInput] = useState<string>('');
   const [splitRows, setSplitRows] = useState<SplitItemRow[]>(() => [createSplitRow(0)]);
@@ -213,7 +228,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const leftFilteredSkus = useMemo(() => {
     const q = leftSearch.trim().toLowerCase();
     return skuOptions.filter((s) => {
-      if (!showAllItems && s.stock <= 0 && !q) return false;
+      if ((Number(s.stock) || 0) <= 0) return false;
       if (!q) return true;
       return (
         s.name.toLowerCase().includes(q) ||
@@ -221,7 +236,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
         s.skuNo.toLowerCase().includes(q)
       );
     });
-  }, [skuOptions, leftSearch, showAllItems]);
+  }, [skuOptions, leftSearch]);
 
   const parentSku = useMemo(
     () => skuOptions.find((s) => String(s.id) === String(selectedParentId)),
@@ -275,24 +290,19 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const isBalanced = outQtyNum > 0 && totalInQty > 0 && (!allUnitsComparable || Math.abs(diffBase) < 0.001);
 
   const handleSelectParent = (sku: SplitSkuOption) => {
+    if ((Number(sku.stock) || 0) <= 0) {
+      toast.error('Cannot split an item with 0 available stock.');
+      return;
+    }
     setSelectedParentId(String(sku.id));
     setOutQtyInput('1');
     setShrinkageItemId('');
     setShrinkagePrice('');
     setShrinkageQtyInput('');
 
-    // Pre-calculate matching sister variations
-    const parentBaseFamily = getProductBaseFamily(sku.name);
+    // Pre-calculate strictly matching sister variations
     const pPack = parsePackSize(sku.name);
-    const variations = skuOptions.filter((s) => {
-      if (String(s.id) === String(sku.id)) return false;
-      const childBase = getProductBaseFamily(s.name);
-      return Boolean(
-        parentBaseFamily &&
-        childBase &&
-        (childBase === parentBaseFamily || childBase.includes(parentBaseFamily) || parentBaseFamily.includes(childBase))
-      );
-    });
+    const variations = getMatchingChildVariations(sku, skuOptions);
 
     const initialRow = createSplitRow(0);
     // Auto-select child if variations exist
@@ -319,8 +329,16 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
       toast.error('Please select an item to split from the left list');
       return;
     }
+    if ((Number(parentSku.stock) || 0) <= 0) {
+      toast.error('Selected source item has 0 available stock.');
+      return;
+    }
     if (outQtyNum <= 0) {
       toast.error('Please enter Out Qty greater than 0');
+      return;
+    }
+    if (outQtyNum > parentSku.stock) {
+      toast.error(`Insufficient stock. Available: ${parentSku.stock}, Requested Out Qty: ${outQtyNum}.`);
       return;
     }
 
@@ -454,15 +472,9 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={showAllItems}
-              onChange={(e) => setShowAllItems(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-            Show all items
-          </label>
+          <div className="text-[11px] font-semibold text-slate-500">
+            Showing in-stock items only ({leftFilteredSkus.length})
+          </div>
 
           <div className="max-h-[460px] overflow-y-auto space-y-2 pr-1">
             {leftFilteredSkus.length === 0 ? (
@@ -559,20 +571,8 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                       ? ((outQtyNum * parentSku.cost) / totalInQty).toFixed(2)
                       : 'auto';
 
-                  // Strict Variation Matching: Filter only sister items sharing the same parent product family
-                  const parentBaseFamily = getProductBaseFamily(parentSku.name);
-                  const matchingVariations = skuOptions.filter((s) => {
-                    if (String(s.id) === String(parentSku.id)) return false;
-                    const childBase = getProductBaseFamily(s.name);
-                    return Boolean(
-                      parentBaseFamily &&
-                      childBase &&
-                      (childBase === parentBaseFamily || childBase.includes(parentBaseFamily) || parentBaseFamily.includes(childBase))
-                    );
-                  });
-
                   // STRICT ENFORCEMENT: Only display true product family variations (children)
-                  const selectableChildOptions = matchingVariations;
+                  const selectableChildOptions = getMatchingChildVariations(parentSku, skuOptions);
                   return (
                     <div
                       key={row.uid}
