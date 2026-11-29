@@ -849,6 +849,28 @@ export function WholesaleOrdersPipelineView() {
             else if (existing) stage = existing.stage;
             else stage = "packing";
 
+            const mappedItems = (bo.items && bo.items.length > 0)
+              ? bo.items.map((it: any) => ({
+                  name: it.product_name,
+                  unit: "Unit",
+                  qty: it.quantity,
+                  price: it.unit_price,
+                  rate: it.unit_price,
+                  gst: "5%",
+                  amount: it.total_amount != null ? it.total_amount : (it.quantity || 0) * (it.unit_price || 0),
+                }))
+              : existing?.items || [
+                  { name: "General FMCG Items", unit: "Pkt", qty: 1, price: bo.total_amount || 100, amount: bo.total_amount || 100 },
+                ];
+
+            const computedItemsTotal = mappedItems.reduce((sum: number, it: any) => {
+              const r = it.rate ?? it.price ?? 0;
+              return sum + (it.amount != null ? Number(it.amount) : (Number(it.qty) || 0) * Number(r));
+            }, 0);
+
+            const boTotalNum = typeof bo.total_amount === "number" ? bo.total_amount : 0;
+            const effectiveTotal = boTotalNum > 0 ? boTotalNum : (existing?.total && existing.total > 0 ? existing.total : computedItemsTotal);
+
             const mappedOrder: PipelineOrder = {
               id: bo.id || existing?.id || `ord-${orderNo}`,
               orderNo: orderNo,
@@ -870,8 +892,8 @@ export function WholesaleOrdersPipelineView() {
                   : "") ||
                 existing?.vehicleNo ||
                 "",
-              total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
-              balance: bo.payment_status === "PAID" ? 0 : typeof bo.total_amount === "number" ? bo.total_amount : existing?.balance || 0,
+              total: effectiveTotal,
+              balance: bo.payment_status === "PAID" ? 0 : effectiveTotal,
               stage: stage,
               status: bo.status || existing?.status,
               phone: bo.customer_phone || existing?.phone,
@@ -895,19 +917,7 @@ export function WholesaleOrdersPipelineView() {
                   : existing?.outForDeliveryAt,
               deliveredAt:
                 bo.delivered && bo.delivered !== "—" ? bo.delivered : existing?.deliveredAt,
-              items: (bo.items && bo.items.length > 0)
-                ? bo.items.map((it: any) => ({
-                    name: it.product_name,
-                    unit: "Unit",
-                    qty: it.quantity,
-                    price: it.unit_price,
-                    rate: it.unit_price,
-                    gst: "5%",
-                    amount: it.total_amount,
-                  }))
-                : existing?.items || [
-                    { name: "General FMCG Items", unit: "Pkt", qty: 1, price: bo.total_amount || 100, amount: bo.total_amount || 100 },
-                  ],
+              items: mappedItems,
               history: existing?.history || [],
             };
 
@@ -991,14 +1001,14 @@ export function WholesaleOrdersPipelineView() {
                     status: mo.status || "placed",
                     items: (mo.items && mo.items.length > 0)
                       ? mo.items.map((it: any) => ({
-                          name: it.product_name || it.name,
-                          unit: it.unit || "Unit",
-                          qty: it.quantity || it.qty || 1,
-                          price: it.unit_price || it.price || 0,
-                          rate: it.unit_price || it.price || 0,
-                          gst: "5%",
-                          amount: it.total_amount || it.amount || 0,
-                        }))
+                        name: it.product_name || it.name,
+                        unit: it.unit || "Unit",
+                        qty: it.quantity || it.qty || 1,
+                        price: it.unit_price || it.price || 0,
+                        rate: it.unit_price || it.price || 0,
+                        gst: "5%",
+                        amount: it.total_amount || it.amount || 0,
+                      }))
                       : [{ name: "FMCG Grocery Package", unit: "Pkg", qty: 1, price: mo.total_amount || 140, amount: mo.total_amount || 140 }],
                   });
                 }
@@ -1006,7 +1016,7 @@ export function WholesaleOrdersPipelineView() {
             }
           }
         }
-      } catch {}
+      } catch { }
 
       setOrders((prev) => {
         const orderMap = new Map<string, PipelineOrder>();
@@ -1032,7 +1042,7 @@ export function WholesaleOrdersPipelineView() {
         safeSavePipelineOrders(merged);
         return merged;
       });
-    } catch {}
+    } catch { }
   }, []);
 
   // Fetch on mount, listen to storage events, and check lazily every 15 seconds (skips work if unchanged)
@@ -1094,8 +1104,8 @@ export function WholesaleOrdersPipelineView() {
         targetStage === "all"
           ? true
           : targetStage === "packing"
-          ? o.stage === "packing" || o.stage === "placed"
-          : o.stage === targetStage;
+            ? o.stage === "packing" || o.stage === "placed"
+            : o.stage === targetStage;
       if (!matchesStage) return;
       const orderIso = extractIsoDate(o.orderDate || o.orderTime);
       if (!isDateInRange(orderIso, appliedFromDate, appliedToDate)) return;
@@ -1294,7 +1304,7 @@ export function WholesaleOrdersPipelineView() {
           localStorage.setItem(`crm_reports_${todayIso}`, JSON.stringify(parsed));
         }
       }
-    } catch {}
+    } catch { }
 
     // Notify backend for real-time CRM Order Status sync
     const ordRef = orders.find((o) => o.id === orderId);
@@ -1387,7 +1397,7 @@ export function WholesaleOrdersPipelineView() {
       getStoredVehicles().forEach((v) => {
         if (v.no) vSet.add(v.no.trim());
       });
-    } catch {}
+    } catch { }
     orders.forEach((o) => {
       const v = o.vehicleNo?.trim();
       if (v && !/^\d{10,}$/.test(v)) vSet.add(v);
@@ -1414,7 +1424,7 @@ export function WholesaleOrdersPipelineView() {
             localStorage.setItem("crm_orders_master", JSON.stringify(updatedMaster));
           }
         }
-      } catch {}
+      } catch { }
       window.dispatchEvent(new Event("settlements_updated"));
       return updated;
     });
@@ -1425,7 +1435,7 @@ export function WholesaleOrdersPipelineView() {
           order_no: targetOrder.orderNo,
           vehicle_no: vehicleNo,
         })
-        .catch(() => {});
+        .catch(() => { });
     }
     if (vehicleNo) {
       toast.success(`Vehicle updated to ${vehicleNo}`);
@@ -1468,7 +1478,7 @@ export function WholesaleOrdersPipelineView() {
         stage: "packing",
         order_no: ordRef?.orderNo,
       })
-      .catch(() => {});
+      .catch(() => { });
     setViewingOrder(null);
   };
 
@@ -1517,7 +1527,7 @@ export function WholesaleOrdersPipelineView() {
           for (const r of rows) map[r.name.toLowerCase().trim()] = r.available ?? r.closing;
           liveStockByNameRef.current = map;
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     refreshLiveStock();
     window.addEventListener("inventory_updated", refreshLiveStock);
@@ -1561,10 +1571,10 @@ export function WholesaleOrdersPipelineView() {
         const newItems = nextQty <= 0
           ? o.items.filter((_, idx) => idx !== itemIdx)
           : o.items.map((it, idx) => {
-              if (idx !== itemIdx) return it;
-              const rate = (it as any).rate ?? it.price;
-              return { ...it, qty: nextQty, amount: nextQty * rate };
-            });
+            if (idx !== itemIdx) return it;
+            const rate = (it as any).rate ?? it.price;
+            return { ...it, qty: nextQty, amount: nextQty * rate };
+          });
         if (newItems.length === 0) {
           toast.error("Invoice must have at least one item");
           return o;
@@ -1585,17 +1595,17 @@ export function WholesaleOrdersPipelineView() {
     const orderToPrint = orders.find((o) => o.id === orderId);
     const topSelectedVehicle =
       selectedVehicle &&
-      selectedVehicle !== "0" &&
-      selectedVehicle !== "Select vehicle" &&
-      selectedVehicle !== "Select Vehicle No" &&
-      selectedVehicle !== "All Vehicle(s)"
+        selectedVehicle !== "0" &&
+        selectedVehicle !== "Select vehicle" &&
+        selectedVehicle !== "Select Vehicle No" &&
+        selectedVehicle !== "All Vehicle(s)"
         ? selectedVehicle
         : "";
     const rawVehicle = (orderToPrint?.vehicleNo || topSelectedVehicle || "").trim();
     const assignedVehicle =
       rawVehicle &&
-      rawVehicle !== "Select vehicle" &&
-      rawVehicle !== "Select Vehicle No"
+        rawVehicle !== "Select vehicle" &&
+        rawVehicle !== "Select Vehicle No"
         ? rawVehicle
         : "";
 
@@ -2006,18 +2016,18 @@ export function WholesaleOrdersPipelineView() {
         const updated = prev.map(o =>
           o.id === viewingOrder.id
             ? {
-                ...o,
-                stage: "return" as PipelineOrder["stage"],
-                status: "returned",
-                vehicleNo: assignedVehicle,
-                balance: 0,
-                deliveredAt: timestampStr,
-                returnAmount: fullReturnAmount,
-                returnedItems,
-                paymentMode: "Cash" as const,
-                cashPaid: 0,
-                qrPaid: 0,
-              }
+              ...o,
+              stage: "return" as PipelineOrder["stage"],
+              status: "returned",
+              vehicleNo: assignedVehicle,
+              balance: 0,
+              deliveredAt: timestampStr,
+              returnAmount: fullReturnAmount,
+              returnedItems,
+              paymentMode: "Cash" as const,
+              cashPaid: 0,
+              qrPaid: 0,
+            }
             : o
         );
         safeSavePipelineOrders(updated);
@@ -2103,8 +2113,8 @@ export function WholesaleOrdersPipelineView() {
         qrPaid > 0 && calculatedCashAmount > 0
           ? "Split"
           : qrPaid > 0
-          ? "QR"
-          : "Cash";
+            ? "QR"
+            : "Cash";
 
       const cleanUtr = deliveryUtrNumber.trim();
       const nextStage = (isFullReturn ? "return" : "completed") as PipelineOrder["stage"];
@@ -2112,20 +2122,20 @@ export function WholesaleOrdersPipelineView() {
         const updated = prev.map(o =>
           o.id === viewingOrder.id
             ? {
-                ...o,
-                stage: nextStage,
-                status: isFullReturn ? "returned" : "delivered",
-                vehicleNo: assignedVehicle,
-                balance: 0,
-                deliveredAt: timestampStr,
-                returnAmount: returnedAmount,
-                returnedItems,
-                paymentMode: effectivePaymentMode,
-                cashPaid: calculatedCashAmount,
-                qrPaid,
-                utrNumber: cleanUtr || o.utrNumber,
-                screenshotUrl: deliverySlipDataUrl || o.screenshotUrl,
-              }
+              ...o,
+              stage: nextStage,
+              status: isFullReturn ? "returned" : "delivered",
+              vehicleNo: assignedVehicle,
+              balance: 0,
+              deliveredAt: timestampStr,
+              returnAmount: returnedAmount,
+              returnedItems,
+              paymentMode: effectivePaymentMode,
+              cashPaid: calculatedCashAmount,
+              qrPaid,
+              utrNumber: cleanUtr || o.utrNumber,
+              screenshotUrl: deliverySlipDataUrl || o.screenshotUrl,
+            }
             : o
         );
         safeSavePipelineOrders(updated);
@@ -2153,7 +2163,7 @@ export function WholesaleOrdersPipelineView() {
             window.dispatchEvent(new Event("inventory_updated"));
           }
         })
-        .catch(() => {});
+        .catch(() => { });
       toast.success(`Order ${viewingOrder.orderNo} delivered & settled!`, {
         description: `Assigned vehicle ${assignedVehicle}. Collected ₹${netToCollect.toLocaleString("en-IN")} (${effectivePaymentMode}) · Moved to Vehicle Settlement.`,
       });
@@ -2355,71 +2365,71 @@ export function WholesaleOrdersPipelineView() {
 
           {/* QR Payment Slip Upload & UTR Number */}
           {(qrBoxFocused || qrAmountNum > 0 || Boolean(deliverySlipDataUrl) || Boolean(deliveryUtrNumber)) && (
-          <div className="flex flex-wrap items-center gap-4 text-xs pt-3 border-t border-slate-100">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-slate-600">UTR Number:</span>
-              <input
-                type="text"
-                placeholder="Enter UTR / Ref No"
-                value={deliveryUtrNumber}
-                onChange={(e) => setDeliveryUtrNumber(e.target.value)}
-                className="w-48 px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-slate-600">QR Payment Slip:</span>
-              <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md text-xs font-semibold text-slate-800 cursor-pointer transition-colors">
-                <Upload className="w-3.5 h-3.5 text-blue-600" />
-                <span>{deliverySlipDataUrl ? "Change Slip" : "Upload Slip"}</span>
+            <div className="flex flex-wrap items-center gap-4 text-xs pt-3 border-t border-slate-100">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-600">UTR Number:</span>
                 <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    if (!file.type.startsWith("image/")) {
-                      toast.error("Please select an image file (JPG, PNG, etc.)");
-                      return;
-                    }
-                    try {
-                      const compressed = await readAndCompressSlipImage(file);
-                      setDeliverySlipDataUrl(compressed);
-                      setDeliverySlipName(file.name);
-                      toast.success("QR payment slip attached");
-                    } catch {
-                      toast.error("Could not read payment slip file");
-                    }
-                  }}
+                  type="text"
+                  placeholder="Enter UTR / Ref No"
+                  value={deliveryUtrNumber}
+                  onChange={(e) => setDeliveryUtrNumber(e.target.value)}
+                  className="w-48 px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
-              </label>
+              </div>
 
-              {deliverySlipDataUrl && (
-                <div className="inline-flex items-center gap-2 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-md">
-                  <img
-                    src={deliverySlipDataUrl}
-                    alt="QR slip preview"
-                    className="w-6 h-6 object-cover rounded border border-emerald-300"
-                  />
-                  <span className="text-[11px] font-semibold text-emerald-800 max-w-[140px] truncate">
-                    {deliverySlipName || "Payment slip"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeliverySlipDataUrl("");
-                      setDeliverySlipName("");
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-600">QR Payment Slip:</span>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md text-xs font-semibold text-slate-800 cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5 text-blue-600" />
+                  <span>{deliverySlipDataUrl ? "Change Slip" : "Upload Slip"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (!file.type.startsWith("image/")) {
+                        toast.error("Please select an image file (JPG, PNG, etc.)");
+                        return;
+                      }
+                      try {
+                        const compressed = await readAndCompressSlipImage(file);
+                        setDeliverySlipDataUrl(compressed);
+                        setDeliverySlipName(file.name);
+                        toast.success("QR payment slip attached");
+                      } catch {
+                        toast.error("Could not read payment slip file");
+                      }
                     }}
-                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                    title="Remove slip"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
+                  />
+                </label>
+
+                {deliverySlipDataUrl && (
+                  <div className="inline-flex items-center gap-2 px-2 py-1 bg-emerald-50 border border-emerald-200 rounded-md">
+                    <img
+                      src={deliverySlipDataUrl}
+                      alt="QR slip preview"
+                      className="w-6 h-6 object-cover rounded border border-emerald-300"
+                    />
+                    <span className="text-[11px] font-semibold text-emerald-800 max-w-[140px] truncate">
+                      {deliverySlipName || "Payment slip"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeliverySlipDataUrl("");
+                        setDeliverySlipName("");
+                      }}
+                      className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                      title="Remove slip"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
           )}
         </div>
 
@@ -2472,6 +2482,11 @@ export function WholesaleOrdersPipelineView() {
 
   if (viewingOrder) {
     const totalQty = viewingOrder.items.reduce((sum, it) => sum + (it.qty || 0), 0);
+    const modalItemsTotal = viewingOrder.items.reduce((sum, it) => {
+      const r = (it as any).rate ?? it.price ?? 0;
+      return sum + ((it as any).amount != null ? Number((it as any).amount) : (Number(it.qty) || 0) * Number(r));
+    }, 0);
+    const effectiveViewingTotal = viewingOrder.total > 0 ? viewingOrder.total : modalItemsTotal;
     return (
       <div className="space-y-4 font-sans antialiased text-[#0f172a] text-xs pb-12 animate-in fade-in duration-150">
         {/* Top Back button matching Image 2 */}
@@ -2489,19 +2504,18 @@ export function WholesaleOrdersPipelineView() {
           <h2 className="text-lg font-bold text-slate-900">
             {viewingOrder.orderNo} ·
           </h2>
-          <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${
-            viewingOrder.status === 'packed' || viewingOrder.stage === 'packing'
-              ? 'bg-[#2563eb] text-white'
-              : viewingOrder.stage === 'placed'
+          <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${viewingOrder.status === 'packed' || viewingOrder.stage === 'packing'
+            ? 'bg-[#2563eb] text-white'
+            : viewingOrder.stage === 'placed'
               ? 'bg-[#fed7aa] text-[#9a3412] border border-[#f97316]/30'
               : viewingOrder.stage === 'invoice'
-              ? 'bg-blue-100 text-blue-800 border border-blue-300'
-              : viewingOrder.stage === 'delivery'
-              ? 'bg-purple-100 text-purple-800 border border-purple-300'
-              : viewingOrder.stage === 'completed'
-              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-              : 'bg-red-100 text-red-800 border border-red-300'
-          }`}>
+                ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                : viewingOrder.stage === 'delivery'
+                  ? 'bg-purple-100 text-purple-800 border border-purple-300'
+                  : viewingOrder.stage === 'completed'
+                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                    : 'bg-red-100 text-red-800 border border-red-300'
+            }`}>
             {viewingOrder.status || (viewingOrder.stage === 'packing' ? 'packed' : viewingOrder.stage)}
           </span>
         </div>
@@ -2517,7 +2531,7 @@ export function WholesaleOrdersPipelineView() {
             <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs">
               <span className="text-[11px] text-slate-500 font-medium block">Total</span>
               <span className="text-xl sm:text-2xl font-bold text-slate-900 font-mono mt-0.5 block">
-                {viewingOrder.total.toLocaleString("en-IN")}
+                {effectiveViewingTotal.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
               </span>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs">
@@ -2846,14 +2860,14 @@ export function WholesaleOrdersPipelineView() {
         {activeTab.includes("itemw")
           ? "Item Wise View"
           : activeTab.includes("inv")
-          ? "Invoice"
-          : activeTab.includes("disp")
-          ? "Dispatch"
-          : activeTab.includes("dlv") || activeTab.includes("deliv")
-          ? "Delivery"
-          : activeTab.includes("rep")
-          ? "Orders Report"
-          : "Packing"}
+            ? "Invoice"
+            : activeTab.includes("disp")
+              ? "Dispatch"
+              : activeTab.includes("dlv") || activeTab.includes("deliv")
+                ? "Delivery"
+                : activeTab.includes("rep")
+                  ? "Orders Report"
+                  : "Packing"}
       </h1>
 
       {/* Description on Orders Report */}
@@ -3137,101 +3151,101 @@ export function WholesaleOrdersPipelineView() {
           {/* Invoice Orders Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto touch-pan-x">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
-                  <th className="py-2.5 px-3 text-left w-10">Sl</th>
-                  <th className="py-2.5 px-2 text-center w-8">✔</th>
-                  <th className="py-2.5 px-3 text-left">Invoice No</th>
-                  <th className="py-2.5 px-3 text-left">Order No</th>
-                  <th className="py-2.5 px-3 text-left">Customer</th>
-                  <th className="py-2.5 px-3 text-left">Village</th>
-                  <th className="py-2.5 px-3 text-left">Created By</th>
-                  <th className="py-2.5 px-3 text-left">Source</th>
-                  <th className="py-2.5 px-3 text-left">Order Date</th>
-                  <th className="py-2.5 px-3 text-left">Vehicle No</th>
-                  <th className="py-2.5 px-3 text-right">Total</th>
-                  <th className="py-2.5 px-2 text-center">View</th>
-                  <th className="py-2.5 px-3 text-right">Print & Dispatch</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-semibold">
-                {currentStageOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={13} className="py-8 text-center text-slate-400 font-bold">
-                      No invoiced orders ready. Move orders from Packing to create invoices.
-                    </td>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
+                    <th className="py-2.5 px-3 text-left w-10">Sl</th>
+                    <th className="py-2.5 px-2 text-center w-8">✔</th>
+                    <th className="py-2.5 px-3 text-left">Invoice No</th>
+                    <th className="py-2.5 px-3 text-left">Order No</th>
+                    <th className="py-2.5 px-3 text-left">Customer</th>
+                    <th className="py-2.5 px-3 text-left">Village</th>
+                    <th className="py-2.5 px-3 text-left">Created By</th>
+                    <th className="py-2.5 px-3 text-left">Source</th>
+                    <th className="py-2.5 px-3 text-left">Order Date</th>
+                    <th className="py-2.5 px-3 text-left">Vehicle No</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
+                    <th className="py-2.5 px-2 text-center">View</th>
+                    <th className="py-2.5 px-3 text-right">Print & Dispatch</th>
                   </tr>
-                ) : (
-                  currentStageOrders.map((o, idx) => (
-                    <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
-                      <td className="py-3 px-2 text-center">
-                        <input
-                          type="checkbox"
-                          checked={selectedOrderIds.has(o.id)}
-                          onChange={() => handleToggleSelectOne(o.id)}
-                          className="rounded"
-                        />
-                      </td>
-                      <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
-                      <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
-                      <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
-                      <td className="py-3 px-3 text-slate-700">{o.village}</td>
-                      <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
-                      <td className="py-3 px-3 text-slate-500 font-mono text-[11px]">{o.source}</td>
-                      <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                        <div>{o.orderDate}</div>
-                        {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
-                      </td>
-                      <td className="py-3 px-3">
-                        <select
-                          value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
-                          onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
-                          className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
-                        >
-                          <option value="">Vehicle No</option>
-                          {availableVehicleOptions.map((veh) => (
-                            <option key={veh} value={veh}>
-                              {veh}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
-                        ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 px-2 text-center">
-                        <button
-                          onClick={() => setViewingOrder(o)}
-                          className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2 py-1 rounded-md shadow-2xs cursor-pointer"
-                        >
-                          View
-                        </button>
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        {["dispatch", "delivery", "completed"].includes(o.stage) ? (
-                          <button
-                            type="button"
-                            disabled
-                            className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-default whitespace-nowrap"
-                          >
-                            ✓ Moved to dispatch
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => handlePrintAndDispatch(o.id)}
-                            className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
-                          >
-                            Print & Dispatch
-                          </button>
-                        )}
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-semibold">
+                  {currentStageOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={13} className="py-8 text-center text-slate-400 font-bold">
+                        No invoiced orders ready. Move orders from Packing to create invoices.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    currentStageOrders.map((o, idx) => (
+                      <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
+                        <td className="py-3 px-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedOrderIds.has(o.id)}
+                            onChange={() => handleToggleSelectOne(o.id)}
+                            className="rounded"
+                          />
+                        </td>
+                        <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
+                        <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
+                        <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
+                        <td className="py-3 px-3 text-slate-700">{o.village}</td>
+                        <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
+                        <td className="py-3 px-3 text-slate-500 font-mono text-[11px]">{o.source}</td>
+                        <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
+                          <div>{o.orderDate}</div>
+                          {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
+                        </td>
+                        <td className="py-3 px-3">
+                          <select
+                            value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
+                            onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
+                            className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
+                          >
+                            <option value="">Vehicle No</option>
+                            {availableVehicleOptions.map((veh) => (
+                              <option key={veh} value={veh}>
+                                {veh}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
+                          ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-3 px-2 text-center">
+                          <button
+                            onClick={() => setViewingOrder(o)}
+                            className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2 py-1 rounded-md shadow-2xs cursor-pointer"
+                          >
+                            View
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          {["dispatch", "delivery", "completed"].includes(o.stage) ? (
+                            <button
+                              type="button"
+                              disabled
+                              className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-default whitespace-nowrap"
+                            >
+                              ✓ Moved to dispatch
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handlePrintAndDispatch(o.id)}
+                              className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
+                            >
+                              Print & Dispatch
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -3251,94 +3265,94 @@ export function WholesaleOrdersPipelineView() {
           {/* Dispatch Orders Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto touch-pan-x">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
-                  <th className="py-2.5 px-3 text-left w-10">Sl</th>
-                  <th className="py-2.5 px-3 text-left">Invoice No</th>
-                  <th className="py-2.5 px-3 text-left">Order No</th>
-                  <th className="py-2.5 px-3 text-left">Customer</th>
-                  <th className="py-2.5 px-3 text-left">Village</th>
-                  <th className="py-2.5 px-3 text-left">Order Date</th>
-                  <th className="py-2.5 px-3 text-left">Vehicle No</th>
-                  <th className="py-2.5 px-3 text-right">Total</th>
-                  <th className="py-2.5 px-3 text-right">Balance</th>
-                  <th className="py-2.5 px-2 text-center">View</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-semibold">
-                {currentStageOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={11} className="py-8 text-center text-slate-400 font-bold">
-                      No dispatched orders ready to go out.
-                    </td>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
+                    <th className="py-2.5 px-3 text-left w-10">Sl</th>
+                    <th className="py-2.5 px-3 text-left">Invoice No</th>
+                    <th className="py-2.5 px-3 text-left">Order No</th>
+                    <th className="py-2.5 px-3 text-left">Customer</th>
+                    <th className="py-2.5 px-3 text-left">Village</th>
+                    <th className="py-2.5 px-3 text-left">Order Date</th>
+                    <th className="py-2.5 px-3 text-left">Vehicle No</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
+                    <th className="py-2.5 px-3 text-right">Balance</th>
+                    <th className="py-2.5 px-2 text-center">View</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
                   </tr>
-                ) : (
-                  currentStageOrders.map((o, idx) => (
-                    <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
-                      <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
-                      <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
-                      <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
-                      <td className="py-3 px-3 text-slate-700">{o.village}</td>
-                      <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                        <div>{o.orderDate}</div>
-                        {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
-                      </td>
-                      <td className="py-3 px-3">
-                        <select
-                          value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
-                          onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
-                          className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
-                        >
-                          <option value="">Vehicle No</option>
-                          {availableVehicleOptions.map((veh) => (
-                            <option key={veh} value={veh}>
-                              {veh}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
-                        ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono text-rose-600">
-                        ₹{(Number(o.balance ?? o.total) || 0).toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 px-2 text-center">
-                        <button
-                          onClick={() => setViewingOrder(o)}
-                          className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2 py-1 rounded-md shadow-2xs cursor-pointer"
-                        >
-                          View
-                        </button>
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="inline-flex items-center gap-1.5 justify-end">
-                          {["delivery", "completed"].includes(o.stage) ? (
-                            <button
-                              type="button"
-                              disabled
-                              className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-default whitespace-nowrap"
-                            >
-                              ✓ Moved to delivery
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => handleMoveToDelivery(o.id)}
-                              className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
-                            >
-                              Move to Delivery
-                            </button>
-                          )}
-                        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-semibold">
+                  {currentStageOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={11} className="py-8 text-center text-slate-400 font-bold">
+                        No dispatched orders ready to go out.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    currentStageOrders.map((o, idx) => (
+                      <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
+                        <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
+                        <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
+                        <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
+                        <td className="py-3 px-3 text-slate-700">{o.village}</td>
+                        <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
+                          <div>{o.orderDate}</div>
+                          {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
+                        </td>
+                        <td className="py-3 px-3">
+                          <select
+                            value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
+                            onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
+                            className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
+                          >
+                            <option value="">Vehicle No</option>
+                            {availableVehicleOptions.map((veh) => (
+                              <option key={veh} value={veh}>
+                                {veh}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
+                          ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono text-rose-600">
+                          ₹{(Number(o.balance ?? o.total) || 0).toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-3 px-2 text-center">
+                          <button
+                            onClick={() => setViewingOrder(o)}
+                            className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2 py-1 rounded-md shadow-2xs cursor-pointer"
+                          >
+                            View
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            {["delivery", "completed"].includes(o.stage) ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-default whitespace-nowrap"
+                              >
+                                ✓ Moved to delivery
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleMoveToDelivery(o.id)}
+                                className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
+                              >
+                                Move to Delivery
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -3377,89 +3391,89 @@ export function WholesaleOrdersPipelineView() {
           {/* Delivery Orders Table */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto touch-pan-x">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
-                  <th className="py-2.5 px-3 text-left w-10">Sl</th>
-                  <th className="py-2.5 px-3 text-left">Invoice No</th>
-                  <th className="py-2.5 px-3 text-left">Order No</th>
-                  <th className="py-2.5 px-3 text-left">Customer</th>
-                  <th className="py-2.5 px-3 text-left">Village</th>
-                  <th className="py-2.5 px-3 text-left">Created By</th>
-                  <th className="py-2.5 px-3 text-left">Order Date</th>
-                  <th className="py-2.5 px-3 text-left">Vehicle</th>
-                  <th className="py-2.5 px-3 text-right">Total</th>
-                  <th className="py-2.5 px-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-semibold">
-                {currentStageOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="py-8 text-center text-slate-400 font-bold">
-                      No dispatched orders pending delivery on this route.
-                    </td>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
+                    <th className="py-2.5 px-3 text-left w-10">Sl</th>
+                    <th className="py-2.5 px-3 text-left">Invoice No</th>
+                    <th className="py-2.5 px-3 text-left">Order No</th>
+                    <th className="py-2.5 px-3 text-left">Customer</th>
+                    <th className="py-2.5 px-3 text-left">Village</th>
+                    <th className="py-2.5 px-3 text-left">Created By</th>
+                    <th className="py-2.5 px-3 text-left">Order Date</th>
+                    <th className="py-2.5 px-3 text-left">Vehicle</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
                   </tr>
-                ) : (
-                  currentStageOrders.map((o, idx) => (
-                    <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
-                      <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
-                      <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
-                      <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
-                      <td className="py-3 px-3 text-slate-700">{o.village}</td>
-                      <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
-                      <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                        <div>{o.orderDate}</div>
-                        {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
-                      </td>
-                      <td className="py-3 px-3">
-                        <select
-                          value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
-                          onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
-                          className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
-                        >
-                          <option value="">Vehicle No</option>
-                          {availableVehicleOptions.map((veh) => (
-                            <option key={veh} value={veh}>
-                              {veh}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
-                        ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="inline-flex items-center gap-1.5 justify-end">
-                          <button
-                            onClick={() => setViewingOrder(o)}
-                            className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
-                          >
-                            View
-                          </button>
-                          {o.stage === "completed" ? (
-                            <button
-                              type="button"
-                              disabled
-                              className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-default whitespace-nowrap"
-                            >
-                              ✓ Delivered
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => setViewingOrder(o)}
-                              className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
-                            >
-                              Mark delivered
-                            </button>
-                          )}
-                        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-semibold">
+                  {currentStageOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-8 text-center text-slate-400 font-bold">
+                        No dispatched orders pending delivery on this route.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    currentStageOrders.map((o, idx) => (
+                      <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
+                        <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
+                        <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
+                        <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
+                        <td className="py-3 px-3 text-slate-700">{o.village}</td>
+                        <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
+                        <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
+                          <div>{o.orderDate}</div>
+                          {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
+                        </td>
+                        <td className="py-3 px-3">
+                          <select
+                            value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
+                            onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
+                            className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
+                          >
+                            <option value="">Vehicle No</option>
+                            {availableVehicleOptions.map((veh) => (
+                              <option key={veh} value={veh}>
+                                {veh}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
+                          ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <button
+                              onClick={() => setViewingOrder(o)}
+                              className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
+                            >
+                              View
+                            </button>
+                            {o.stage === "completed" ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="inline-flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-default whitespace-nowrap"
+                              >
+                                ✓ Delivered
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setViewingOrder(o)}
+                                className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
+                              >
+                                Mark delivered
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -3532,23 +3546,22 @@ export function WholesaleOrdersPipelineView() {
                           <td className="py-3 px-3 font-mono font-bold text-slate-900">{o.orderNo}</td>
                           <td className="py-3 px-3 font-mono text-blue-700 font-semibold">{o.invoiceNo || "—"}</td>
                           <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                        <div>{o.orderDate}</div>
-                        {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
-                      </td>
+                            <div>{o.orderDate}</div>
+                            {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
+                          </td>
                           <td className="py-3 px-4 font-bold text-slate-900">{o.customerName}</td>
                           <td className="py-3 px-3 text-slate-700">{o.village}</td>
                           <td className="py-3 px-3 text-slate-700">{o.createdBy}</td>
                           <td className="py-3 px-3 text-center">
                             <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-bold capitalize ${
-                                o.stage === "completed"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : o.stage === "cancelled"
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold capitalize ${o.stage === "completed"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : o.stage === "cancelled"
                                   ? "bg-red-100 text-red-800"
                                   : o.stage === "delivery"
-                                  ? "bg-blue-100 text-blue-800"
-                                  : "bg-amber-100 text-amber-800"
-                              }`}
+                                    ? "bg-blue-100 text-blue-800"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
                             >
                               {o.stage === "completed" ? "Complete" : o.stage}
                             </span>
@@ -3611,66 +3624,66 @@ export function WholesaleOrdersPipelineView() {
           <div className="space-y-3">
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
               <div className="overflow-x-auto touch-pan-x">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
-                    <th className="py-2.5 px-3 text-left w-12">Sl</th>
-                    <th className="py-2.5 px-4 text-left">Status</th>
-                    <th className="py-2.5 px-4 text-center">Order Count</th>
-                    <th className="py-2.5 px-4 text-right">Order Total</th>
-                    <th className="py-2.5 px-4 text-center w-24">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-semibold">
-                  {reportStats.map((r) => (
-                    <tr key={r.key} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-3 text-slate-500 font-bold">{r.sl}</td>
-                      <td className="py-3 px-4 font-bold text-slate-900">{r.label}</td>
-                      <td className="py-3 px-4 text-center font-bold text-slate-800">{r.count}</td>
-                      <td className="py-3 px-4 text-right font-mono font-black text-slate-900">
-                        ₹{r.total.toLocaleString("en-IN")}
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
+                      <th className="py-2.5 px-3 text-left w-12">Sl</th>
+                      <th className="py-2.5 px-4 text-left">Status</th>
+                      <th className="py-2.5 px-4 text-center">Order Count</th>
+                      <th className="py-2.5 px-4 text-right">Order Total</th>
+                      <th className="py-2.5 px-4 text-center w-24">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-semibold">
+                    {reportStats.map((r) => (
+                      <tr key={r.key} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-3 text-slate-500 font-bold">{r.sl}</td>
+                        <td className="py-3 px-4 font-bold text-slate-900">{r.label}</td>
+                        <td className="py-3 px-4 text-center font-bold text-slate-800">{r.count}</td>
+                        <td className="py-3 px-4 text-right font-mono font-black text-slate-900">
+                          ₹{r.total.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <button
+                            onClick={() =>
+                              setReportDrilldown({
+                                title: `${r.label} orders`,
+                                stageKey: r.key,
+                              })
+                            }
+                            className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer"
+                          >
+                            View
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  {/* Total Footer */}
+                  <tfoot>
+                    <tr className="bg-slate-50 border-t-2 border-slate-200 font-black text-slate-900">
+                      <td className="py-3 px-3"></td>
+                      <td className="py-3 px-4">Total</td>
+                      <td className="py-3 px-4 text-center text-sm">{reportTotalOrders}</td>
+                      <td className="py-3 px-4 text-right font-mono text-sm">
+                        ₹{reportTotalAmt.toLocaleString("en-IN")}
                       </td>
                       <td className="py-3 px-4 text-center">
                         <button
                           onClick={() =>
                             setReportDrilldown({
-                              title: `${r.label} orders`,
-                              stageKey: r.key,
+                              title: "All orders",
+                              stageKey: null,
                             })
                           }
-                          className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer"
+                          className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer"
                         >
-                          View
+                          View All
                         </button>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-                {/* Total Footer */}
-                <tfoot>
-                  <tr className="bg-slate-50 border-t-2 border-slate-200 font-black text-slate-900">
-                    <td className="py-3 px-3"></td>
-                    <td className="py-3 px-4">Total</td>
-                    <td className="py-3 px-4 text-center text-sm">{reportTotalOrders}</td>
-                    <td className="py-3 px-4 text-right font-mono text-sm">
-                      ₹{reportTotalAmt.toLocaleString("en-IN")}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <button
-                        onClick={() =>
-                          setReportDrilldown({
-                            title: "All orders",
-                            stageKey: null,
-                          })
-                        }
-                        className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer"
-                      >
-                        View All
-                      </button>
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
+                  </tfoot>
+                </table>
               </div>
             </div>
 

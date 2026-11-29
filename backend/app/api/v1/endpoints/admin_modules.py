@@ -6199,6 +6199,7 @@ def _aggregate_daily_order_and_movement_maps(
             order_cancel[key] = order_cancel.get(key, 0.0) + q_val
         elif st in ("returned", "return"):
             sales[key] = sales.get(key, 0.0) + q_val
+            # If no StockMovement record exists yet for this returned order, count it as sales_return
             sales_return[key] = sales_return.get(key, 0.0) + q_val
         elif st in ("dispatched", "out_for_delivery", "out for delivery", "delivered", "completed"):
             sales[key] = sales.get(key, 0.0) + q_val
@@ -6211,6 +6212,7 @@ def _aggregate_daily_order_and_movement_maps(
         StockMovement.created_at,
         StockMovement.product_variant_id,
         StockMovement.movement_type,
+        StockMovement.reference_type,
         StockMovement.quantity,
     ).where(StockMovement.organization_id == org_id)
     if start_date:
@@ -6226,7 +6228,7 @@ def _aggregate_daily_order_and_movement_maps(
     split_out: dict[tuple[str, str], float] = {}
     adjustment: dict[tuple[str, str], float] = {}
 
-    for mv_created_at, mv_variant_id, mv_type, mv_qty in db.execute(mv_stmt).all():
+    for mv_created_at, mv_variant_id, mv_type, mv_ref_type, mv_qty in db.execute(mv_stmt).all():
         dt = mv_created_at
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=UTC)
@@ -6235,7 +6237,12 @@ def _aggregate_daily_order_and_movement_maps(
         key = (d_iso, mv_variant_id)
         q_val = float(mv_qty or 0)
         mt = (mv_type or "").upper()
-        if mt in ("IN", "PURCHASE"):
+        m_ref = (mv_ref_type or "").upper()
+
+        if mt in ("RETURN", "SALES_RETURN") or m_ref == "ORDER_RETURN":
+            # Real-time ledger sales return: items restocked back into inventory from order returns
+            sales_return[key] = sales_return.get(key, 0.0) + abs(q_val)
+        elif mt in ("IN", "PURCHASE"):
             purchase[key] = purchase.get(key, 0.0) + abs(q_val)
         elif mt == "PURCHASE_RETURN":
             purchase_return[key] = purchase_return.get(key, 0.0) + abs(q_val)
