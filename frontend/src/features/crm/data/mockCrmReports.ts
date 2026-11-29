@@ -630,7 +630,10 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
             createdBy: (bo.created_by || existing?.createdBy || "Pushpa Patil")
               .replace(/\s*\([^)]*\)\s*$/g, "")
               .trim(),
-            source: bo.source === "Admin" ? "Store" : bo.source || existing?.source || "CRM",
+            source:
+              bo.source?.toUpperCase() === "STORE" || bo.source === "Admin"
+                ? "Store"
+                : bo.source || existing?.source || "CRM",
             orderDate: bo.order_date || existing?.orderDate || getIstDateString(),
             orderTime:
               bo.order_placed && bo.order_placed !== "—"

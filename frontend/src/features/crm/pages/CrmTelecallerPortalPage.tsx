@@ -2412,6 +2412,7 @@ export function CrmTelecallerPortalPage() {
         payment_method: orderPayMethod,
         paid_amount: orderPayMethod === "CREDIT" ? 0 : parseFloat(orderPaidAmount) || calculatedOrderTotal,
         delivery_notes: deliveryNotes,
+        source: "CRM",
       });
 
       const orderId = res.data?.id || `ord-${Date.now()}`;

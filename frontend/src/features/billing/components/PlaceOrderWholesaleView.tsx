@@ -430,6 +430,7 @@ export function PlaceOrderWholesaleView() {
       payment_method: "CASH",
       paid_amount: 0,
       delivery_notes: deliveryRemarks.trim() || undefined,
+      source: "STORE",
     })
       .then(() => {
         window.dispatchEvent(new Event("crm_order_placed"));

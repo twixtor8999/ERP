@@ -339,7 +339,10 @@ export function BusinessDashboardView() {
             village: bo.village || existing?.village || "Bijapur",
             route: bo.route || existing?.route || "Bijapur Route",
             createdBy: cleanStaffName(bo.created_by || existing?.createdBy),
-            source: bo.source === "Admin" ? "Store" : bo.source || existing?.source || "CRM",
+            source:
+              bo.source?.toUpperCase() === "STORE" || bo.source === "Admin"
+                ? "Store"
+                : bo.source || existing?.source || "CRM",
             orderDate: bo.order_date || existing?.orderDate || getIstDateString(),
             orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
             vehicleNo:

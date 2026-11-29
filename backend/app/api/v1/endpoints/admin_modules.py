@@ -3576,6 +3576,7 @@ class QuickOrderPayload(BaseModel):
     paid_amount: Decimal = Decimal("0.00")
     delivery_notes: str | None = None
     idempotency_key: str | None = None
+    source: str | None = None
 
 
 @router.get("/crm/telecaller/summary")
@@ -4131,6 +4132,15 @@ def place_crm_quick_order(
     balance_due = max(Decimal("0.00"), subtotal - paid)
     pay_status = "PAID" if balance_due == 0 else ("PARTIAL" if paid > 0 else "UNPAID")
 
+    req_source = (payload.source or "").strip().upper()
+    is_store_order = req_source in ("STORE", "ADMIN")
+    order_type_val = "STORE" if is_store_order else "TELECALLER_CRM"
+    order_notes_val = (
+        f"Punched via Admin Store ({current_user.user_id})"
+        if is_store_order
+        else f"Punched by Telecaller CRM ({current_user.user_id})"
+    )
+
     order = Order(
         id=str(uuid.uuid4()),
         organization_id=org_id,
@@ -4140,7 +4150,7 @@ def place_crm_quick_order(
         order_date=today,
         placed_at=now_utc,
         status="CONFIRMED",
-        order_type="TELECALLER_CRM",
+        order_type=order_type_val,
         subtotal=subtotal,
         total_amount=subtotal,
         shipping_recipient_name=customer.display_name,
@@ -4149,7 +4159,7 @@ def place_crm_quick_order(
         payment_status=pay_status,
         payment_transaction_id=effective_idem_key,
         delivery_notes=payload.delivery_notes,
-        notes=f"Punched by Telecaller CRM ({current_user.user_id})",
+        notes=order_notes_val,
     )
     db.add(order)
     db.flush()

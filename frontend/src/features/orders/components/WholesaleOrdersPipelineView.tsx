@@ -858,7 +858,10 @@ export function WholesaleOrdersPipelineView() {
               village: bo.village || existing?.village || "Bijapur",
               route: bo.route || existing?.route || "Bijapur Route",
               createdBy: stripRoleSuffix(bo.created_by || existing?.createdBy || "Pushpa Patil"),
-              source: bo.source === "Admin" ? "Store" : (bo.source || existing?.source || "CRM"),
+              source:
+                bo.source?.toUpperCase() === "STORE" || bo.source === "Admin"
+                  ? "Store"
+                  : bo.source || existing?.source || "CRM",
               orderDate: bo.order_date || existing?.orderDate || "24-11-2026",
               orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
               vehicleNo:
