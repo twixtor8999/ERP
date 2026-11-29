@@ -40,12 +40,12 @@ interface DetailedLine {
   uid: string;
   skuId: number;
   skuName: string;
-  qty: number;
-  rateExclGst: number;
+  qty: string | number;
+  rateExclGst: string | number;
   gstPercent: number;
   expiryDate: string;
-  unloadingPerUnit: number;
-  sellingRate: number;
+  unloadingPerUnit: string | number;
+  sellingRate: string | number;
   sellingManuallyEdited: boolean;
 }
 
@@ -54,12 +54,12 @@ function createEmptyLine(index: number): DetailedLine {
     uid: `line-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
     skuId: 0,
     skuName: "",
-    qty: 1,
-    rateExclGst: 0,
+    qty: "",
+    rateExclGst: "",
     gstPercent: 5,
     expiryDate: "",
-    unloadingPerUnit: 0,
-    sellingRate: 0,
+    unloadingPerUnit: "",
+    sellingRate: "",
     sellingManuallyEdited: false,
   };
 }
@@ -272,7 +272,7 @@ export function WholesaleNewPurchaseView() {
   const [notes, setNotes] = useState<string>("");
 
   const [lines, setLines] = useState<DetailedLine[]>(() => [createEmptyLine(0)]);
-  const [transportationCharges, setTransportationCharges] = useState<number>(0);
+  const [transportationCharges, setTransportationCharges] = useState<string>("");
   const [manualRoundUp, setManualRoundUp] = useState<string>("");
 
   const handleSelectSku = (index: number, sku: LiveSkuOption) => {
@@ -282,13 +282,15 @@ export function WholesaleNewPurchaseView() {
       if (!cur) return prev;
       const gst = cur.gstPercent || sku.gst || 5;
       // Convert stored cost (incl. GST) to excl. GST rate if > 0
-      const rateExcl = sku.defaultCost > 0 ? Number((sku.defaultCost / (1 + gst / 100)).toFixed(2)) : 0;
-      const grnIncl = rateExcl * (1 + gst / 100);
+      const rateExcl = sku.defaultCost > 0 ? Number((sku.defaultCost / (1 + gst / 100)).toFixed(2)) : "";
+      const grnIncl = typeof rateExcl === "number" ? rateExcl * (1 + gst / 100) : 0;
       const autoSell = cur.sellingManuallyEdited
         ? cur.sellingRate
         : sku.defaultSell > 0
         ? sku.defaultSell
-        : Number((grnIncl * 1.05).toFixed(2));
+        : grnIncl > 0
+        ? Number((grnIncl * 1.05).toFixed(2))
+        : "";
       copy[index] = {
         ...cur,
         skuId: sku.id,
@@ -309,25 +311,27 @@ export function WholesaleNewPurchaseView() {
       const updated: DetailedLine = { ...cur };
 
       if (field === "qty") {
-        updated.qty = Math.max(0, Number(val) || 0);
+        updated.qty = val === "" ? "" : Math.max(0, Number(val) || 0);
       } else if (field === "rateExclGst") {
-        const rate = Math.max(0, Number(val) || 0);
+        const rate = val === "" ? "" : Math.max(0, Number(val) || 0);
         updated.rateExclGst = rate;
         if (!updated.sellingManuallyEdited) {
-          const grnIncl = rate * (1 + updated.gstPercent / 100);
-          updated.sellingRate = Number((grnIncl * 1.05).toFixed(2));
+          const numRate = Number(rate) || 0;
+          const grnIncl = numRate * (1 + updated.gstPercent / 100);
+          updated.sellingRate = numRate > 0 ? Number((grnIncl * 1.05).toFixed(2)) : "";
         }
       } else if (field === "gstPercent") {
         const gst = Math.max(0, Number(val) || 0);
         updated.gstPercent = gst;
         if (!updated.sellingManuallyEdited) {
-          const grnIncl = updated.rateExclGst * (1 + gst / 100);
-          updated.sellingRate = Number((grnIncl * 1.05).toFixed(2));
+          const numRate = Number(updated.rateExclGst) || 0;
+          const grnIncl = numRate * (1 + gst / 100);
+          updated.sellingRate = numRate > 0 ? Number((grnIncl * 1.05).toFixed(2)) : "";
         }
       } else if (field === "unloadingPerUnit") {
-        updated.unloadingPerUnit = Math.max(0, Number(val) || 0);
+        updated.unloadingPerUnit = val === "" ? "" : Math.max(0, Number(val) || 0);
       } else if (field === "sellingRate") {
-        updated.sellingRate = Math.max(0, Number(val) || 0);
+        updated.sellingRate = val === "" ? "" : Math.max(0, Number(val) || 0);
         updated.sellingManuallyEdited = true;
       } else if (field === "expiryDate") {
         updated.expiryDate = String(val);
@@ -439,9 +443,9 @@ export function WholesaleNewPurchaseView() {
       return {
         skuId: l.skuId || 1,
         skuName: l.skuName,
-        qty: l.qty,
+        qty: Math.max(0, Number(l.qty) || 0),
         grnPrice: Number(m.grnPriceInclGst.toFixed(2)),
-        sellPrice: Number(l.sellingRate.toFixed(2)),
+        sellPrice: Number((Number(l.sellingRate) || 0).toFixed(2)),
         gstPercent: l.gstPercent,
         lineTotal: Number(m.netAmount.toFixed(2)),
       };
@@ -895,7 +899,7 @@ export function WholesaleNewPurchaseView() {
                       min="0"
                       step="0.01"
                       value={transportationCharges}
-                      onChange={(e) => setTransportationCharges(Math.max(0, Number(e.target.value) || 0))}
+                      onChange={(e) => setTransportationCharges(e.target.value)}
                       className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
                     />
                   </div>

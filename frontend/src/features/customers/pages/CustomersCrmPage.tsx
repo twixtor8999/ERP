@@ -454,7 +454,6 @@ export function CustomersCrmPage() {
                   type="number"
                   step="0.01"
                   required
-                  placeholder="0.00"
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
                   className="font-mono text-base font-bold"

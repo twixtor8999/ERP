@@ -23,8 +23,8 @@ export function WholesaleCreateNewSkuView() {
   const [cost, setCost] = useState("");
   const [price, setPrice] = useState("");
   const [mrp, setMrp] = useState("");
-  const [stock, setStock] = useState("0");
-  const [min, setMin] = useState("0");
+  const [stock, setStock] = useState("");
+  const [min, setMin] = useState("");
 
   const categories = [
     "Atta And Sooji Flours",

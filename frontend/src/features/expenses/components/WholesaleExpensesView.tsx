@@ -389,7 +389,7 @@ export function WholesaleExpensesView() {
                   required
                   value={amt}
                   onChange={(e) => setAmt(e.target.value)}
-                  placeholder="₹ 0.00"
+                  placeholder="Enter amount"
                   className="w-full px-3 py-2 text-sm font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
                 />
               </div>

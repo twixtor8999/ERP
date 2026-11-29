@@ -1501,7 +1501,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={entryAmt}
                   onChange={(e) => setEntryAmt(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
@@ -1602,7 +1601,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
@@ -1655,7 +1653,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
@@ -1698,7 +1695,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
@@ -1752,7 +1748,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
@@ -1805,7 +1800,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Valuation ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
@@ -1855,7 +1849,6 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
-                  placeholder="0"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"

@@ -925,7 +925,6 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
-                          placeholder="0.00"
                           value={cashAmount}
                           onChange={(e) => setCashAmount(e.target.value)}
                           className="font-mono text-xs h-7 px-1.5"
@@ -936,7 +935,6 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
-                          placeholder="0.00"
                           value={upiAmount}
                           onChange={(e) => setUpiAmount(e.target.value)}
                           className="font-mono text-xs h-7 px-1.5"
@@ -947,7 +945,6 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
-                          placeholder="0.00"
                           value={cardAmount}
                           onChange={(e) => setCardAmount(e.target.value)}
                           className="font-mono text-xs h-7 px-1.5"
@@ -958,7 +955,6 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
-                          placeholder="0.00"
                           value={khataAmount}
                           onChange={(e) => setKhataAmount(e.target.value)}
                           className="font-mono text-xs h-7 px-1.5 border-rose-300"
@@ -1148,7 +1144,6 @@ export function PosBillingPage() {
                           <Input
                             type="number"
                             min="0"
-                            placeholder="0"
                             value={count === 0 ? "" : count}
                             onChange={(e) => {
                               const qty = Math.max(0, parseInt(e.target.value) || 0);
