@@ -18,6 +18,7 @@ import {
   type PurchaseRecord,
   type DebitNoteRecord,
 } from "../data/mockPurchases";
+import { getIstDateString } from "@/lib/utilities/istTime";
 import { WholesaleDebitNoteDetailView } from "./WholesaleDebitNoteDetailView";
 
 export function WholesalePurchaseReturnView() {
@@ -150,7 +151,7 @@ export function WholesalePurchaseReturnView() {
 
     const newDebitNote: DebitNoteRecord = {
       id: newNoteId,
-      date: new Date().toISOString().split("T")[0] || "2026-11-22",
+      date: getIstDateString(),
       debitNoteNo: noteNo,
       vendorId: matchedPurchase.vendorId,
       vendorName: matchedPurchase.vendorName,

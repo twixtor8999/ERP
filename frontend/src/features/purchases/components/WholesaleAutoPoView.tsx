@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { getIstDateString } from "@/lib/utilities/istTime";
 import {
   INITIAL_AUTO_PO,
   type AutoPoItem,
@@ -11,7 +12,7 @@ export function WholesaleAutoPoView() {
   const navigate = useNavigate();
   const [items] = useState<AutoPoItem[]>(INITIAL_AUTO_PO);
 
-  const todayStr = "2026-11-22";
+  const todayStr = getIstDateString();
   const [fromDate, setFromDate] = useState(todayStr);
   const [toDate, setToDate] = useState(todayStr);
   const [searchQuery, setSearchQuery] = useState("");

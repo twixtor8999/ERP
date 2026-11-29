@@ -124,7 +124,7 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
         veh: '1',
         vehNo: 'KA28AA6256',
         items,
-        by: co.staffName || 'Pushpa Patil',
+        by: co.staffName || (co as any).createdBy || 'Staff',
         route: co.route || 'Bijapur Route',
       });
       existingOrderNos.add(co.orderNo.toLowerCase());

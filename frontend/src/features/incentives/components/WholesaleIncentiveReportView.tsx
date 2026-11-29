@@ -65,7 +65,7 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
       // Group orders by staff
       const staffOrdersMap = new Map<string, typeof orders>();
       for (const ord of orders) {
-        const staff = ord.staffName?.trim() || "Pushpa Patil";
+        const staff = ord.staffName?.trim() || (ord as any).createdBy?.trim() || "Sales Staff";
         const list = staffOrdersMap.get(staff) || [];
         list.push(ord);
         staffOrdersMap.set(staff, list);

@@ -18,6 +18,7 @@ import {
   getStoredSkuTargets,
 } from '../data/mockIncentives';
 import { toast } from 'sonner';
+import { getIstDateString } from '@/lib/utilities/istTime';
 
 interface Props {
   onBack?: () => void;
@@ -30,8 +31,8 @@ export const WholesaleSchemePosterView: React.FC<Props> = ({ onBack }) => {
   const [page, setPage] = useState(1);
 
   // Top Date range filters
-  const [fromDate, setFromDate] = useState('2026-11-22');
-  const [toDate, setToDate] = useState('2026-11-22');
+  const [fromDate, setFromDate] = useState(() => getIstDateString());
+  const [toDate, setToDate] = useState(() => getIstDateString());
 
   const runningSkus = useMemo(() => {
     return skuTargets.filter((s) => s.isActive && s.inc > 0);

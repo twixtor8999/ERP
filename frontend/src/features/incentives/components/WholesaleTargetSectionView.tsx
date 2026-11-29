@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -9,7 +9,8 @@ import {
   User,
   Calendar,
   IndianRupee,
-} from 'lucide-react';import {
+} from 'lucide-react';
+import {
   SchemeTarget,
   AchievedTargetRecord,
   getStoredSchemeTargets,
@@ -18,6 +19,7 @@ import {
 } from '../data/mockIncentives';
 import { toast } from 'sonner';
 import { getIstDateString } from '@/lib/utilities/istTime';
+import { fetchEmployees } from '@/lib/api/apiService';
 
 interface Props {
   type: 'sale' | 'cust' | 'newc' | 'vill' | 'ord';
@@ -26,7 +28,7 @@ interface Props {
   onBack?: () => void;
 }
 
-const CRM_STAFF = ['All CRM staff', 'Pushpa Patil', 'Dhruthi A S', 'Mahalaxmi Hiremath'];
+const DEFAULT_CRM_STAFF = ['All CRM staff', 'Pushpa Patil', 'Dhruthi A S', 'Mahalaxmi Hiremath'];
 
 export const WholesaleTargetSectionView: React.FC<Props> = ({
   type,
@@ -39,6 +41,23 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
     getStoredAchievedTargets()
   );
   const [searchTerm, setSearchTerm] = useState('');
+  const [staffList, setStaffList] = useState<string[]>(DEFAULT_CRM_STAFF);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchEmployees()
+      .then((emps) => {
+        if (cancelled || !Array.isArray(emps) || emps.length === 0) return;
+        const names = emps.map((e) => e.full_name).filter(Boolean);
+        if (names.length > 0) {
+          setStaffList(['All CRM staff', ...Array.from(new Set(names))]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Top Date range filters
   const today = getIstDateString();
@@ -49,8 +68,11 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingTargetId, setEditingTargetId] = useState<number | null>(null);
   const [formName, setFormName] = useState('');
-  const [formF, setFormF] = useState('2026-11-05');
-  const [formT, setFormT] = useState('2026-11-30');
+  const [formF, setFormF] = useState(() => today);
+  const [formT, setFormT] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+  });
   const [formDaily, setFormDaily] = useState(true);
   const [formEmp, setFormEmp] = useState('All CRM staff');
   const [formTargetVal, setFormTargetVal] = useState('');
@@ -74,22 +96,26 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
 
   // 3 KPI counts
   const runningCount = useMemo(
-    () => typeTargets.filter((t) => t.st === 'active' && t.t >= '2026-11-22').length,
-    [typeTargets]
+    () => typeTargets.filter((t) => t.st === 'active' && t.t >= today).length,
+    [typeTargets, today]
   );
 
   const achievedCount = useMemo(() => typeAchieved.length, [typeAchieved]);
 
   const endedCount = useMemo(
-    () => typeTargets.filter((t) => t.st === 'stopped' || t.t < '2026-11-22').length,
-    [typeTargets]
+    () => typeTargets.filter((t) => t.st === 'stopped' || t.t < today).length,
+    [typeTargets, today]
   );
 
   const openNewModal = () => {
     setEditingTargetId(null);
-    setFormName(`${title} Nov 2026`);
-    setFormF('2026-11-05');
-    setFormT('2026-11-30');
+    const now = new Date();
+    const monthName = now.toLocaleString('en-US', { month: 'short' });
+    const year = now.getFullYear();
+    const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+    setFormName(`${title} ${monthName} ${year}`);
+    setFormF(today);
+    setFormT(endOfMonth);
     setFormDaily(true);
     setFormEmp('All CRM staff');
     setFormTargetVal(type === 'sale' ? '120000' : '25');
@@ -757,7 +783,7 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
                   onChange={(e) => setFormEmp(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm bg-white"
                 >
-                  {CRM_STAFF.map((staff) => (
+                  {staffList.map((staff) => (
                     <option key={staff} value={staff}>
                       {staff}
                     </option>

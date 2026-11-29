@@ -4213,7 +4213,7 @@ export function saveStoredSkuProducts(skus: SkuProduct[]): void {
 export function daysBetween(dateStr: string): number {
   if (!dateStr) return 0;
   const d = new Date(dateStr).getTime();
-  const now = new Date("2026-11-22").getTime();
+  const now = Date.now();
   const diffDays = Math.floor((now - d) / (1000 * 3600 * 24));
   return Math.max(0, diffDays);
 }
