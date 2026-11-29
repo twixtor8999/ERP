@@ -2480,6 +2480,12 @@ export function WholesaleOrdersPipelineView() {
               placeholder="Return remarks (required for return) *"
               value={fullReturnRemarks}
               onChange={(e) => setFullReturnRemarks(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleFullReturn();
+                }
+              }}
               className="px-2.5 py-1.5 text-xs border border-rose-300 rounded-md bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-rose-500 w-64 md:w-80 shadow-2xs"
             />
           </div>

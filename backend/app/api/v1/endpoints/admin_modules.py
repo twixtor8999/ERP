@@ -5323,6 +5323,8 @@ class UpdateCrmOrderStagePayload(BaseModel):
     return_amount: float | None = None
     utr_number: str | None = None
     returned_items: list[ReturnedItemPayload] | None = None
+    notes: str | None = None
+    delivery_failure_reason: str | None = None
     idempotency_key: str | None = None
 
 
@@ -5562,7 +5564,8 @@ def update_crm_order_stage(
         elif stage == "return":
             order.status = "RETURNED"
             order.delivered_at = now_utc
-            order.delivery_failure_reason = "Full return at delivery"
+            reason = (payload.delivery_failure_reason or payload.notes or payload.cancel_reason or "").strip() or "Full return at delivery"
+            order.delivery_failure_reason = reason
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
             restocked_qty = _restock_order_items_on_return_or_cancel(
                 db=db,
@@ -5571,7 +5574,7 @@ def update_crm_order_stage(
                 returned_items=payload.returned_items,
                 restock_all=True,
                 reference_type="ORDER_RETURN",
-                default_reason="Full return at delivery",
+                default_reason=reason,
                 actor_id=current_user.user_id,
             )
         elif stage == "cancelled":
