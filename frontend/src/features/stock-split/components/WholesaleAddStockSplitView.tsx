@@ -56,6 +56,62 @@ function getMatchingChildVariations(
   });
 }
 
+const GENERIC_TOKENS = new Set([
+  'bag', 'box', 'pkt', 'pcs', 'unit', 'and', 'the', 'for', 'with', 'fine', 'item', 'gold',
+  'soap', 'powder', 'oil', 'dal', 'atta', 'flour', 'salt', 'tea', 'sugar'
+]);
+
+/**
+ * Filter converted items strictly to matching product lines and variations of the selected parent SKU,
+ * and filter out 0-stock items from the split side as requested by the admin.
+ */
+export function getRelatedChildOptions(
+  parent: SplitSkuOption,
+  allSkus: SplitSkuOption[]
+): { selectableChildOptions: SplitSkuOption[]; suggestedChildIds: Set<string> } {
+  const parentIdStr = String(parent.id);
+  const parentBaseFamily = getProductBaseFamily(parent.name);
+  const allParentTokens = parentBaseFamily.split(/\s+/).filter((t) => t.length >= 3);
+  const specificTokens = allParentTokens.filter((t) => !GENERIC_TOKENS.has(t));
+  const tokensToMatch = specificTokens.length > 0 ? specificTokens : allParentTokens;
+
+  const candidates = allSkus.filter((s) => String(s.id) !== parentIdStr);
+
+  // Exact sister pack variations (e.g. Aramane Detergent Soap 60Pcs Box -> 12Pcs Pkt)
+  const exactFamilyVariations = candidates.filter(
+    (s) => getProductBaseFamily(s.name) === parentBaseFamily
+  );
+  const familyIds = new Set(exactFamilyVariations.map((s) => String(s.id)));
+
+  // Related items sharing brand / specific product token AND matching category (e.g. Rice -> other Rice)
+  const relatedItems = candidates.filter((s) => {
+    if (familyIds.has(String(s.id))) return false;
+    const sameCategory =
+      parent.category &&
+      s.category &&
+      s.category.toLowerCase().trim() === parent.category.toLowerCase().trim();
+    if (!sameCategory) return false;
+
+    const childBaseFamily = getProductBaseFamily(s.name);
+    return tokensToMatch.some((tok) => childBaseFamily.includes(tok));
+  });
+
+  const allRelated = [...exactFamilyVariations, ...relatedItems];
+  // Filter out stock <= 0 (hide zero stock in split side to prevent admin confusion)
+  const inStockRelated = allRelated.filter((s) => (Number(s.stock) || 0) > 0);
+  const selectable =
+    inStockRelated.length > 0
+      ? inStockRelated
+      : exactFamilyVariations.length > 0
+        ? exactFamilyVariations
+        : allRelated;
+
+  return {
+    selectableChildOptions: selectable,
+    suggestedChildIds: familyIds,
+  };
+}
+
 interface SearchableItemDropdownProps {
   options: SplitSkuOption[];
   value: string;
@@ -129,7 +185,7 @@ const SearchableItemDropdown: React.FC<SearchableItemDropdownProps> = ({
               />
             </div>
             <div className="flex items-center justify-between text-[11px] px-1 text-slate-500 font-medium">
-              <span>SKU Catalog ({options.length} items)</span>
+              <span>Matching Items ({options.length})</span>
               {onOpenFullPicker && (
                 <button
                   type="button"
@@ -147,7 +203,7 @@ const SearchableItemDropdown: React.FC<SearchableItemDropdownProps> = ({
           <div className="max-h-60 overflow-y-auto divide-y divide-slate-50">
             {filtered.length === 0 ? (
               <div className="p-4 text-center space-y-2">
-                <div className="text-xs text-slate-400">No matching SKU found in catalog</div>
+                <div className="text-xs text-slate-400">No matching items found</div>
                 {onOpenFullPicker && (
                   <button
                     type="button"
@@ -228,12 +284,14 @@ const SkuListPickerModal: React.FC<SkuListPickerModalProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [onlyInStock, setOnlyInStock] = useState<boolean>(true);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setSearch('');
       setSelectedCategory('All');
+      setOnlyInStock(true);
       setTimeout(() => searchInputRef.current?.focus(), 50);
     }
   }, [isOpen]);
@@ -250,6 +308,7 @@ const SkuListPickerModal: React.FC<SkuListPickerModalProps> = ({
     const q = search.trim().toLowerCase();
     return options.filter((s) => {
       if (parentSku && String(s.id) === String(parentSku.id)) return false;
+      if (onlyInStock && (Number(s.stock) || 0) <= 0) return false;
       if (selectedCategory !== 'All' && s.category !== selectedCategory) return false;
       if (!q) return true;
       return (
@@ -258,7 +317,7 @@ const SkuListPickerModal: React.FC<SkuListPickerModalProps> = ({
         (s.category || '').toLowerCase().includes(q)
       );
     });
-  }, [options, search, selectedCategory, parentSku]);
+  }, [options, search, selectedCategory, parentSku, onlyInStock]);
 
   const suggestedList = useMemo(() => {
     return filteredOptions.filter((s) => suggestedIds.has(String(s.id)));
@@ -317,6 +376,37 @@ const SkuListPickerModal: React.FC<SkuListPickerModalProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
+          </div>
+
+          {/* In-Stock Filter Toggle */}
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOnlyInStock(true)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                  onlyInStock
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Active (In Stock)
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyInStock(false)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                  !onlyInStock
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                All SKUs
+              </button>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Showing {filteredOptions.length} items
+            </span>
           </div>
 
           {/* Category Chips */}
@@ -1000,19 +1090,11 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                       ? ((outQtyNum * parentSku.cost) / totalInQty).toFixed(2)
                       : 'auto';
 
-                  // Connected directly to full SKU List with prioritized matching variations
-                  const { selectableChildOptions, suggestedChildIds } = (() => {
-                    const parentIdStr = String(parentSku.id);
-                    const familyVariations = getMatchingChildVariations(parentSku, skuOptions);
-                    const familyIds = new Set(familyVariations.map((s) => String(s.id)));
-                    const otherCatalogSkus = skuOptions.filter(
-                      (s) => String(s.id) !== parentIdStr && !familyIds.has(String(s.id))
-                    );
-                    return {
-                      selectableChildOptions: [...familyVariations, ...otherCatalogSkus],
-                      suggestedChildIds: familyIds,
-                    };
-                  })();
+                  // Only show matching relevant items with stock > 0 (strictly excluding unrelated items & 0-stock)
+                  const { selectableChildOptions, suggestedChildIds } = getRelatedChildOptions(
+                    parentSku,
+                    skuOptions
+                  );
                   return (
                     <div
                       key={row.uid}
@@ -1139,11 +1221,13 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                     className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">No shrinkage</option>
-                    {skuOptions.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.name}
-                      </option>
-                    ))}
+                    {skuOptions
+                      .filter((s) => (Number(s.stock) || 0) > 0)
+                      .map((s) => (
+                        <option key={s.id} value={String(s.id)}>
+                          {s.name} (Stock: {s.stock})
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
