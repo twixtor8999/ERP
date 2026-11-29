@@ -27,7 +27,14 @@ export function WholesaleVehicleTripsView() {
   // Dynamic today ISO date (IST)
   const todayIso = getIstDateString();
 
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState(() => {
+    const stored = getStoredTrips();
+    if (stored.length > 0) {
+      const dates = stored.map((t) => t.date).filter(Boolean).sort();
+      if (dates[0]) return dates[0];
+    }
+    return "2026-10-01";
+  });
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTripToEdit, setSelectedTripToEdit] = useState<VehicleTripRecord | null>(null);
@@ -36,7 +43,14 @@ export function WholesaleVehicleTripsView() {
   // Sync trips from Railway backend + storage when trips are created or updated
   useEffect(() => {
     loadTripsFromApi().then((data) => {
-      if (data && data.trips && data.trips.length > 0) setTrips(data.trips);
+      if (data && data.trips && data.trips.length > 0) {
+        setTrips(data.trips);
+        const dates = data.trips.map((t) => t.date).filter(Boolean).sort();
+        const firstDate = dates[0];
+        if (firstDate) {
+          setFromDate((prev) => (firstDate < prev ? firstDate : prev));
+        }
+      }
       if (data?.inProgressAlert) setInProgressAlert(data.inProgressAlert);
     }).catch(() => { /* keep local */ });
     const handleTripsUpdated = () => {

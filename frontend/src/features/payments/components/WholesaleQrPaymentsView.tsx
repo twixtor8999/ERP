@@ -87,10 +87,10 @@ export function WholesaleQrPaymentsView() {
   // Today's IST ISO date (YYYY-MM-DD)
   const todayIso = getIstDateString();
 
-  // Date filters defaulting dynamically to today
-  const [fromDate, setFromDate] = useState(todayIso);
+  // Date filters defaulting to operational period start
+  const [fromDate, setFromDate] = useState("2026-10-01");
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
+  const [appliedFromDate, setAppliedFromDate] = useState("2026-10-01");
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
   const [filterType, setFilterType] = useState<"all" | "qr">("all");
   const [pageSearch, setPageSearch] = useState("");

@@ -478,32 +478,75 @@ export const INITIAL_DIESEL_RATES: DieselRateRecord[] = [
   }
 ];
 
-let memVehicles: VehicleRecord[] = [];
-let memTrips: VehicleTripRecord[] = [];
-let memDieselRates: DieselRateRecord[] = [];
+const STORAGE_KEY_VEHICLES = "erp_vehicles_list_v2";
+const STORAGE_KEY_TRIPS = "erp_vehicle_trips_v2";
+const STORAGE_KEY_DIESEL = "erp_diesel_rates_v2";
+
+let memVehicles: VehicleRecord[] = [...INITIAL_VEHICLES];
+let memTrips: VehicleTripRecord[] = [...INITIAL_TRIPS];
+let memDieselRates: DieselRateRecord[] = [...INITIAL_DIESEL_RATES];
 
 export function getStoredVehicles(): VehicleRecord[] {
-  return memVehicles;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_VEHICLES) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  if (memVehicles.length > 0) return memVehicles;
+  return INITIAL_VEHICLES;
 }
 
 export function saveStoredVehicles(list: VehicleRecord[]): void {
   memVehicles = Array.isArray(list) ? list : [];
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY_VEHICLES, JSON.stringify(memVehicles));
+    }
+  } catch {}
 }
 
 export function getStoredTrips(): VehicleTripRecord[] {
-  return memTrips;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_TRIPS) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  if (memTrips.length > 0) return memTrips;
+  return INITIAL_TRIPS;
 }
 
 export function saveStoredTrips(list: VehicleTripRecord[]): void {
   memTrips = Array.isArray(list) ? list : [];
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY_TRIPS, JSON.stringify(memTrips));
+    }
+  } catch {}
 }
 
 export function getStoredDieselRates(): DieselRateRecord[] {
-  return memDieselRates;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_DIESEL) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  if (memDieselRates.length > 0) return memDieselRates;
+  return INITIAL_DIESEL_RATES;
 }
 
 export function saveStoredDieselRates(list: DieselRateRecord[]): void {
   memDieselRates = Array.isArray(list) ? list : [];
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY_DIESEL, JSON.stringify(memDieselRates));
+    }
+  } catch {}
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────
@@ -569,7 +612,15 @@ export async function loadTripsFromApi(): Promise<{ trips: VehicleTripRecord[]; 
         : [],
     };
   });
-  return { trips: mapped, inProgressAlert };
+  const existingLocal = getStoredTrips();
+  const seenIds = new Set(mapped.map((m: VehicleTripRecord) => String(m.id || m.vehNo + m.date)));
+  const merged = [
+    ...existingLocal.filter((l) => !seenIds.has(String(l.id || l.vehNo + l.date))),
+    ...mapped,
+  ];
+  const finalTrips = merged.length > 0 ? merged : INITIAL_TRIPS;
+  saveStoredTrips(finalTrips);
+  return { trips: finalTrips, inProgressAlert };
 }
 
 export async function createTripInApi(trip: VehicleTripRecord): Promise<VehicleTripRecord> {

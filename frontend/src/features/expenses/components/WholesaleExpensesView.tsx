@@ -25,7 +25,14 @@ import { downloadCsv } from "@/lib/utilities/exportUtils";
 export function WholesaleExpensesView() {
   const navigate = useNavigate();
   const todayIso = getIstDateString();
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState(() => {
+    const stored = getStoredExpenses();
+    if (stored.length > 0) {
+      const dates = stored.map((e) => e.date).filter(Boolean).sort();
+      if (dates[0]) return dates[0];
+    }
+    return "2026-10-01";
+  });
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -36,7 +43,14 @@ export function WholesaleExpensesView() {
   // Load from Railway backend on mount
   useEffect(() => {
     loadExpensesFromApi().then((data) => {
-      if (data && data.length > 0) setExpenses(data);
+      if (data && data.length > 0) {
+        setExpenses(data);
+        const dates = data.map((e) => e.date).filter(Boolean).sort();
+        const firstDate = dates[0];
+        if (firstDate) {
+          setFromDate((prev) => (firstDate < prev ? firstDate : prev));
+        }
+      }
     }).catch(() => { /* keep localStorage */ });
   }, []);
 

@@ -27,9 +27,9 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
   const [letters, setLetters] = useState<OfferLetterRecord[]>(() => getStoredOffers());
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Date of letter form default to today's real date
+  // Date of letter form default
   const todayIso = new Date().toISOString().slice(0, 10);
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState("2026-10-01");
   const [toDate, setToDate] = useState(todayIso);
 
   // Form State

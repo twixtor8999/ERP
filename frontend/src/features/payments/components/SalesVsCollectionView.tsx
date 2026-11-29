@@ -30,11 +30,11 @@ export interface SvcRecord {
 export function SalesVsCollectionView() {
   const navigate = useNavigate();
 
-  // Default dynamically to today's IST date
+  // Default from operational period start to today's IST date
   const todayIso = getIstDateString();
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState("2026-10-01");
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
+  const [appliedFromDate, setAppliedFromDate] = useState("2026-10-01");
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
   const [pageSearch, setPageSearch] = useState("");
 

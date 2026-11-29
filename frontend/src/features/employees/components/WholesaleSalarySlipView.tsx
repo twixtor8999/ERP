@@ -55,7 +55,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
     return list.length > 0 ? (list[0]?.id ?? 0) : 0;
   });
 
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState("2026-10-01");
   const [toDate, setToDate] = useState(todayIso);
 
   useEffect(() => {

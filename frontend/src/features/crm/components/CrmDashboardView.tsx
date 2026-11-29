@@ -13,9 +13,9 @@ export function CrmDashboardView() {
 
   const todayIso = getIstDateString();
 
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState("2026-10-01");
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFrom, setAppliedFrom] = useState(todayIso);
+  const [appliedFrom, setAppliedFrom] = useState("2026-10-01");
   const [appliedTo, setAppliedTo] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
   const [revision, setRevision] = useState(0);
