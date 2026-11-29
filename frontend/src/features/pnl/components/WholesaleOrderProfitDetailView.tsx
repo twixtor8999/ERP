@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowLeft, Printer, Download, ShoppingCart } from "lucide-react";
 import { PnlOrder } from "../types";
-import { calculateOrderTotals } from "../data/pnlEngine";
+import { calculateOrderTotals, getPnlSkuName } from "../data/pnlEngine";
 import { toast } from "sonner";
 
 interface Props {
@@ -33,14 +33,22 @@ export const WholesaleOrderProfitDetailView: React.FC<Props> = ({
   };
 
   const handleExportCsv = () => {
-    const headers = ["Item ID", "Qty", "Selling Price", "Unit Cost", "Base Total"];
-    const rows = order.items.map((it) => [
-      `SKU #${it.s}`,
-      it.q,
-      it.p,
-      it.c || 0,
-      (it.q * it.p).toFixed(2),
-    ]);
+    const headers = ["Sl No", "Product Name", "SKU ID", "Qty", "Selling Price", "Unit Cost", "Base Total", "Item Profit"];
+    const rows = order.items.map((it, idx) => {
+      const skuName = (it as any).name || (it as any).skuName || getPnlSkuName(it.s);
+      const total = it.q * it.p;
+      const profit = total - it.q * (it.c || 0);
+      return [
+        idx + 1,
+        `"${skuName.replace(/"/g, '""')}"`,
+        `SKU #${it.s}`,
+        it.q,
+        it.p,
+        it.c || 0,
+        total.toFixed(2),
+        profit.toFixed(2),
+      ];
+    });
     const csvContent =
       "data:text/csv;charset=utf-8," +
       [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
@@ -159,7 +167,7 @@ export const WholesaleOrderProfitDetailView: React.FC<Props> = ({
             <thead>
               <tr className="bg-[#1e40af] text-white">
                 <th className="py-3 px-3.5 font-semibold text-center w-14">Sl No</th>
-                <th className="py-3 px-3.5 font-semibold">SKU</th>
+                <th className="py-3 px-3.5 font-semibold">SKU / Item Name</th>
                 <th className="py-3 px-3.5 font-semibold text-right">Quantity</th>
                 <th className="py-3 px-3.5 font-semibold text-right">Selling Price</th>
                 <th className="py-3 px-3.5 font-semibold text-right">Unit Cost</th>
@@ -172,10 +180,14 @@ export const WholesaleOrderProfitDetailView: React.FC<Props> = ({
                 const itemTotal = it.q * it.p;
                 const itemCost = it.q * (it.c || 0);
                 const itemProfit = itemTotal - itemCost;
+                const skuName = (it as any).name || (it as any).skuName || getPnlSkuName(it.s);
                 return (
                   <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-3.5 text-center text-slate-500 font-medium">{idx + 1}</td>
-                    <td className="py-3 px-3.5 font-bold font-mono text-blue-700">SKU #{it.s}</td>
+                    <td className="py-3 px-3.5">
+                      <div className="font-bold text-slate-900 leading-snug">{skuName}</div>
+                      <div className="text-[11px] font-mono text-slate-400">SKU #{it.s}</div>
+                    </td>
                     <td className="py-3 px-3.5 text-right font-black text-slate-900 font-mono">{it.q}</td>
                     <td className="py-3 px-3.5 text-right font-medium text-slate-700 font-mono">₹{formatMoney(it.p)}</td>
                     <td className="py-3 px-3.5 text-right font-medium text-slate-700 font-mono">₹{formatMoney(it.c || 0)}</td>

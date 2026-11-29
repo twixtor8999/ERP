@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { PnlOrder } from '../types';
-import { calculateOrderTotals } from '../data/pnlEngine';
+import { calculateOrderTotals, getPnlSkuName } from '../data/pnlEngine';
 
 interface WholesaleOrderProfitDetailModalProps {
   order: PnlOrder | null;
@@ -88,7 +88,7 @@ export function WholesaleOrderProfitDetailModal({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#1e40af] text-white font-semibold">
-                    <th className="p-2">Item ID</th>
+                    <th className="p-2">Item Name / SKU</th>
                     <th className="p-2 text-right">Qty</th>
                     <th className="p-2 text-right">Selling Price</th>
                     <th className="p-2 text-right">Unit Cost</th>
@@ -96,17 +96,23 @@ export function WholesaleOrderProfitDetailModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {order.items.map((it, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/70">
-                      <td className="p-2 font-medium">SKU #{it.s}</td>
-                      <td className="p-2 text-right">{it.q}</td>
-                      <td className="p-2 text-right">₹{formatMoney(it.p)}</td>
-                      <td className="p-2 text-right">₹{formatMoney(it.c || 0)}</td>
-                      <td className="p-2 text-right font-medium">
-                        ₹{formatMoney(it.q * it.p)}
-                      </td>
-                    </tr>
-                  ))}
+                  {order.items.map((it, idx) => {
+                    const skuName = (it as any).name || (it as any).skuName || getPnlSkuName(it.s);
+                    return (
+                      <tr key={idx} className="hover:bg-slate-50/70">
+                        <td className="p-2">
+                          <div className="font-semibold text-slate-900 leading-snug">{skuName}</div>
+                          <div className="text-[10px] font-mono text-slate-400">SKU #{it.s}</div>
+                        </td>
+                        <td className="p-2 text-right font-medium text-slate-900">{it.q}</td>
+                        <td className="p-2 text-right">₹{formatMoney(it.p)}</td>
+                        <td className="p-2 text-right">₹{formatMoney(it.c || 0)}</td>
+                        <td className="p-2 text-right font-bold text-slate-900">
+                          ₹{formatMoney(it.q * it.p)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

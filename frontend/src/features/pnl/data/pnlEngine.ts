@@ -18,6 +18,7 @@ import {
 import { getAllCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { getStoredExpenses, type ExpenseRecord } from '@/features/expenses/data/mockExpenses';
 import type { VehicleRecord, VehicleTripRecord } from '@/features/vehicles/data/mockVehicles';
+import { getStoredSkus } from '@/features/products/data/mockProducts';
 
 // Lookup dictionaries
 const SKU_MAP = new Map<string | number, PnlSku>(
@@ -29,6 +30,37 @@ const VEH_MAP = new Map<string | number, string>(
 const CUST_MAP = new Map<string | number, string>(
   PNL_CUSTOMERS.map((c) => [String(c.id), c.name])
 );
+
+/**
+ * Returns human-readable product name for a given SKU ID.
+ * Looks up mockPnlData and active product catalog.
+ */
+export function getPnlSkuName(skuId: string | number): string {
+  if (skuId === undefined || skuId === null || skuId === '') return '—';
+
+  // 1. Check in PnL SKU_MAP
+  const pnlSku = SKU_MAP.get(String(skuId));
+  if (pnlSku?.name) return pnlSku.name;
+
+  // 2. Check in product catalog
+  try {
+    const catalogSkus = getStoredSkus();
+    const found = catalogSkus.find(
+      (s) => String(s.id) === String(skuId) || s.code === String(skuId)
+    );
+    if (found?.name) return found.name;
+  } catch (e) {
+    // fallback
+  }
+
+  // 3. If skuId is already a readable item name (e.g. text from invoice/order)
+  const str = String(skuId).trim();
+  if (isNaN(Number(str)) && !str.startsWith('SKU-')) {
+    return str;
+  }
+
+  return `SKU #${str}`;
+}
 
 // Standardize date into YYYY-MM-DD
 function normalizeDateStr(d: string): string {
