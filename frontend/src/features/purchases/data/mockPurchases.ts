@@ -2253,26 +2253,33 @@ import { fetchPurchases as _fetchPurchases, fetchSuppliers as _fetchSuppliers } 
 
 export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): Promise<PurchaseRecord[]> {
   const apiData = await _fetchPurchases(dateFrom, dateTo);
-  return apiData.map((p) => ({
-    id: p.id as unknown as number,
-    date: p.date,
-    vendorId: 0,
-    vendorName: p.supplier_name,
-    invoiceNo: p.invoice_number,
-    totalItems: p.items?.length || 0,
-    totalAmount: p.total_amount,
-    status: (p.status?.toLowerCase() === "approved" ? "approved" : "pending") as "approved" | "pending",
-    lines: (p.items || []).map((it) => ({
-      skuId: 0,
-      skuName: it.product_name,
-      qty: it.quantity,
-      grnPrice: it.unit_cost,
-      sellPrice: it.unit_cost,
-      gstPercent: 0,
-      lineTotal: it.total_cost,
-    })),
-    createdAt: p.created_at || p.date,
-  }));
+  const mapped: PurchaseRecord[] = apiData.map((p: any) => {
+    const rawDate = p.po_date || p.date || p.created_at || new Date().toISOString().slice(0, 10);
+    const isoDate = String(rawDate).slice(0, 10);
+    const st = String(p.status || "").toLowerCase();
+    return {
+      id: p.id as unknown as number,
+      date: isoDate,
+      vendorId: 0,
+      vendorName: p.supplier_name || p.vendor_name || "Vendor Partner",
+      invoiceNo: p.po_number || p.invoice_number || "—",
+      totalItems: Array.isArray(p.items) ? p.items.length : Number(p.items_count) || 0,
+      totalAmount: Number(p.total_amount) || 0,
+      status: (st === "approved" || st === "received" || st === "completed" ? "approved" : "pending") as "approved" | "pending",
+      lines: (p.items || []).map((it: any) => ({
+        skuId: 0,
+        skuName: it.product_name || it.sku_name || "",
+        qty: Number(it.quantity) || 0,
+        grnPrice: Number(it.unit_cost) || 0,
+        sellPrice: Number(it.unit_cost) || 0,
+        gstPercent: 0,
+        lineTotal: Number(it.total_cost) || 0,
+      })),
+      createdAt: p.created_at || isoDate,
+    };
+  });
+  saveStoredPurchases(mapped);
+  return mapped;
 }
 
 export async function loadVendorsFromApi(): Promise<VendorRecord[]> {

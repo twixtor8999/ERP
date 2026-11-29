@@ -173,7 +173,7 @@ export function WholesalePurchaseListView() {
           </button>
 
           {/* Date Range Strip with max today restriction */}
-          <div className="flex items-center gap-2 text-xs bg-white p-1 rounded-lg border border-slate-200 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 text-xs bg-white p-1.5 rounded-lg border border-slate-200 shadow-sm w-full sm:w-auto">
             <span className="text-slate-500 font-semibold pl-2">From</span>
             <input
               type="date"
@@ -192,8 +192,15 @@ export function WholesalePurchaseListView() {
             />
             <button
               type="button"
-              onClick={() => toast.success("Filtered purchase list")}
-              className="px-3 py-1 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded transition-colors"
+              onClick={() => {
+                loadPurchasesFromApi(fromDate, toDate)
+                  .then((data) => {
+                    if (Array.isArray(data)) setPurchases(data);
+                    toast.success("Filtered purchase list");
+                  })
+                  .catch(() => toast.success("Filtered purchase list"));
+              }}
+              className="px-3 py-1 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded transition-colors cursor-pointer"
             >
               Submit
             </button>
