@@ -896,8 +896,6 @@ export function WholesaleOrdersPipelineView() {
               vehicleNo:
                 bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
                   ? String(bo.vehicle_no)
-                  : stage === "dispatch" || stage === "delivery"
-                  ? (existing?.vehicleNo || "")
                   : "",
               total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
               balance: bo.payment_status === "PAID" ? 0 : typeof bo.total_amount === "number" ? bo.total_amount : existing?.balance || 0,
