@@ -1,11 +1,13 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Search } from "lucide-react";
+import { ArrowLeft, Download, Search, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { getStoredSkuProducts, type SkuProduct } from "../data/mockProducts";
 import { getAllMergedPnlOrders } from "@/features/pnl/data/pnlEngine";
+import { fetchCrmOrders, type ApiCrmOrder } from "@/lib/api/apiService";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { IstLiveClockText } from "@/lib/utilities/IstLiveClockText";
+import { createSkuMatcher, type GenericOrderItem } from "../utils/skuMatching";
 
 export function WholesaleCategoryWiseSalesView() {
   const navigate = useNavigate();
@@ -13,39 +15,88 @@ export function WholesaleCategoryWiseSalesView() {
   const [fromDate, setFromDate] = useState(() => `${today.slice(0, 7)}-01`);
   const [toDate, setToDate] = useState(() => today);
   const [searchQuery, setSearchQuery] = useState("");
+  const [liveOrders, setLiveOrders] = useState<ApiCrmOrder[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
 
   const [skus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
 
+  const loadOrders = async () => {
+    try {
+      setLoadingOrders(true);
+      const data = await fetchCrmOrders(1000);
+      setLiveOrders(data || []);
+    } catch (err) {
+      console.warn("Could not load live CRM orders, falling back to local/cached orders:", err);
+    } finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  useEffect(() => {
+    loadOrders();
+  }, []);
+
   // Aggregate category wise data dynamically from live + backup orders in date range
   const categoryRows = useMemo(() => {
-    const orders = getAllMergedPnlOrders().filter(
-      (o) => o.st !== "cancelled" && isDateInRange(o.dsp || o.date, fromDate, toDate)
-    );
-
-    const skuCatById = new Map<string, string>();
-    skus.forEach((s) => {
-      skuCatById.set(String(s.id), s.category || "Uncategorised");
-    });
+    const matcher = createSkuMatcher(skus);
+    const seenOrders = new Set<string>();
 
     const map = new Map<string, { stockAmt: number; salesAmt: number }>();
 
     // Initialise all categories with stock amount
     skus.forEach((s) => {
-      const cat = s.category || "Uncategorised";
+      const cat = (s.category || "Uncategorised").trim();
       const existing = map.get(cat) || { stockAmt: 0, salesAmt: 0 };
-      existing.stockAmt += s.stock * s.cost;
+      existing.stockAmt += (Number(s.stock) || 0) * (Number(s.cost) || 0);
       map.set(cat, existing);
     });
 
-    // Sum real sales by category from date-filtered orders
-    for (const ord of orders) {
-      for (const it of ord.items || []) {
-        const cat = skuCatById.get(String(it.s)) || "Uncategorised";
-        const itemAmt = Number(it.p) * Number(it.q) || 0;
+    const processOrder = (
+      orderNo: string,
+      status: string,
+      dateVal: string,
+      items: GenericOrderItem[]
+    ) => {
+      const normNo = orderNo.toLowerCase().trim();
+      if (seenOrders.has(normNo)) return;
+      seenOrders.add(normNo);
+
+      const st = (status || "").toLowerCase();
+      if (st === "cancelled") return;
+
+      if (!isDateInRange(dateVal, fromDate, toDate)) return;
+
+      for (const it of items) {
+        const matched = matcher.match(it);
+        const cat = (matched?.category || it.category || "Uncategorised").trim();
+
+        const qty = Number(it.quantity ?? it.q ?? 1) || 0;
+        if (qty <= 0) continue;
+
+        const unitPrice = Number(it.unit_price ?? it.p ?? matched?.price ?? 0) || (matched ? matched.price : 0);
+        const itemAmt = qty * unitPrice;
+
         const existing = map.get(cat) || { stockAmt: 0, salesAmt: 0 };
         existing.salesAmt += itemAmt;
         map.set(cat, existing);
       }
+    };
+
+    // 1. Process Live CRM orders first (highest priority)
+    for (const cord of liveOrders) {
+      const orderNo = String(cord.order_number || cord.id);
+      const status = cord.status || "CONFIRMED";
+      const dateVal = cord.order_date || cord.delivered || today;
+      processOrder(orderNo, status, dateVal, (cord.items as GenericOrderItem[]) || []);
+    }
+
+    // 2. Process historical PNL orders
+    const pnlOrders = getAllMergedPnlOrders();
+    for (const pord of pnlOrders) {
+      const orderNo = String(pord.no || pord.id);
+      const status = pord.st || "completed";
+      const dateVal = pord.dsp || pord.date || today;
+      processOrder(orderNo, status, dateVal, (pord.items as GenericOrderItem[]) || []);
     }
 
     const totalSales = Array.from(map.values()).reduce((a, b) => a + b.salesAmt, 0);
@@ -56,8 +107,8 @@ export function WholesaleCategoryWiseSalesView() {
 
       return {
         category: cat,
-        stockAmt: val.stockAmt,
-        salesAmt: val.salesAmt,
+        stockAmt: Math.round(val.stockAmt * 100) / 100,
+        salesAmt: Math.round(val.salesAmt * 100) / 100,
         ssRatio,
         csShare,
       };
@@ -65,7 +116,7 @@ export function WholesaleCategoryWiseSalesView() {
 
     list.sort((a, b) => b.salesAmt - a.salesAmt);
     return list;
-  }, [skus, fromDate, toDate]);
+  }, [skus, liveOrders, fromDate, toDate, today]);
 
   const filteredCategories = useMemo(() => {
     if (!searchQuery.trim()) return categoryRows;
@@ -134,9 +185,13 @@ export function WholesaleCategoryWiseSalesView() {
               className="border border-slate-300 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-blue-500"
             />
             <button
-              onClick={() => toast.success("Date filters applied")}
-              className="px-3 py-1 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold transition"
+              onClick={() => {
+                toast.success("Date filters applied");
+                loadOrders();
+              }}
+              className="px-3 py-1 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold transition inline-flex items-center gap-1"
             >
+              <RefreshCw className={`w-3 h-3 ${loadingOrders ? "animate-spin" : ""}`} />
               Submit
             </button>
           </div>

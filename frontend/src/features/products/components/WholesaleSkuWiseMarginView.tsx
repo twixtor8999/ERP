@@ -1,10 +1,12 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Search } from "lucide-react";
+import { ArrowLeft, Download, Search, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { getStoredSkuProducts, type SkuProduct } from "../data/mockProducts";
 import { getAllMergedPnlOrders } from "@/features/pnl/data/pnlEngine";
+import { fetchCrmOrders, type ApiCrmOrder } from "@/lib/api/apiService";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
+import { createSkuMatcher, type GenericOrderItem } from "../utils/skuMatching";
 
 export function WholesaleSkuWiseMarginView() {
   const navigate = useNavigate();
@@ -12,28 +14,94 @@ export function WholesaleSkuWiseMarginView() {
   const [fromDate, setFromDate] = useState(() => `${today.slice(0, 7)}-01`);
   const [toDate, setToDate] = useState(() => today);
   const [searchQuery, setSearchQuery] = useState("");
+  const [liveOrders, setLiveOrders] = useState<ApiCrmOrder[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
 
   const [skus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
 
+  const loadOrders = async () => {
+    try {
+      setLoadingOrders(true);
+      const data = await fetchCrmOrders(1000);
+      setLiveOrders(data || []);
+    } catch (err) {
+      console.warn("Could not load live CRM orders, falling back to local/cached orders:", err);
+    } finally {
+      setLoadingOrders(false);
+    }
+  };
+
+  useEffect(() => {
+    loadOrders();
+  }, []);
+
   // Compute margin per SKU dynamically from live + backup orders in date range
   const skuMarginRows = useMemo(() => {
-    const orders = getAllMergedPnlOrders().filter(
-      (o) => o.st !== "cancelled" && isDateInRange(o.dsp || o.date, fromDate, toDate)
-    );
+    const matcher = createSkuMatcher(skus);
+    const seenOrders = new Set<string>();
 
-    const qtyBySkuId = new Map<string, number>();
-    for (const ord of orders) {
-      for (const it of ord.items || []) {
-        const key = String(it.s);
-        qtyBySkuId.set(key, (qtyBySkuId.get(key) || 0) + (Number(it.q) || 0));
+    interface SkuAgg {
+      salesQty: number;
+      salesAmtExclGst: number;
+    }
+    const aggBySkuId = new Map<number, SkuAgg>();
+
+    const processOrder = (
+      orderNo: string,
+      status: string,
+      dateVal: string,
+      items: GenericOrderItem[]
+    ) => {
+      const normNo = orderNo.toLowerCase().trim();
+      if (seenOrders.has(normNo)) return;
+      seenOrders.add(normNo);
+
+      const st = (status || "").toLowerCase();
+      if (st === "cancelled") return;
+
+      if (!isDateInRange(dateVal, fromDate, toDate)) return;
+
+      for (const it of items) {
+        const matched = matcher.match(it);
+        if (!matched) continue;
+
+        const qty = Number(it.quantity ?? it.q ?? 1) || 0;
+        if (qty <= 0) continue;
+
+        const unitPrice = Number(it.unit_price ?? it.p ?? matched.price) || matched.price;
+        const gstFactor = 1 + (matched.gst || 0) / 100;
+        const itemSalesExclGst = (qty * unitPrice) / gstFactor;
+
+        const existing = aggBySkuId.get(matched.id) || { salesQty: 0, salesAmtExclGst: 0 };
+        existing.salesQty += qty;
+        existing.salesAmtExclGst += itemSalesExclGst;
+        aggBySkuId.set(matched.id, existing);
       }
+    };
+
+    // 1. Process Live CRM orders first (highest priority)
+    for (const cord of liveOrders) {
+      const orderNo = String(cord.order_number || cord.id);
+      const status = cord.status || "CONFIRMED";
+      const dateVal = cord.order_date || cord.delivered || today;
+      processOrder(orderNo, status, dateVal, (cord.items as GenericOrderItem[]) || []);
+    }
+
+    // 2. Process historical PNL orders
+    const pnlOrders = getAllMergedPnlOrders();
+    for (const pord of pnlOrders) {
+      const orderNo = String(pord.no || pord.id);
+      const status = pord.st || "completed";
+      const dateVal = pord.dsp || pord.date || today;
+      processOrder(orderNo, status, dateVal, (pord.items as GenericOrderItem[]) || []);
     }
 
     return skus.map((s) => {
-      const salesQty = qtyBySkuId.get(String(s.id)) || 0;
+      const agg = aggBySkuId.get(s.id) || { salesQty: 0, salesAmtExclGst: 0 };
+      const salesQty = agg.salesQty;
 
       const gstFactor = 1 + (s.gst || 0) / 100;
-      const salesAmtExclGst = Math.round(((salesQty * s.price) / gstFactor) * 100) / 100;
+      const salesAmtExclGst = Math.round(agg.salesAmtExclGst * 100) / 100;
       const costAmtExclGst = Math.round(((salesQty * s.cost) / gstFactor) * 100) / 100;
       const profit = Math.round((salesAmtExclGst - costAmtExclGst) * 100) / 100;
       const profitPc = salesAmtExclGst > 0 ? (profit / salesAmtExclGst) * 100 : 0;
@@ -46,7 +114,7 @@ export function WholesaleSkuWiseMarginView() {
         profitPc,
       };
     });
-  }, [skus, fromDate, toDate]);
+  }, [skus, liveOrders, fromDate, toDate, today]);
 
   const filteredRows = useMemo(() => {
     if (!searchQuery.trim()) return skuMarginRows;
@@ -54,6 +122,7 @@ export function WholesaleSkuWiseMarginView() {
     return skuMarginRows.filter(
       (r) =>
         r.sku.name.toLowerCase().includes(q) ||
+        (r.sku.kannadaName && r.sku.kannadaName.toLowerCase().includes(q)) ||
         r.sku.category.toLowerCase().includes(q) ||
         r.sku.code.toLowerCase().includes(q)
     );
@@ -72,7 +141,7 @@ export function WholesaleSkuWiseMarginView() {
       ["Sl", "SKU Name", "Category", "Sales Qty", "Sales Amount excl. GST", "Profit", "Profit %"],
       ...filteredRows.map((r, i) => [
         i + 1,
-        r.sku.name,
+        r.sku.kannadaName ? `${r.sku.name} (${r.sku.kannadaName})` : r.sku.name,
         r.sku.category,
         r.salesQty,
         r.salesAmtExclGst,
@@ -122,9 +191,13 @@ export function WholesaleSkuWiseMarginView() {
               className="border border-slate-300 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-blue-500"
             />
             <button
-              onClick={() => toast.success("Date filters applied")}
-              className="px-3 py-1 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold transition"
+              onClick={() => {
+                toast.success("Date filters applied");
+                loadOrders();
+              }}
+              className="px-3 py-1 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold transition inline-flex items-center gap-1"
             >
+              <RefreshCw className={`w-3 h-3 ${loadingOrders ? "animate-spin" : ""}`} />
               Submit
             </button>
           </div>
@@ -221,9 +294,14 @@ export function WholesaleSkuWiseMarginView() {
                       {idx + 1}
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-100 font-semibold text-slate-900">
-                      {r.sku.name}
-                      <span className="block text-[10px] text-slate-400 font-normal">
-                        {r.sku.category}
+                      <div>{r.sku.name}</div>
+                      {r.sku.kannadaName && r.sku.kannadaName !== r.sku.name && (
+                        <div className="text-[11px] text-slate-500 font-normal mt-0.5">
+                          {r.sku.kannadaName}
+                        </div>
+                      )}
+                      <span className="block text-[10px] text-slate-400 font-normal mt-0.5">
+                        {r.sku.category} • {r.sku.code}
                       </span>
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-100 text-right font-bold text-slate-800">
