@@ -11,24 +11,27 @@ export default defineConfig({
     },
   },
   build: {
+    chunkSizeWarningLimit: 1000,
     rollupOptions: {
       output: {
-        manualChunks: {
-          "react-vendor": ["react", "react-dom", "react-router-dom"],
-          "ui-vendor": [
-            "lucide-react",
-            "sonner",
-            "@radix-ui/react-avatar",
-            "@radix-ui/react-dialog",
-            "@radix-ui/react-dropdown-menu",
-            "@radix-ui/react-label",
-            "@radix-ui/react-select",
-            "@radix-ui/react-separator",
-            "@radix-ui/react-slot",
-            "@radix-ui/react-tooltip",
-          ],
-          "data-vendor": ["@tanstack/react-query", "@tanstack/react-table", "axios", "zustand", "zod", "date-fns"],
-          charts: ["recharts"],
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('lucide-react')) {
+              return 'vendor-icons';
+            }
+            if (id.includes('recharts') || id.includes('d3-')) {
+              return 'vendor-charts';
+            }
+            if (id.includes('@tanstack') || id.includes('axios') || id.includes('zustand') || id.includes('zod')) {
+              return 'vendor-data';
+            }
+            if (id.includes('@radix-ui') || id.includes('sonner')) {
+              return 'vendor-ui';
+            }
+          }
+          if (id.includes('src/data/realCustomers') || id.includes('src/data/realProducts')) {
+            return 'data-seed';
+          }
         },
       },
     },
