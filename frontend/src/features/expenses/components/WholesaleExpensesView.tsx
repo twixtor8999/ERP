@@ -6,7 +6,6 @@ import {
   Download,
   Plus,
   CheckCircle2,
-  X,
   CreditCard,
   Banknote,
 } from "lucide-react";
@@ -286,6 +285,251 @@ export function WholesaleExpensesView() {
     );
   }
 
+  if (isAddModalOpen) {
+    return (
+      <div className="p-4 md:p-6 space-y-5 max-w-4xl mx-auto">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setIsAddModalOpen(false)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-md transition-colors shadow-sm cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back to Expenses
+          </button>
+        </div>
+
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-[#0d1b4c] text-white">
+            <h2 className="font-bold text-base">Cash Ledger · Add Expense</h2>
+            <p className="text-xs text-blue-100 mt-0.5">
+              Record a new cash or credit expense entry.
+            </p>
+          </div>
+
+          <form onSubmit={handleAddExpenseSubmit} className="p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  Category *
+                </label>
+                <select
+                  value={cat}
+                  onChange={(e) => {
+                    const newCat = e.target.value;
+                    setCat(newCat);
+                    setSub(CATEGORIES[newCat]?.[0] || "");
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+                >
+                  {Object.keys(CATEGORIES).map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  {cat} Type *
+                </label>
+                <select
+                  value={sub}
+                  onChange={(e) => setSub(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+                >
+                  {(CATEGORIES[cat] || []).map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  Payment Type *
+                </label>
+                <select
+                  value={paymentType}
+                  onChange={(e) => setPaymentType(e.target.value as any)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+                >
+                  <option value="Cash">Cash Payment</option>
+                  <option value="Credit">Credit Payment</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  required
+                  value={amt}
+                  onChange={(e) => setAmt(e.target.value)}
+                  placeholder="₹ 0.00"
+                  className="w-full px-3 py-2 text-sm font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  Cash Spent On *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={spentDate}
+                  onChange={(e) => setSpentDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+                />
+              </div>
+            </div>
+
+            {(cat === "Transportation" || cat === "Logistics") && (
+              <div>
+                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  Vehicle
+                </label>
+                <select
+                  value={vehicleNo}
+                  onChange={(e) => setVehicleNo(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+                >
+                  <option value="None">None</option>
+                  {vehicles.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="border-t border-gray-100 pt-3 space-y-3">
+              <span className="text-xs font-bold text-gray-500 uppercase">Paid To Details</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">
+                    Account Holder / Person Name
+                  </label>
+                  <input
+                    type="text"
+                    value={paidTo}
+                    onChange={(e) => setPaidTo(e.target.value)}
+                    placeholder="e.g. Om Sai Tea Stall / Basappa"
+                    className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">
+                    Contact Number (optional)
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
+                    placeholder="10-digit mobile"
+                    className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">
+                    Bank Name
+                  </label>
+                  <input
+                    type="text"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="e.g. SBI, HDFC"
+                    className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">
+                    Account Number
+                  </label>
+                  <input
+                    type="text"
+                    value={accountNo}
+                    onChange={(e) => setAccountNo(e.target.value)}
+                    placeholder="optional"
+                    className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">
+                    IFSC Code
+                  </label>
+                  <input
+                    type="text"
+                    value={ifsc}
+                    onChange={(e) => setIfsc(e.target.value.toUpperCase())}
+                    placeholder="e.g. SBIN0001234"
+                    className="w-full px-3 py-1.5 text-sm uppercase font-mono border border-gray-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">
+                  Bill / Receipt No (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={billNo}
+                  onChange={(e) => setBillNo(e.target.value)}
+                  placeholder="e.g. PET-9912"
+                  className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                Remarks / Note
+              </label>
+              <textarea
+                rows={2}
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                placeholder="What was this expense for?"
+                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setIsAddModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-lg shadow-sm cursor-pointer"
+              >
+                Save Expense
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-[1600px] mx-auto">
       {/* Top Bar with Back Button & Date Filter & Export */}
@@ -523,242 +767,6 @@ export function WholesaleExpensesView() {
         </div>
       </div>
 
-      {/* Add Expense Modal matching VW.expf */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between bg-[#0d1b4c] text-white">
-              <h3 className="font-bold text-base">Cash Ledger · Add Expense</h3>
-              <button
-                type="button"
-                onClick={() => setIsAddModalOpen(false)}
-                className="text-gray-300 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddExpenseSubmit} className="p-5 overflow-y-auto space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Category *
-                  </label>
-                  <select
-                    value={cat}
-                    onChange={(e) => {
-                      const newCat = e.target.value;
-                      setCat(newCat);
-                      setSub(CATEGORIES[newCat]?.[0] || "");
-                    }}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                  >
-                    {Object.keys(CATEGORIES).map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    {cat} Type *
-                  </label>
-                  <select
-                    value={sub}
-                    onChange={(e) => setSub(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                  >
-                    {(CATEGORIES[cat] || []).map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Payment Type *
-                  </label>
-                  <select
-                    value={paymentType}
-                    onChange={(e) => setPaymentType(e.target.value as any)}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                  >
-                    <option value="Cash">Cash Payment</option>
-                    <option value="Credit">Credit Payment</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Amount (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    required
-                    value={amt}
-                    onChange={(e) => setAmt(e.target.value)}
-                    placeholder="₹ 0.00"
-                    className="w-full px-3 py-2 text-sm font-bold border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Cash Spent On *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={spentDate}
-                    onChange={(e) => setSpentDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                  />
-                </div>
-              </div>
-
-              {(cat === "Transportation" || cat === "Logistics") && (
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Vehicle
-                  </label>
-                  <select
-                    value={vehicleNo}
-                    onChange={(e) => setVehicleNo(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                  >
-                    <option value="None">None</option>
-                    {vehicles.map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div className="border-t border-gray-100 pt-3 space-y-3">
-                <span className="text-xs font-bold text-gray-500 uppercase">Paid To Details</span>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Account Holder / Person Name
-                    </label>
-                    <input
-                      type="text"
-                      value={paidTo}
-                      onChange={(e) => setPaidTo(e.target.value)}
-                      placeholder="e.g. Om Sai Tea Stall / Basappa"
-                      className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Contact Number (optional)
-                    </label>
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
-                      placeholder="10-digit mobile"
-                      className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Bank Name
-                    </label>
-                    <input
-                      type="text"
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      placeholder="e.g. SBI, HDFC"
-                      className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      Account Number
-                    </label>
-                    <input
-                      type="text"
-                      value={accountNo}
-                      onChange={(e) => setAccountNo(e.target.value)}
-                      placeholder="optional"
-                      className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">
-                      IFSC Code
-                    </label>
-                    <input
-                      type="text"
-                      value={ifsc}
-                      onChange={(e) => setIfsc(e.target.value.toUpperCase())}
-                      placeholder="e.g. SBIN0001234"
-                      className="w-full px-3 py-1.5 text-sm uppercase font-mono border border-gray-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">
-                    Bill / Receipt No (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={billNo}
-                    onChange={(e) => setBillNo(e.target.value)}
-                    placeholder="e.g. PET-9912"
-                    className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                  Remarks / Note
-                </label>
-                <textarea
-                  rows={2}
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="What was this expense for?"
-                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563eb]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-lg shadow-sm"
-                >
-                  Save Expense
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
