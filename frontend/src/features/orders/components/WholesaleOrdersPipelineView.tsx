@@ -894,9 +894,11 @@ export function WholesaleOrdersPipelineView() {
               orderDate: bo.order_date || existing?.orderDate || "24-11-2026",
               orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
               vehicleNo:
-                stage !== "completed"
+                bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
+                  ? String(bo.vehicle_no)
+                  : stage === "dispatch" || stage === "delivery"
                   ? (existing?.vehicleNo || "")
-                  : (existing?.vehicleNo || (bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no)) ? String(bo.vehicle_no) : "")),
+                  : "",
               total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
               balance: bo.payment_status === "PAID" ? 0 : typeof bo.total_amount === "number" ? bo.total_amount : existing?.balance || 0,
               stage: stage,
@@ -1428,6 +1430,7 @@ export function WholesaleOrdersPipelineView() {
 
   const handleUpdateOrderVehicle = (orderId: string, vehicleNo: string) => {
     setDispatchError(null);
+    const targetOrder = orders.find((o) => o.id === orderId);
     setOrders((prev) => {
       const updated = prev.map((o) => (o.id === orderId ? { ...o, vehicleNo } : o));
       safeSavePipelineOrders(updated);
@@ -1435,6 +1438,15 @@ export function WholesaleOrdersPipelineView() {
       window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
+    if (targetOrder) {
+      apiClient
+        .post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
+          stage: targetOrder.stage,
+          order_no: targetOrder.orderNo,
+          vehicle_no: vehicleNo,
+        })
+        .catch(() => {});
+    }
     if (vehicleNo) {
       toast.success(`Vehicle updated to ${vehicleNo}`);
     }
