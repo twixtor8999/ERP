@@ -2590,6 +2590,150 @@ def create_admin_incentive(
 
 
 # ---------------------------------------------------------------------------
+# 9b. Dashboard Target & Team Announcement Management (PostgreSQL Persistence)
+# ---------------------------------------------------------------------------
+
+
+class UpdateDashboardTargetPayload(BaseModel):
+    staff_name: str
+    target_amount: Decimal
+
+
+class UpdateDashboardAnnouncementPayload(BaseModel):
+    message: str
+    is_active: bool = True
+
+
+@router.get("/dashboard/config")
+def get_dashboard_config(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+
+    target_setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "dashboard_staff_targets",
+        )
+    )
+    targets = (
+        target_setting.setting_value
+        if target_setting and isinstance(target_setting.setting_value, dict)
+        else {
+            "Pushpa Patil": 120000,
+            "Dhruthi A S": 120000,
+            "Mahalaxmi Hiremath": 120000,
+            "default": 120000,
+        }
+    )
+
+    ann_setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "dashboard_team_announcement",
+        )
+    )
+    announcement = (
+        ann_setting.setting_value
+        if ann_setting and isinstance(ann_setting.setting_value, dict)
+        else {
+            "message": "Special Scheme: ₹25 bonus on every Daawat & Bullet Rice 26kg bag sold this week!",
+            "is_active": True,
+            "posted_by": "Store Owner",
+        }
+    )
+
+    return {
+        "targets": targets,
+        "announcement": announcement,
+    }
+
+
+@router.post("/dashboard/target", dependencies=[Depends(require_admin_user)])
+def update_dashboard_target(
+    payload: UpdateDashboardTargetPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "dashboard_staff_targets",
+        )
+    )
+    current_targets = (
+        dict(setting.setting_value)
+        if setting and isinstance(setting.setting_value, dict)
+        else {
+            "Pushpa Patil": 120000,
+            "Dhruthi A S": 120000,
+            "Mahalaxmi Hiremath": 120000,
+            "default": 120000,
+        }
+    )
+    current_targets[payload.staff_name] = float(payload.target_amount)
+
+    if setting:
+        setting.setting_value = dict(current_targets)
+    else:
+        setting = OrganizationSetting(
+            id=str(uuid.uuid4()),
+            organization_id=org_id,
+            setting_key="dashboard_staff_targets",
+            setting_value=dict(current_targets),
+            description="Staff monthly sales targets configured via Dashboard",
+        )
+        db.add(setting)
+
+    db.commit()
+    return {
+        "message": f"Target for {payload.staff_name} updated to ₹{float(payload.target_amount):,.0f}",
+        "targets": current_targets,
+    }
+
+
+@router.post("/dashboard/announcement", dependencies=[Depends(require_admin_user)])
+def update_dashboard_announcement(
+    payload: UpdateDashboardAnnouncementPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from datetime import datetime as _dt
+    org_id = current_user.organization_id
+    setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "dashboard_team_announcement",
+        )
+    )
+    ann_data = {
+        "message": payload.message.strip(),
+        "is_active": payload.is_active,
+        "posted_by": current_user.email or "Store Owner",
+        "updated_at": _dt.utcnow().isoformat(),
+    }
+    if setting:
+        setting.setting_value = ann_data
+    else:
+        setting = OrganizationSetting(
+            id=str(uuid.uuid4()),
+            organization_id=org_id,
+            setting_key="dashboard_team_announcement",
+            setting_value=ann_data,
+            description="Team announcement notice banner",
+        )
+        db.add(setting)
+
+    db.commit()
+    return {
+        "message": "Team announcement updated successfully",
+        "announcement": ann_data,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 10. Vehicles & Transport Logistics
 # ---------------------------------------------------------------------------
 
