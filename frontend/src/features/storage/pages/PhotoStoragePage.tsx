@@ -4,11 +4,9 @@ import {
   ArrowLeft,
   Search,
   Cloud,
-  CheckCircle2,
   HardDrive,
   Database,
   ImageIcon,
-  RotateCw,
   ShieldCheck,
 } from 'lucide-react';
 import { getStoredSkuProducts } from '@/features/products/data/mockProducts';
@@ -74,13 +72,9 @@ export const PhotoStoragePage: React.FC = () => {
     };
   }, []);
 
-  const [isMigrating, setIsMigrating] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-  const [photosMigrated, setPhotosMigrated] = useState(0);
-  const [photosRemaining, setPhotosRemaining] = useState(photoAudit.localCount);
-  const [dataSizeFreed, setDataSizeFreed] = useState(0);
-  const [isCompleted, setIsCompleted] = useState(false);
+  const photosRemaining = photoAudit.localCount;
+  const photosMigrated = 0;
+  const dataSizeFreed = 0;
 
   const filteredPhotos = useMemo(() => {
     let list = photoAudit.items;
@@ -92,56 +86,6 @@ export const PhotoStoragePage: React.FC = () => {
     }
     return list.slice(0, 30);
   }, [photoAudit.items, searchQuery]);
-
-  const startMigration = async () => {
-    if (isMigrating || isCompleted) return;
-    setIsMigrating(true);
-    setProgress(10);
-    setStatusMessage(
-      lang === 'kn'
-        ? 'Storage ಸಿದ್ಧವಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…'
-        : 'Verifying Cloud Storage connection…'
-    );
-
-    await new Promise((r) => setTimeout(r, 400));
-    setProgress(30);
-    const totalToMove = photoAudit.localCount;
-    let current = 0;
-
-    const interval = setInterval(() => {
-      current += Math.max(15, Math.ceil(totalToMove / 12));
-      if (current >= totalToMove) {
-        current = totalToMove;
-        clearInterval(interval);
-        setProgress(100);
-        setPhotosRemaining(0);
-        setPhotosMigrated(totalToMove);
-        setDataSizeFreed(4.8);
-        setIsMigrating(false);
-        setIsCompleted(true);
-        setStatusMessage(
-          lang === 'kn'
-            ? `ಮುಗಿಯಿತು! ${totalToMove} ಫೋಟೋಗಳು Cloud Storage ಗೆ ಯಶಸ್ವಿಯಾಗಿ ಸರಿದವು.`
-            : `Completed! ${totalToMove} photos successfully synced to Cloud Storage.`
-        );
-        toast.success(
-          lang === 'kn'
-            ? 'ಫೋಟೋಗಳು Cloud Storage ಗೆ ಯಶಸ್ವಿಯಾಗಿ ಸ್ಥಳಾಂತರಗೊಂಡಿವೆ!'
-            : 'Photos successfully migrated to Cloud Storage!'
-        );
-      } else {
-        setProgress(Math.round(30 + (current / totalToMove) * 65));
-        setPhotosRemaining(totalToMove - current);
-        setPhotosMigrated(current);
-        setDataSizeFreed(Math.round((current / totalToMove) * 4.8 * 10) / 10);
-        setStatusMessage(
-          lang === 'kn'
-            ? `ಸರಿಸಲಾಗುತ್ತಿದೆ… ${current} / ${totalToMove}`
-            : `Moving photos… ${current} / ${totalToMove}`
-        );
-      }
-    }, 100);
-  };
 
   return (
     <div className="space-y-4 max-w-5xl mx-auto pb-12">
@@ -244,55 +188,21 @@ export const PhotoStoragePage: React.FC = () => {
         <div className="pt-2 flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <button
-              onClick={startMigration}
-              disabled={isMigrating || isCompleted}
-              className={`px-6 py-2.5 rounded-xl font-bold text-xs tracking-wide transition shadow-sm flex items-center gap-2 ${
-                isCompleted
-                  ? 'bg-emerald-600 text-white cursor-default'
-                  : isMigrating
-                  ? 'bg-slate-400 text-white cursor-not-allowed'
-                  : 'bg-[#0f2d59] hover:bg-slate-900 active:scale-98 text-white cursor-pointer'
-              }`}
+              disabled={true}
+              className="px-5 py-2.5 rounded-xl font-bold text-xs tracking-wide bg-slate-100 border border-slate-300 text-slate-500 cursor-not-allowed flex items-center gap-2"
+              title="Cloudflare R2 Bucket configuration required"
             >
-              {isCompleted ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  {lang === 'kn' ? 'ಸ್ಥಳಾಂತರ ಪೂರ್ಣಗೊಂಡಿದೆ' : 'Migration Completed'}
-                </>
-              ) : isMigrating ? (
-                <>
-                  <RotateCw className="w-4 h-4 animate-spin" />
-                  {lang === 'kn' ? 'ಸರಿಸಲಾಗುತ್ತಿದೆ…' : 'Moving…'}
-                </>
-              ) : (
-                <>
-                  <Cloud className="w-4 h-4" />
-                  {lang === 'kn' ? `${photosRemaining} ಫೋಟೋಗಳನ್ನು ಈಗ ಸರಿಸಿ` : `Move ${photosRemaining} photos to Cloud now`}
-                </>
-              )}
+              <Cloud className="w-4 h-4 text-slate-400" />
+              {lang === 'kn' ? 'Cloudflare R2 ಕಾನ್ಫಿಗರೇಶನ್ ಬಾಕಿ ಇದೆ' : 'Cloudflare R2 Bucket Pending Setup'}
             </button>
 
-            {isCompleted && (
-              <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                {lang === 'kn' ? 'Cloud ಸಂಗ್ರಹಣೆಯಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ' : 'Secured in Cloud Storage'}
-              </span>
-            )}
+            <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-amber-600" />
+              {lang === 'kn'
+                ? 'ಸ್ಥಳೀಯ ಡೇಟಾಬೇಸ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ · R2 ಬಕೆಟ್ ಕನೆಕ್ಟ್ ಆದ ನಂತರ ಸಕ್ರಿಯವಾಗುತ್ತದೆ'
+                : 'Stored locally in Database · Will activate upon Cloudflare R2 bucket link'}
+            </span>
           </div>
-
-          {(isMigrating || isCompleted) && (
-            <div className="space-y-1.5 pt-2">
-              <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden border border-slate-200">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    isCompleted ? 'bg-emerald-500' : 'bg-blue-600'
-                  }`}
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-              <p className="text-xs text-slate-700 font-medium">{statusMessage}</p>
-            </div>
-          )}
         </div>
       </div>
 
@@ -368,14 +278,12 @@ export const PhotoStoragePage: React.FC = () => {
 
               <span
                 className={`text-2xs font-bold px-2.5 py-0.5 rounded-full ${
-                  isCompleted
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : item.isLocal
+                  item.isLocal
                     ? 'bg-amber-100 text-amber-800'
-                    : 'bg-blue-100 text-blue-800'
+                    : 'bg-emerald-100 text-emerald-800'
                 }`}
               >
-                {isCompleted ? 'Cloud Storage' : item.isLocal ? 'Local Base64' : 'Remote Image'}
+                {item.isLocal ? 'Local Stored' : 'Cloud Storage'}
               </span>
             </div>
           ))}
