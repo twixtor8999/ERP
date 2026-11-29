@@ -992,18 +992,56 @@ export function WholesaleSettlementView() {
     return list.map((row, idx) => ({ ...row, sl: idx + 1 }));
   }, [settlements, deliveredOrdersByGroup, todayStr]);
 
-  // Filtered rows (normalize date formats and reject undated rows when filtered)
-  const filteredRows: SettlementRow[] = allSettlements.filter((r: SettlementRow) => {
-    if (!isDateInRange(r.date, appliedFromDate, appliedToDate)) return false;
-    if (!pageSearch) return true;
-    const q = pageSearch.toLowerCase();
-    return (
-      r.vehicleNumber.toLowerCase().includes(q) ||
-      r.driverName.toLowerCase().includes(q) ||
-      String(r.invoiceAmt).includes(q) ||
-      String(r.cashReceived).includes(q)
-    );
-  });
+  // Filtered rows: 1 aggregated row per Vehicle Number across the selected date range
+  const filteredRows: SettlementRow[] = useMemo(() => {
+    const inRange = allSettlements.filter((r: SettlementRow) => {
+      if (!isDateInRange(r.date, appliedFromDate, appliedToDate)) return false;
+      if (!pageSearch) return true;
+      const q = pageSearch.toLowerCase();
+      return (
+        r.vehicleNumber.toLowerCase().includes(q) ||
+        r.driverName.toLowerCase().includes(q) ||
+        String(r.invoiceAmt).includes(q) ||
+        String(r.cashReceived).includes(q)
+      );
+    });
+
+    const grouped = new Map<string, SettlementRow & { _allCounted: boolean; _countedSum: number }>();
+    for (const r of inRange) {
+      const key = (r.vehicleNumber || "Unassigned").trim().toUpperCase();
+      const existing = grouped.get(key);
+      if (!existing) {
+        grouped.set(key, {
+          ...r,
+          _allCounted: r.countedCash != null,
+          _countedSum: Number(r.countedCash) || 0,
+        });
+      } else {
+        existing.noOfOrders += r.noOfOrders;
+        existing.invoiceAmt += r.invoiceAmt;
+        existing.fullReturn += r.fullReturn;
+        existing.partialReturn += r.partialReturn;
+        existing.oldReturn += r.oldReturn;
+        existing.netAmt += r.netAmt;
+        existing.qrPayment += r.qrPayment;
+        existing.bankPayment = (existing.bankPayment || 0) + (r.bankPayment || 0);
+        existing.cashReceived += r.cashReceived;
+        if (r.countedCash == null) {
+          existing._allCounted = false;
+        } else {
+          existing._countedSum += Number(r.countedCash) || 0;
+        }
+        existing.countedCash = existing._allCounted ? existing._countedSum : null;
+        existing.diff =
+          existing.countedCash != null ? existing.countedCash - existing.cashReceived : null;
+      }
+    }
+
+    return Array.from(grouped.values()).map(({ _allCounted, _countedSum, ...row }, idx) => ({
+      ...row,
+      sl: idx + 1,
+    }));
+  }, [allSettlements, appliedFromDate, appliedToDate, pageSearch]);
 
   // Totals
   const totalOrders = filteredRows.reduce((a: number, b: SettlementRow) => a + b.noOfOrders, 0);
@@ -1340,12 +1378,21 @@ export function WholesaleSettlementView() {
   }
 
   if (selectedVehicleSettlement) {
-    const groupKey = `${selectedVehicleSettlement.date || todayStr}_${selectedVehicleSettlement.vehicleNumber}`;
-    const liveGroupOrders = deliveredOrdersByGroup[groupKey] || [];
+    const targetVeh = (selectedVehicleSettlement.vehicleNumber || "").trim().toUpperCase();
+    const matchedOrders: SettlementInvoiceOrder[] = [];
+    Object.entries(deliveredOrdersByGroup).forEach(([gKey, list]) => {
+      const sepIdx = gKey.indexOf("_");
+      if (sepIdx === -1) return;
+      const gDate = gKey.slice(0, sepIdx);
+      const gVeh = gKey.slice(sepIdx + 1).trim().toUpperCase();
+      if (gVeh !== targetVeh) return;
+      if (!isDateInRange(gDate, appliedFromDate, appliedToDate)) return;
+      matchedOrders.push(...mapPipelineOrdersToInvoiceOrders(list, gDate));
+    });
     const vehicleOrders: SettlementInvoiceOrder[] =
-      liveGroupOrders.length > 0
-        ? mapPipelineOrdersToInvoiceOrders(liveGroupOrders, selectedVehicleSettlement.date || todayStr)
-        : selectedVehicleSettlement.vehicleNumber === "KA28AB3425"
+      matchedOrders.length > 0
+        ? matchedOrders.map((o, idx) => ({ ...o, sl: idx + 1 }))
+        : targetVeh === "KA28AB3425"
         ? KA28AB3425_SETTLEMENT_ORDERS
         : [];
     return (
