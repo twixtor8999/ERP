@@ -273,7 +273,7 @@ export function WholesaleNewPurchaseView() {
 
   const [lines, setLines] = useState<DetailedLine[]>(() => [createEmptyLine(0)]);
   const [transportationCharges, setTransportationCharges] = useState<number>(0);
-  const [invoiceTotalInput, setInvoiceTotalInput] = useState<string>("");
+  const [manualRoundUp, setManualRoundUp] = useState<string>("");
 
   const handleSelectSku = (index: number, sku: LiveSkuOption) => {
     setLines((prev) => {
@@ -397,9 +397,9 @@ export function WholesaleNewPurchaseView() {
 
     const transport = Math.max(0, Number(transportationCharges) || 0);
     const rawTotal = itemsNetAmount + transport;
-    const roundedNetAmount = Math.ceil(rawTotal);
-    const roundUp = Math.max(0, roundedNetAmount - rawTotal);
-    const netLandingAmount = roundedNetAmount + unloadingTotal;
+    const roundUp = manualRoundUp !== "" ? Math.max(0, Number(manualRoundUp) || 0) : 0;
+    const netAmount = rawTotal + roundUp;
+    const netLandingAmount = netAmount + unloadingTotal;
 
     return {
       taxableValue,
@@ -407,11 +407,11 @@ export function WholesaleNewPurchaseView() {
       sgst,
       itemsNetAmount,
       roundUp,
-      netAmount: roundedNetAmount,
+      netAmount,
       unloadingTotal,
       netLandingAmount,
     };
-  }, [lines, transportationCharges]);
+  }, [lines, transportationCharges, manualRoundUp]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -443,7 +443,7 @@ export function WholesaleNewPurchaseView() {
       };
     });
 
-    const finalTotal = Number(invoiceTotalInput) > 0 ? Number(invoiceTotalInput) : summary.netAmount;
+    const finalTotal = summary.netAmount;
 
     const newPurchase: PurchaseRecord = {
       id: Date.now(),
@@ -746,7 +746,7 @@ export function WholesaleNewPurchaseView() {
 
               {/* Detailed Purchase Items Table matching reference */}
               <div className="border border-slate-200 rounded-lg overflow-visible">
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto overflow-y-visible">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#1e5ad7] text-white font-semibold">
@@ -937,9 +937,17 @@ export function WholesaleNewPurchaseView() {
                       className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
                     />
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between items-center gap-2">
                     <span className="text-slate-600">Round up</span>
-                    <span className="font-mono font-bold text-slate-900">{summary.roundUp.toFixed(2)}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="Enter amount"
+                      value={manualRoundUp}
+                      onChange={(e) => setManualRoundUp(e.target.value)}
+                      className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
+                    />
                   </div>
                   <div className="flex justify-between pt-1 border-t border-slate-100">
                     <span className="font-semibold text-slate-800">Net Amount</span>
@@ -954,24 +962,9 @@ export function WholesaleNewPurchaseView() {
                     <span className="font-mono font-bold text-slate-900">{summary.netLandingAmount.toFixed(2)}</span>
                   </div>
                   <p className="text-[10px] text-slate-500 pt-1 leading-relaxed">
-                    Net Amount = Items Net Amount + Transportation, rounded up to the next rupee. Net Landing
+                    Net Amount = Items Net Amount + Transportation + Round up. Net Landing
                     Amount = Net Amount + Unloading Charges.
                   </p>
-                </div>
-
-                <div className="w-full sm:w-80 space-y-1">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Invoice total (incl GST)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder={summary.netAmount.toFixed(2)}
-                    value={invoiceTotalInput}
-                    onChange={(e) => setInvoiceTotalInput(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-mono"
-                  />
                 </div>
 
                 <button
