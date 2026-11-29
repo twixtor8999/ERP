@@ -1339,7 +1339,15 @@ export function CrmTelecallerPortalPage() {
       (prodRes.data || []).forEach((p: any) => {
         if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
           p.variants.forEach((v: any) => {
-            const vals = resolveItemVals(p.name, v.selling_price ?? p.selling_price, v.mrp ?? p.mrp, v.wholesale_price ?? p.wholesale_price, v.stock_on_hand ?? p.stock_on_hand);
+            const rawAvail =
+              v.available_stock ??
+              p.available_stock ??
+              Math.max(
+                0,
+                Number(v.stock_on_hand ?? p.stock_on_hand ?? 0) -
+                  Number(v.stock_reserved ?? p.stock_reserved ?? 0)
+              );
+            const vals = resolveItemVals(p.name, v.selling_price ?? p.selling_price, v.mrp ?? p.mrp, v.wholesale_price ?? p.wholesale_price, rawAvail);
             flattenedProducts.push({
               id: v.id || p.id,
               name: p.name,
@@ -1355,7 +1363,14 @@ export function CrmTelecallerPortalPage() {
             });
           });
         } else {
-          const vals = resolveItemVals(p.name, p.selling_price, p.mrp, p.wholesale_price, p.stock_on_hand ?? p.current_stock);
+          const rawAvail =
+            p.available_stock ??
+            Math.max(
+              0,
+              Number(p.stock_on_hand ?? p.current_stock ?? 0) -
+                Number(p.stock_reserved ?? 0)
+            );
+          const vals = resolveItemVals(p.name, p.selling_price, p.mrp, p.wholesale_price, rawAvail);
           flattenedProducts.push({
             id: p.id,
             name: p.name,

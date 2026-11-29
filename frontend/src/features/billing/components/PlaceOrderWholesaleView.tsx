@@ -200,15 +200,18 @@ export function PlaceOrderWholesaleView() {
       .catch(() => { /* silent on initial */ });
   }, []);
 
-  // Live stock map from Railway PostgreSQL
+  // Live stock map from Railway PostgreSQL (uses AVAILABLE = Closing - Punch Orders to match Realtime Inventory)
   const [liveStockByName, setLiveStockByName] = useState<Record<string, number>>({});
   useEffect(() => {
+    const normKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
     const loadLiveStock = () => {
       fetchRealtimeInventory()
         .then((rows) => {
           const map: Record<string, number> = {};
           for (const r of rows) {
-            map[r.name.toLowerCase().trim()] = r.closing;
+            const avail = Number(r.available ?? r.closing ?? 0);
+            map[r.name.toLowerCase().trim()] = avail;
+            map[normKey(r.name)] = avail;
           }
           setLiveStockByName(map);
         })
@@ -223,10 +226,14 @@ export function PlaceOrderWholesaleView() {
     };
   }, []);
 
-  // Product Catalog (overlaid with live Railway DB stock)
+  // Product Catalog (overlaid with live Railway DB available stock)
   const allProducts = useMemo<CatalogProduct[]>(() => {
+    const normKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
     return (realProductsData as any[]).map((p) => {
-      const liveStock = liveStockByName[String(p.name || "").toLowerCase().trim()];
+      const rawName = String(p.name || "");
+      const liveStock =
+        liveStockByName[rawName.toLowerCase().trim()] ??
+        liveStockByName[normKey(rawName)];
       return {
         id: String(p.id),
         name: p.name,

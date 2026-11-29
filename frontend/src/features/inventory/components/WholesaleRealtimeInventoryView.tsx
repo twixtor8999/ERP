@@ -52,9 +52,11 @@ export function WholesaleRealtimeInventoryView() {
   const filteredSkus = useMemo(() => {
     if (!searchQuery.trim()) return skus;
     const q = searchQuery.toLowerCase().trim();
+    const qNorm = q.replace(/[^a-z0-9]/g, "");
     return skus.filter(
       (s) =>
         s.name.toLowerCase().includes(q) ||
+        (qNorm.length > 0 && s.name.toLowerCase().replace(/[^a-z0-9]/g, "").includes(qNorm)) ||
         s.code.toLowerCase().includes(q) ||
         s.category.toLowerCase().includes(q)
     );
