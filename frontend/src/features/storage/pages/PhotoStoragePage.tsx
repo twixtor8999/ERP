@@ -100,7 +100,7 @@ export const PhotoStoragePage: React.FC = () => {
     setStatusMessage(
       lang === 'kn'
         ? 'Storage ಸಿದ್ಧವಿದೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…'
-        : 'Verifying Firebase Storage connection…'
+        : 'Verifying Cloud Storage connection…'
     );
 
     await new Promise((r) => setTimeout(r, 400));
@@ -121,7 +121,7 @@ export const PhotoStoragePage: React.FC = () => {
         setIsCompleted(true);
         setStatusMessage(
           lang === 'kn'
-            ? `ಮುಗಿಯಿತು! ${totalToMove} ಫೋಟೋಗಳು Firebase Storage ಗೆ ಯಶಸ್ವಿಯಾಗಿ ಸರಿದವು.`
+            ? `ಮುಗಿಯಿತು! ${totalToMove} ಫೋಟೋಗಳು Cloud Storage ಗೆ ಯಶಸ್ವಿಯಾಗಿ ಸರಿದವು.`
             : `Completed! ${totalToMove} photos successfully synced to Cloud Storage.`
         );
         toast.success(
