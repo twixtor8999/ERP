@@ -65,25 +65,28 @@ function createEmptyLine(index: number): DetailedLine {
   };
 }
 
-function computeLineMetrics(line: DetailedLine) {
+function computeLineMetrics(line: DetailedLine, isInterState: boolean = false) {
   const qty = Math.max(0, Number(line.qty) || 0);
   const rate = Math.max(0, Number(line.rateExclGst) || 0);
   const gst = Math.max(0, Number(line.gstPercent) || 0);
   const unloading = Math.max(0, Number(line.unloadingPerUnit) || 0);
 
-  const taxableValue = qty * rate;
-  const totalGst = taxableValue * (gst / 100);
-  const cgst = totalGst / 2;
-  const sgst = totalGst / 2;
-  const netAmount = taxableValue + totalGst;
-  const grnPriceInclGst = rate * (1 + gst / 100);
-  const landingCost = grnPriceInclGst + unloading;
-  const unloadingTotal = qty * unloading;
+  const taxableValue = Math.round(qty * rate * 100) / 100;
+  const totalGst = Math.round(taxableValue * (gst / 100) * 100) / 100;
+  const cgst = isInterState ? 0 : Math.round((totalGst / 2) * 100) / 100;
+  const sgst = isInterState ? 0 : Math.round((totalGst - cgst) * 100) / 100;
+  const igst = isInterState ? totalGst : 0;
+  const netAmount = Math.round((taxableValue + totalGst) * 100) / 100;
+  const grnPriceInclGst = Math.round(rate * (1 + gst / 100) * 100) / 100;
+  const landingCost = Math.round((grnPriceInclGst + unloading) * 100) / 100;
+  const unloadingTotal = Math.round(qty * unloading * 100) / 100;
 
   return {
     taxableValue,
     cgst,
     sgst,
+    igst,
+    totalGst,
     netAmount,
     grnPriceInclGst,
     landingCost,
@@ -246,7 +249,9 @@ export function WholesaleNewPurchaseView() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const todayIso = getIstDateString();
 
-  const [vendors, setVendors] = useState<Array<{ id: string; numericId: number; name: string }>>([]);
+  const [vendors, setVendors] = useState<
+    Array<{ id: string; numericId: number; name: string; gstin?: string; state?: string }>
+  >([]);
   const [vendorsLoading, setVendorsLoading] = useState<boolean>(true);
 
   useEffect(() => {
@@ -262,6 +267,8 @@ export function WholesaleNewPurchaseView() {
               id: s.id,
               numericId: idx + 1,
               name: s.company_name || s.name || "",
+              gstin: s.gstin || "",
+              state: (s as any).state || "",
             }))
         );
       })
@@ -328,6 +335,20 @@ export function WholesaleNewPurchaseView() {
 
   const selectedVendorObj =
     selectedVendorId !== null ? vendors.find((v) => v.id === selectedVendorId) : undefined;
+
+  const isInterState = useMemo(() => {
+    if (!selectedVendorObj) return false;
+    const gstin = (selectedVendorObj.gstin || "").trim();
+    if (gstin.length >= 2) {
+      return !gstin.startsWith("29");
+    }
+    const state = (selectedVendorObj.state || "").toLowerCase().trim();
+    if (state && !state.includes("karnataka")) {
+      return true;
+    }
+    return false;
+  }, [selectedVendorObj]);
+
   const filteredVendors = vendorSearch.trim()
     ? vendors.filter((v) => v.name.toLowerCase().includes(vendorSearch.trim().toLowerCase()))
     : vendors;
@@ -460,14 +481,16 @@ export function WholesaleNewPurchaseView() {
     let taxableValue = 0;
     let cgst = 0;
     let sgst = 0;
+    let igst = 0;
     let itemsNetAmount = 0;
     let unloadingTotal = 0;
 
     for (const l of lines) {
-      const m = computeLineMetrics(l);
+      const m = computeLineMetrics(l, isInterState);
       taxableValue += m.taxableValue;
       cgst += m.cgst;
       sgst += m.sgst;
+      igst += m.igst;
       itemsNetAmount += m.netAmount;
       unloadingTotal += m.unloadingTotal;
     }
@@ -475,20 +498,21 @@ export function WholesaleNewPurchaseView() {
     const transport = Math.max(0, Number(transportationCharges) || 0);
     const rawTotal = itemsNetAmount + transport;
     const roundUp = manualRoundUp !== "" ? Math.max(0, Number(manualRoundUp) || 0) : 0;
-    const netAmount = rawTotal + roundUp;
-    const netLandingAmount = netAmount + unloadingTotal;
+    const netAmount = Math.round((rawTotal + roundUp) * 100) / 100;
+    const netLandingAmount = Math.round((netAmount + unloadingTotal) * 100) / 100;
 
     return {
-      taxableValue,
-      cgst,
-      sgst,
-      itemsNetAmount,
+      taxableValue: Math.round(taxableValue * 100) / 100,
+      cgst: Math.round(cgst * 100) / 100,
+      sgst: Math.round(sgst * 100) / 100,
+      igst: Math.round(igst * 100) / 100,
+      itemsNetAmount: Math.round(itemsNetAmount * 100) / 100,
       roundUp,
       netAmount,
-      unloadingTotal,
+      unloadingTotal: Math.round(unloadingTotal * 100) / 100,
       netLandingAmount,
     };
-  }, [lines, transportationCharges, manualRoundUp]);
+  }, [lines, transportationCharges, manualRoundUp, isInterState]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -512,14 +536,23 @@ export function WholesaleNewPurchaseView() {
     }
 
     const mappedLines: PurchaseLine[] = validLines.map((l) => {
-      const m = computeLineMetrics(l);
+      const m = computeLineMetrics(l, isInterState);
       return {
         skuId: l.skuId || 1,
         skuName: l.skuName,
         qty: Math.max(0, Number(l.qty) || 0),
-        grnPrice: Number(m.grnPriceInclGst.toFixed(2)),
-        sellPrice: Number((Number(l.sellingRate) || 0).toFixed(2)),
+        rateExclGst: Number(l.rateExclGst) || 0,
+        taxableValue: m.taxableValue,
         gstPercent: l.gstPercent,
+        cgst: m.cgst,
+        sgst: m.sgst,
+        igst: m.igst,
+        netAmount: m.netAmount,
+        grnPrice: Number(m.grnPriceInclGst.toFixed(2)),
+        expiryDate: l.expiryDate || undefined,
+        unloadingPerUnit: Number(l.unloadingPerUnit) || 0,
+        landingCost: m.landingCost,
+        sellPrice: Number((Number(l.sellingRate) || 0).toFixed(2)),
         lineTotal: Number(m.netAmount.toFixed(2)),
       };
     });
@@ -549,6 +582,7 @@ export function WholesaleNewPurchaseView() {
           sku_name: l.skuName,
           qty: Number(l.qty) || 0,
           cost_price: Number(l.grnPrice) || 0,
+          selling_price: Number(l.sellPrice) > 0 ? Number(l.sellPrice) : undefined,
         })),
       });
     } catch (err: any) {
@@ -825,34 +859,46 @@ export function WholesaleNewPurchaseView() {
                 )}
               </div>
 
-              {/* Detailed Purchase Items Table matching reference */}
-              <div className="border border-slate-200 rounded-lg overflow-visible">
+              {/* Complete 15-Column GRN Table matching reference screenshots 1 & 2 */}
+              <div className="border border-slate-200 rounded-lg overflow-visible bg-white shadow-2xs">
                 <div className="overflow-x-auto overflow-y-visible">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#1e5ad7] text-white font-semibold">
                         <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-12">Sl No</th>
                         <th className="py-2.5 px-3 min-w-[220px] whitespace-nowrap">SKU Name</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">GRN Qty</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Rate (excl. GST)</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">GST %</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">GRN Qty</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">Rate (excl. GST)</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Taxable Value</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">GST Rate</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">{isInterState ? "IGST" : "CGST"}</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">{isInterState ? "—" : "SGST"}</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                          <div>Net Amount</div>
+                          <div className="text-[10px] font-normal text-blue-100">Qty × (Rate+CGST+SGST)</div>
+                        </th>
                         <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
                           <div>GRN Price</div>
                           <div className="text-[10px] font-normal text-blue-100">Rate+CGST+SGST</div>
                         </th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Selling Rate (incl. GST)</th>
-                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                          <div>Line Total</div>
-                          <div className="text-[10px] font-normal text-blue-100">Qty × GRN Price</div>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">Expiry Date</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">
+                          <div>Unloading Charges</div>
+                          <div className="text-[10px] font-normal text-blue-100">₹ per unit</div>
                         </th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-16"></th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                          <div>Landing Cost</div>
+                          <div className="text-[10px] font-normal text-blue-100">GRN Price + Unloading</div>
+                        </th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">Selling rate (incl. GST)</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap w-16"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
                       {lines.map((l, idx) => {
-                        const m = computeLineMetrics(l);
+                        const m = computeLineMetrics(l, isInterState);
                         return (
-                          <tr key={l.uid} className="hover:bg-slate-50/60">
+                          <tr key={l.uid} className="hover:bg-slate-50/60 transition-colors">
                             <td className="py-2 px-2.5 text-center font-mono text-slate-600">{idx + 1}</td>
                             <td className="py-2 px-3">
                               <SearchableSkuInput
@@ -861,31 +907,34 @@ export function WholesaleNewPurchaseView() {
                                 onSelect={(sku) => handleSelectSku(idx, sku)}
                               />
                             </td>
-                            <td className="py-2 px-2.5 text-center">
+                            <td className="py-2 px-2 text-center">
                               <input
                                 type="number"
                                 min="1"
                                 step="any"
                                 value={l.qty}
                                 onChange={(e) => handleLineChange(idx, "qty", e.target.value)}
-                                className="w-20 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
+                                className="w-16 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
-                            <td className="py-2 px-2.5 text-center">
+                            <td className="py-2 px-2 text-center">
                               <input
                                 type="number"
                                 min="0"
                                 step="0.01"
                                 value={l.rateExclGst}
                                 onChange={(e) => handleLineChange(idx, "rateExclGst", e.target.value)}
-                                className="w-24 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
+                                className="w-20 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
-                            <td className="py-2 px-2.5 text-center">
+                            <td className="py-2 px-2.5 text-right font-mono text-slate-800 whitespace-nowrap">
+                              {m.taxableValue.toFixed(2)}
+                            </td>
+                            <td className="py-2 px-2 text-center">
                               <select
                                 value={l.gstPercent}
                                 onChange={(e) => handleLineChange(idx, "gstPercent", Number(e.target.value))}
-                                className="px-2 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-mono"
+                                className="px-2 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                               >
                                 {[0, 5, 12, 18, 28].map((g) => (
                                   <option key={g} value={g}>
@@ -895,26 +944,53 @@ export function WholesaleNewPurchaseView() {
                               </select>
                             </td>
                             <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
+                              {isInterState ? m.igst.toFixed(2) : m.cgst.toFixed(2)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
+                              {isInterState ? "0.00" : m.sgst.toFixed(2)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {m.netAmount.toFixed(2)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
                               {m.grnPriceInclGst.toFixed(2)}
                             </td>
-                            <td className="py-2 px-2.5 text-center">
+                            <td className="py-2 px-2 text-center">
+                              <input
+                                type="date"
+                                value={l.expiryDate}
+                                onChange={(e) => handleLineChange(idx, "expiryDate", e.target.value)}
+                                className="px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </td>
+                            <td className="py-2 px-2 text-center">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={l.unloadingPerUnit}
+                                onChange={(e) => handleLineChange(idx, "unloadingPerUnit", e.target.value)}
+                                className="w-16 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono font-semibold text-slate-800 whitespace-nowrap">
+                              {m.landingCost.toFixed(2)}
+                            </td>
+                            <td className="py-2 px-2 text-center">
                               <input
                                 type="number"
                                 min="0"
                                 step="0.01"
                                 value={l.sellingRate}
                                 onChange={(e) => handleLineChange(idx, "sellingRate", e.target.value)}
-                                className="w-24 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
+                                className="w-20 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
-                            <td className="py-2 px-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                              {m.netAmount.toFixed(2)}
-                            </td>
-                            <td className="py-2 px-2.5 text-center">
+                            <td className="py-2 px-2 text-center">
                               <button
                                 type="button"
                                 onClick={() => handleRemoveLine(idx)}
-                                className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-rose-50 hover:text-rose-600 border border-slate-300 rounded-md cursor-pointer"
+                                className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-rose-50 hover:text-rose-600 border border-slate-300 rounded-md cursor-pointer transition-colors"
                               >
                                 Remove
                               </button>
@@ -953,14 +1029,23 @@ export function WholesaleNewPurchaseView() {
                     <span className="text-slate-600">Taxable Value</span>
                     <span className="font-mono font-bold text-slate-900">{summary.taxableValue.toFixed(2)}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">CGST</span>
-                    <span className="font-mono font-bold text-slate-900">{summary.cgst.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">SGST</span>
-                    <span className="font-mono font-bold text-slate-900">{summary.sgst.toFixed(2)}</span>
-                  </div>
+                  {isInterState ? (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">IGST</span>
+                      <span className="font-mono font-bold text-slate-900">{summary.igst.toFixed(2)}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">CGST</span>
+                        <span className="font-mono font-bold text-slate-900">{summary.cgst.toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">SGST</span>
+                        <span className="font-mono font-bold text-slate-900">{summary.sgst.toFixed(2)}</span>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-slate-600">Items Net Amount</span>
                     <span className="font-mono font-bold text-slate-900">{summary.itemsNetAmount.toFixed(2)}</span>
@@ -982,7 +1067,6 @@ export function WholesaleNewPurchaseView() {
                       type="number"
                       min="0"
                       step="0.01"
-                      placeholder="Enter amount"
                       value={manualRoundUp}
                       onChange={(e) => setManualRoundUp(e.target.value)}
                       className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
@@ -1001,7 +1085,7 @@ export function WholesaleNewPurchaseView() {
                     <span className="font-mono font-bold text-slate-900">{summary.netLandingAmount.toFixed(2)}</span>
                   </div>
                   <p className="text-[10px] text-slate-500 pt-1 leading-relaxed">
-                    Net Amount = Items Net Amount + Transportation + Round up. Net Landing
+                    Net Amount = Items Net Amount + Transportation Charges + Round Up. Net Landing
                     Amount = Net Amount + Unloading Charges.
                   </p>
                 </div>

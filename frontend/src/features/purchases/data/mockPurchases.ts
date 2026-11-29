@@ -13,9 +13,18 @@ export interface PurchaseLine {
   skuId: number;
   skuName: string;
   qty: number;
-  grnPrice: number;
-  sellPrice: number;
+  rateExclGst?: number;
+  taxableValue?: number;
   gstPercent: number;
+  cgst?: number;
+  sgst?: number;
+  igst?: number;
+  netAmount?: number;
+  grnPrice: number;
+  expiryDate?: string;
+  unloadingPerUnit?: number;
+  landingCost?: number;
+  sellPrice: number;
   lineTotal: number;
 }
 

@@ -2795,6 +2795,7 @@ class PurchaseLinePayload(BaseModel):
     sku_code: str | None = None
     qty: Decimal
     cost_price: Decimal = Decimal("0.00")
+    selling_price: Decimal | None = None
 
 
 class ReceivePurchasePayload(BaseModel):
@@ -2876,6 +2877,9 @@ def receive_purchase_stock(
             closing_on_hand = item.qty
         if item.cost_price > Decimal("0.00"):
             variant.cost_price = item.cost_price
+        if item.selling_price is not None and item.selling_price > Decimal("0.00"):
+            variant.selling_price = item.selling_price
+            variant.wholesale_price = item.selling_price
 
         if warehouse:
             record_stock_movement(
