@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import {
   getStoredSkuProducts,
   saveStoredSkuProducts,
@@ -43,7 +44,7 @@ export function WholesaleCreateNewSkuView() {
     }
   };
 
-  const handleSaveSku = (e: React.FormEvent) => {
+  const handleSaveSku = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimName = name.trim();
     if (!trimName) {
@@ -74,30 +75,47 @@ export function WholesaleCreateNewSkuView() {
       return;
     }
 
-    const newId = skus.length ? Math.max(...skus.map((s) => s.id)) + 1 : 1;
-    const newSku: SkuProduct = {
-      id: newId,
-      name: trimName,
-      kannadaName: kannadaName.trim() || undefined,
-      code: `SKU-${newId.toString().padStart(3, "0")}`,
-      category: category.trim() || "Atta And Sooji Flours",
-      hsn: hsn.trim(),
-      gst: parseInt(gst) || 0,
-      cost: costNum,
-      price: priceNum,
-      mrp: mrp ? parseFloat(mrp) : undefined,
-      stock: parseInt(stock) || 0,
-      min: parseInt(min) || 0,
-      status: "Active",
-      added: new Date().toISOString().slice(0, 10),
-    };
+    try {
+      const res = await apiClient.post("/api/v1/admin/products", {
+        name: trimName,
+        kannada_name: kannadaName.trim() || undefined,
+        category_name: category.trim() || "Atta And Sooji Flours",
+        hsn_code: hsn.trim() || undefined,
+        tax_rate: parseInt(gst) || 0,
+        cost_price: costNum,
+        selling_price: priceNum,
+        mrp: mrp ? parseFloat(mrp) : priceNum,
+        opening_stock: parseInt(stock) || 0,
+        reorder_level: parseInt(min) || 0,
+        is_active: true,
+      });
+      const newId = res.data?.id || (skus.length ? Math.max(...skus.map((s) => Number(s.id) || 0)) + 1 : 1);
+      const newSku: SkuProduct = {
+        id: newId,
+        name: trimName,
+        kannadaName: kannadaName.trim() || undefined,
+        code: res.data?.sku || `SKU-${String(newId).padStart(3, "0")}`,
+        category: category.trim() || "Atta And Sooji Flours",
+        hsn: hsn.trim(),
+        gst: parseInt(gst) || 0,
+        cost: costNum,
+        price: priceNum,
+        mrp: mrp ? parseFloat(mrp) : undefined,
+        stock: parseInt(stock) || 0,
+        min: parseInt(min) || 0,
+        status: "Active",
+        added: new Date().toISOString().slice(0, 10),
+      };
 
-    const updated = [newSku, ...skus];
-    setSkus(updated);
-    saveStoredSkuProducts(updated);
+      const updated = [newSku, ...skus];
+      setSkus(updated);
+      saveStoredSkuProducts(updated);
 
-    toast.success(`SKU ${trimName} created successfully`);
-    navigate("/products?tab=list");
+      toast.success(`SKU ${trimName} created successfully`);
+      navigate("/products?tab=list");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to create SKU on server");
+    }
   };
 
   return (

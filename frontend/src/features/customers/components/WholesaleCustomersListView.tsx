@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import {
   getStoredCustomers,
   saveStoredCustomers,
@@ -84,14 +85,22 @@ export function WholesaleCustomersListView() {
     });
   }, [customers, activeFilter, unbilledPeriod, beatFilter, routeFilter, searchQuery]);
 
-  // Counts for KPI cards
-  const activeCount = 208;
-  const inactiveCount = 0;
-  const unbilledCount = 1961;
-  const allCount = 2169;
+  // Counts for KPI cards (computed dynamically from live customers)
+  const activeCount = customers.filter((c) => c.status === "active").length;
+  const inactiveCount = customers.filter((c) => c.status === "inactive").length;
+  const unbilledCount = customers.filter((c) => c.status === "unbilled").length;
+  const allCount = customers.length;
 
-  const handleDelete = (id: number, name: string) => {
-    if (confirm(`Delete customer "${name}"? A copy is kept in Owner Module → Deleted records.`)) {
+  const handleDelete = async (id: number, name: string) => {
+    if (confirm(`Delete customer "${name}"?`)) {
+      try {
+        await apiClient.delete(`/api/v1/admin/customers/${id}`);
+      } catch (err: any) {
+        if (err?.response?.status && err.response.status !== 404) {
+          toast.error(err?.response?.data?.detail || "Failed to delete customer on server");
+          return;
+        }
+      }
       const updated = customers.filter((c) => c.id !== id);
       setCustomers(updated);
       saveStoredCustomers(updated);

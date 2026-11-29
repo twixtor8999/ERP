@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Camera, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import {
   getStoredCustomers,
   saveStoredCustomers,
@@ -91,7 +92,7 @@ export function WholesaleNewCustomerView() {
     setQrStatusMsg("");
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const cleanMobile = mobile.replace(/\D/g, "");
@@ -153,9 +154,21 @@ export function WholesaleNewCustomerView() {
       createdAt: new Date().toISOString().slice(0, 10),
     };
 
-    saveStoredCustomers([newCust, ...currentCustomers]);
-    toast.success(`Customer "${newCust.name}" added successfully!`);
-    navigate("/customers?tab=list");
+    try {
+      const res = await apiClient.post("/api/v1/admin/customers", {
+        display_name: newCust.name,
+        company_name: newCust.shop || newCust.name,
+        phone: newCust.ph,
+        village: newCust.village,
+        route: newCust.route,
+      });
+      if (res.data?.id) newCust.id = res.data.id;
+      saveStoredCustomers([newCust, ...currentCustomers]);
+      toast.success(`Customer "${newCust.name}" added successfully!`);
+      navigate("/customers?tab=list");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to save customer to server");
+    }
   };
 
   return (

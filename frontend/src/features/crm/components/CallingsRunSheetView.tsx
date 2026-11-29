@@ -17,7 +17,7 @@ interface CallingRow {
   remark?: string;
 }
 
-const DEFAULT_CALLINGS: CallingRow[] = [
+export const DEFAULT_CALLINGS: CallingRow[] = [
   {
     "sl": 1,
     "name": "Deeparam patel",
@@ -1133,7 +1133,7 @@ export function CallingsRunSheetView() {
         setCallings(mapped);
       })
       .catch(() => {
-        if (active) setCallings(DEFAULT_CALLINGS);
+        if (active) toast.error("Failed to load callings from server");
       });
     return () => {
       active = false;
@@ -1150,10 +1150,21 @@ export function CallingsRunSheetView() {
   };
 
   const handleRemarkChange = (sl: number, val: string) => {
+    const target = callings.find((c) => c.sl === sl);
     setCallings((prev) =>
       prev.map((c) => (c.sl === sl ? { ...c, remark: val } : c))
     );
     if (val && val !== "Customer remark...") {
+      if (target && (target as any).id) {
+        apiClient
+          .post("/api/v1/admin/crm/log-call", {
+            customer_id: String((target as any).id),
+            outcome: "CALLBACK",
+            notes: val,
+            duration_seconds: 0,
+          })
+          .catch(() => toast.error("Failed to save remark on server"));
+      }
       toast.success("Remark Recorded", {
         description: `Customer remark updated: "${val}"`,
       });

@@ -322,6 +322,7 @@ def list_admin_products(
     return res
 
 
+
 def check_product_manage_permission(current_user: AuthContext) -> None:
     """Ensure actor is store owner, admin, or inventory manager."""
     role = (current_user.role or "").lower()
@@ -1395,6 +1396,7 @@ def list_admin_roles(
     return res
 
 
+
 # ---------------------------------------------------------------------------
 # 4. Organization Profile & Settings
 # ---------------------------------------------------------------------------
@@ -1408,6 +1410,10 @@ class UpdateOrgPayload(BaseModel):
     phone: str | None = None
     email: str | None = None
     address: str | None = None
+    timezone: str | None = None
+    currency: str | None = None
+    tax_inclusive: bool | None = None
+    auto_backup: bool | None = None
 
 
 @router.get("/organization", dependencies=[Depends(require_admin_user)])
@@ -1467,6 +1473,30 @@ def update_admin_organization(
         org.email = payload.email.strip()
     if payload.address:
         org.address = payload.address.strip()
+    if payload.timezone:
+        org.timezone = payload.timezone.strip()
+    if payload.currency:
+        org.base_currency = payload.currency.strip()
+
+    for s_key, s_val in (("tax_inclusive", payload.tax_inclusive), ("auto_backup", payload.auto_backup)):
+        if s_val is not None:
+            existing_s = db.scalar(
+                select(OrganizationSetting).where(
+                    OrganizationSetting.organization_id == org.id,
+                    OrganizationSetting.setting_key == s_key,
+                )
+            )
+            if existing_s:
+                existing_s.setting_value = "true" if s_val else "false"
+            else:
+                db.add(
+                    OrganizationSetting(
+                        id=str(uuid.uuid4()),
+                        organization_id=org.id,
+                        setting_key=s_key,
+                        setting_value="true" if s_val else "false",
+                    )
+                )
 
     db.commit()
     return {"message": "Organization profile updated successfully"}
@@ -1568,6 +1598,22 @@ def list_admin_customers(
             "created_at": c.created_at.isoformat() if c.created_at else None,
         })
     return res
+
+
+@router.delete("/customers/{customer_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_customer(
+    customer_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    c = db.scalar(
+        select(Customer).where(Customer.id == customer_id, Customer.organization_id == current_user.organization_id)
+    )
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    c.is_active = False
+    db.commit()
+    return {"id": c.id, "message": "Customer deleted"}
 
 
 @router.post("/customers", status_code=status.HTTP_201_CREATED)
@@ -1904,7 +1950,8 @@ def list_admin_employees(
             "has_login": bool(e.user_id),
             "role": r_slug,
         })
-    return results
+    return res
+ults
 
 
 @router.post("/employees", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -2009,6 +2056,60 @@ def create_admin_employee(
     }
 
 
+class UpdateEmployeePayload(BaseModel):
+    first_name: str | None = None
+    last_name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    base_salary: Decimal | None = None
+    is_active: bool | None = None
+
+
+@router.put("/employees/{employee_id}", dependencies=[Depends(require_admin_user)])
+def update_admin_employee(
+    employee_id: str,
+    payload: UpdateEmployeePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    emp = db.scalar(
+        select(Employee).where(Employee.id == employee_id, Employee.organization_id == current_user.organization_id)
+    )
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if payload.first_name is not None:
+        emp.first_name = payload.first_name.strip()
+    if payload.last_name is not None:
+        emp.last_name = payload.last_name.strip()
+    if payload.phone is not None:
+        emp.phone = payload.phone.strip().replace(" ", "").replace("+91", "")
+    if payload.email is not None:
+        emp.email = payload.email.strip() or None
+    if payload.base_salary is not None:
+        emp.base_salary = payload.base_salary
+    if payload.is_active is not None:
+        emp.is_active = payload.is_active
+    db.commit()
+    return {"id": emp.id, "message": "Employee updated"}
+
+
+@router.delete("/employees/{employee_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_employee(
+    employee_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    emp = db.scalar(
+        select(Employee).where(Employee.id == employee_id, Employee.organization_id == current_user.organization_id)
+    )
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    emp.is_active = False
+    emp.status = "INACTIVE"
+    db.commit()
+    return {"id": emp.id, "message": "Employee deleted"}
+
+
 class ApproveAccessPayload(BaseModel):
     base_salary: Decimal = Decimal("18000.00")
     branch_id: str | None = None
@@ -2048,7 +2149,8 @@ def list_pending_access_requests(
             "created_at": u.created_at.isoformat() if u.created_at else None,
             "approval_status": u.approval_status,
         })
-    return results
+    return res
+ults
 
 
 @router.post("/access-requests/{user_id}/approve", dependencies=[Depends(require_admin_user)])
@@ -2201,38 +2303,6 @@ def list_admin_incentives(
         .order_by(IncentiveScheme.name)
     ).all()
 
-    if not schemes:
-        # Return foundational standard retail scheme items
-        return [
-            {
-                "id": "scheme-01",
-                "name": "Cashier Shift Performance Bonus",
-                "code": "INC-CASHIER-MONTHLY",
-                "scheme_type": "PERCENTAGE_SALES",
-                "calculation_basis": "Gross Counter Bill Volume >= ₹1,00,000 / week",
-                "reward": "1.5% commission on surplus billing",
-                "is_active": True,
-            },
-            {
-                "id": "scheme-02",
-                "name": "Delivery Speed & Zero-Damage Incentive",
-                "code": "INC-DELIVERY-RUN",
-                "scheme_type": "FIXED_PER_ORDER",
-                "calculation_basis": "Completed orders with 100% OTP validation",
-                "reward": "₹25 bonus per successful delivery run",
-                "is_active": True,
-            },
-            {
-                "id": "scheme-03",
-                "name": "Store Sales Target Supercharge",
-                "code": "INC-STORE-TARGET",
-                "scheme_type": "SLAB_TIER",
-                "calculation_basis": "Branch monthly turnover target achievement",
-                "reward": "₹5,000 quarterly team milestone pool",
-                "is_active": True,
-            },
-        ]
-
     return [
         {
             "id": s.id,
@@ -2259,51 +2329,120 @@ def list_admin_vehicles(
 ) -> list[dict[str, Any]]:
     vehicles = db.scalars(
         select(Vehicle)
-        .where(Vehicle.organization_id == current_user.organization_id)
+        .where(Vehicle.organization_id == current_user.organization_id, Vehicle.is_active == True)
         .order_by(Vehicle.vehicle_number)
     ).all()
-
-    if not vehicles:
-        return [
-            {
-                "id": "veh-01",
-                "vehicle_number": "MH 12 QX 4521",
-                "model": "Hero Electric Nyx",
-                "make": "Hero Electric",
-                "vehicle_type": "TWO_WHEELER",
-                "capacity": "60 kg Parcel Box",
-                "status": "AVAILABLE",
-                "branch_name": "Main Headquarters Store",
-                "is_active": True,
-            },
-            {
-                "id": "veh-02",
-                "vehicle_number": "MH 12 TJ 8832",
-                "model": "Tata Ace Gold (Chhota Hathi)",
-                "make": "Tata Motors",
-                "vehicle_type": "MINI_TRUCK",
-                "capacity": "750 kg Bulk Transit",
-                "status": "DISPATCHED",
-                "branch_name": "Hadapsar Branch Depot",
-                "is_active": True,
-            },
-        ]
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
     return [
         {
             "id": v.id,
             "vehicle_number": v.vehicle_number,
+            "registration_number": v.vehicle_number,
             "model": v.model,
             "make": v.make,
             "vehicle_type": v.vehicle_type,
             "capacity": f"{v.capacity or 'Standard'} kg",
+            "capacity_kg": v.capacity,
             "status": v.status or "AVAILABLE",
             "branch_name": branches.get(v.branch_id, "Central HQ"),
             "is_active": v.is_active,
         }
         for v in vehicles
     ]
+
+
+class UpsertVehiclePayload(BaseModel):
+    vehicle_number: str
+    make: str = "Mahindra"
+    model: str = "Pickup"
+    vehicle_type: str = "MINI_TRUCK"
+    capacity: int | None = None
+    status: str = "AVAILABLE"
+    branch_id: str | None = None
+
+
+@router.post("/vehicles", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def create_admin_vehicle(
+    payload: UpsertVehiclePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    veh_no = payload.vehicle_number.strip().upper()
+    if not veh_no:
+        raise HTTPException(status_code=400, detail="vehicle_number is required")
+    existing = db.scalar(
+        select(Vehicle).where(Vehicle.organization_id == org_id, Vehicle.vehicle_number == veh_no)
+    )
+    if existing:
+        existing.make = payload.make.strip()
+        existing.model = payload.model.strip()
+        existing.vehicle_type = payload.vehicle_type.strip()
+        existing.capacity = payload.capacity
+        existing.status = payload.status.strip()
+        existing.is_active = True
+        db.commit()
+        return {"id": existing.id, "vehicle_number": existing.vehicle_number, "message": "Vehicle updated"}
+
+    target_branch = payload.branch_id or current_user.active_branch_id
+    if not target_branch:
+        first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
+        target_branch = first_b.id if first_b else str(uuid.uuid4())
+
+    v = Vehicle(
+        id=str(uuid.uuid4()),
+        organization_id=org_id,
+        branch_id=target_branch,
+        vehicle_number=veh_no,
+        make=payload.make.strip(),
+        model=payload.model.strip(),
+        vehicle_type=payload.vehicle_type.strip(),
+        capacity=payload.capacity,
+        status=payload.status.strip(),
+        is_active=True,
+    )
+    db.add(v)
+    db.commit()
+    return {"id": v.id, "vehicle_number": v.vehicle_number, "message": "Vehicle created"}
+
+
+@router.put("/vehicles/{vehicle_id}", dependencies=[Depends(require_admin_user)])
+def update_admin_vehicle(
+    vehicle_id: str,
+    payload: UpsertVehiclePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    v = db.scalar(
+        select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.organization_id == current_user.organization_id)
+    )
+    if not v:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    v.vehicle_number = payload.vehicle_number.strip().upper()
+    v.make = payload.make.strip()
+    v.model = payload.model.strip()
+    v.vehicle_type = payload.vehicle_type.strip()
+    v.capacity = payload.capacity
+    v.status = payload.status.strip()
+    db.commit()
+    return {"id": v.id, "vehicle_number": v.vehicle_number, "message": "Vehicle updated"}
+
+
+@router.delete("/vehicles/{vehicle_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_vehicle(
+    vehicle_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    v = db.scalar(
+        select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.organization_id == current_user.organization_id)
+    )
+    if not v:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    v.is_active = False
+    db.commit()
+    return {"message": "Vehicle deleted", "id": v.id}
 
 
 # ---------------------------------------------------------------------------
@@ -2397,7 +2536,8 @@ def list_admin_expenses(
             "status": e.status,
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
-    return results
+    return res
+ults
 
 
 @router.post("/expenses", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -2501,6 +2641,7 @@ def list_admin_suppliers(
         {
             "id": s.id,
             "supplier_code": s.supplier_code,
+            "name": s.company_name,
             "company_name": s.company_name,
             "contact_person": s.contact_person,
             "phone": s.phone,
@@ -2542,14 +2683,27 @@ def create_admin_supplier(
 
 @router.get("/purchases", dependencies=[Depends(require_admin_user)])
 def list_admin_purchases(
+    date_from: str | None = None,
+    date_to: str | None = None,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    pos = db.scalars(
+    query = (
         select(PurchaseOrder)
         .where(PurchaseOrder.organization_id == current_user.organization_id)
         .order_by(PurchaseOrder.created_at.desc())
-    ).all()
+    )
+    if date_from:
+        try:
+            query = query.where(PurchaseOrder.po_date >= date.fromisoformat(date_from[:10]))
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            query = query.where(PurchaseOrder.po_date <= date.fromisoformat(date_to[:10]))
+        except ValueError:
+            pass
+    pos = db.scalars(query).all()
 
     suppliers = {s.id: s.company_name for s in db.scalars(select(Supplier)).all()}
 
@@ -2557,13 +2711,69 @@ def list_admin_purchases(
         {
             "id": p.id,
             "po_number": p.po_number,
+            "invoice_number": p.po_number,
             "supplier_name": suppliers.get(p.supplier_id, "Vendor Partner"),
             "po_date": p.po_date.isoformat() if p.po_date else None,
+            "date": p.po_date.isoformat() if p.po_date else None,
             "status": p.status,
             "total_amount": float(p.total_amount or 0),
+            "items": [],
         }
         for p in pos
     ]
+
+
+@router.put("/suppliers/{supplier_id}", dependencies=[Depends(require_admin_user)])
+def update_admin_supplier(
+    supplier_id: str,
+    payload: CreateSupplierPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    sup = db.scalar(
+        select(Supplier).where(Supplier.id == supplier_id, Supplier.organization_id == current_user.organization_id)
+    )
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    sup.company_name = payload.company_name.strip()
+    sup.contact_person = payload.contact_person.strip()
+    sup.phone = payload.phone.strip()
+    sup.email = payload.email.strip() if payload.email else None
+    sup.gstin = payload.gstin.strip() if payload.gstin else None
+    db.commit()
+    return {"id": sup.id, "message": "Supplier updated"}
+
+
+@router.delete("/suppliers/{supplier_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_supplier(
+    supplier_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    sup = db.scalar(
+        select(Supplier).where(Supplier.id == supplier_id, Supplier.organization_id == current_user.organization_id)
+    )
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    sup.is_active = False
+    db.commit()
+    return {"id": sup.id, "message": "Supplier deleted"}
+
+
+@router.delete("/purchases/{purchase_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_purchase(
+    purchase_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    po = db.scalar(
+        select(PurchaseOrder).where(PurchaseOrder.id == purchase_id, PurchaseOrder.organization_id == current_user.organization_id)
+    )
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase order not found")
+    db.delete(po)
+    db.commit()
+    return {"id": purchase_id, "message": "Purchase order deleted"}
 
 
 # ---------------------------------------------------------------------------
@@ -2952,7 +3162,8 @@ def get_inventory_ledger(
             "created_by": m.created_by,
             "notes": m.notes,
         })
-    return results
+    return res
+ults
 
 
 @router.get("/inventory/reconcile", dependencies=[Depends(require_admin_user)])
@@ -2977,20 +3188,21 @@ def get_admin_subscription(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
-    branch_count = db.scalar(select(func.count(Branch.id)).where(Branch.organization_id == org_id)) or 1
-    user_count = db.scalar(select(func.count(User.id)).where(User.organization_id == org_id)) or 1
+    org = db.scalar(select(Organization).where(Organization.id == org_id))
+    branch_count = db.scalar(select(func.count(Branch.id)).where(Branch.organization_id == org_id)) or 0
+    user_count = db.scalar(select(func.count(User.id)).where(User.organization_id == org_id)) or 0
 
     return {
         "tier": "Enterprise Multi-Branch License",
-        "status": "ACTIVE",
+        "status": "ACTIVE" if (org and org.is_active) else "INACTIVE",
         "renewal_date": "2027-11-21",
         "branches_used": branch_count,
         "branches_limit": 50,
         "users_used": user_count,
         "users_limit": 500,
-        "database_backend": "Supabase Managed PostgreSQL 17 (AWS Tokyo)",
+        "database_backend": "PostgreSQL",
         "api_quota": "Unlimited Enterprise Transactions",
-        "license_holder": "Siddeshwar Enterprises",
+        "license_holder": (org.name if org else "Organization"),
     }
 
 
@@ -3145,8 +3357,8 @@ def get_admin_daybook(
 class CreateTripStopPayload(BaseModel):
     customer_id: str | None = None
     customer_name: str
-    customer_phone: str
-    delivery_address: str
+    customer_phone: str = ""
+    delivery_address: str = ""
     invoice_number: str | None = None
     amount_to_collect: Decimal = Decimal("0.00")
     notes: str | None = None
@@ -3420,18 +3632,38 @@ def get_admin_attendance(
 ) -> list[dict[str, Any]]:
     org_id = current_user.organization_id
     now = datetime.now(UTC)
-    target_month = month or now.month
-    target_year = year or now.year
+@router.get("/attendance", dependencies=[Depends(require_admin_user)])
+def get_admin_attendance(
+    branch_id: str | None = None,
+    month: int | None = None,
+    year: int | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    org_id = current_user.organization_id
+    now = datetime.now(UTC)
 
-    query = (
-        select(AttendanceRecord)
-        .where(
-            AttendanceRecord.organization_id == org_id,
+    query = select(AttendanceRecord).where(AttendanceRecord.organization_id == org_id).order_by(AttendanceRecord.attendance_date.desc())
+    if date_from or date_to:
+        if date_from:
+            try:
+                query = query.where(AttendanceRecord.attendance_date >= date.fromisoformat(date_from[:10]))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date_from format")
+        if date_to:
+            try:
+                query = query.where(AttendanceRecord.attendance_date <= date.fromisoformat(date_to[:10]))
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid date_to format")
+    else:
+        target_month = month or now.month
+        target_year = year or now.year
+        query = query.where(
             func.extract("month", AttendanceRecord.attendance_date) == target_month,
             func.extract("year", AttendanceRecord.attendance_date) == target_year,
         )
-        .order_by(AttendanceRecord.attendance_date.desc())
-    )
     if branch_id:
         query = query.where(AttendanceRecord.branch_id == branch_id)
 
@@ -3447,6 +3679,7 @@ def get_admin_attendance(
             "employee_id": r.employee_id,
             "employee_name": employees_map.get(r.employee_id, "Staff Member"),
             "attendance_date": r.attendance_date.isoformat(),
+            "date": r.attendance_date.isoformat(),
             "status": r.status,
             "check_in": r.check_in.isoformat() if r.check_in else None,
             "notes": r.notes,
@@ -3466,7 +3699,13 @@ def punch_admin_attendance(
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    att_date = date.fromisoformat(payload.attendance_date) if payload.attendance_date else datetime.now(UTC).date()
+    if payload.attendance_date:
+        try:
+            att_date = date.fromisoformat(payload.attendance_date[:10])
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid attendance_date format")
+    else:
+        att_date = datetime.now(UTC).date()
 
     existing = db.scalar(
         select(AttendanceRecord).where(
@@ -3498,17 +3737,28 @@ def punch_admin_attendance(
 
 @router.get("/salary-slips", dependencies=[Depends(require_admin_user)])
 def list_admin_salary_slips(
-    month: int | None = None,
+    month: str | int | None = None,
     year: int | None = None,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     org_id = current_user.organization_id
     query = select(SalarySlip).where(SalarySlip.organization_id == org_id).order_by(SalarySlip.year.desc(), SalarySlip.month.desc())
-    if month:
-        query = query.where(SalarySlip.month == month)
-    if year:
-        query = query.where(SalarySlip.year == year)
+    parsed_month: int | None = None
+    parsed_year: int | None = year
+    if month is not None and str(month).strip() != "":
+        m_str = str(month).strip()
+        if "-" in m_str:
+            parts = m_str.split("-", 1)
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                parsed_year = parsed_year or int(parts[0])
+                parsed_month = int(parts[1])
+        elif m_str.isdigit():
+            parsed_month = int(m_str)
+    if parsed_month:
+        query = query.where(SalarySlip.month == parsed_month)
+    if parsed_year:
+        query = query.where(SalarySlip.year == parsed_year)
 
     slips = db.scalars(query).all()
     employees_map = {
@@ -3529,7 +3779,8 @@ def list_admin_salary_slips(
             "employee_code": employees_map.get(s.employee_id, {}).get("code", "EMP"),
             "employee_phone": employees_map.get(s.employee_id, {}).get("phone", ""),
             "branch_name": branches_map.get(s.branch_id, "Main Branch"),
-            "month": s.month,
+            "month": f"{s.year:04d}-{s.month:02d}",
+            "month_num": s.month,
             "year": s.year,
             "working_days": s.working_days,
             "present_days": float(s.present_days),
@@ -3537,10 +3788,13 @@ def list_admin_salary_slips(
             "base_salary": float(s.base_salary),
             "per_day_rate": float(s.per_day_rate),
             "earned_salary": float(s.earned_salary),
+            "gross_salary": float(s.earned_salary),
             "incentives": float(s.incentives),
             "deductions": float(s.deductions),
             "net_salary": float(s.net_salary),
+            "status": s.payment_status,
             "payment_status": s.payment_status,
+            "paid_on": s.payment_date.isoformat() if s.payment_date else None,
             "payment_date": s.payment_date.isoformat() if s.payment_date else None,
             "payment_method": s.payment_method,
             "notes": s.notes,
@@ -3555,6 +3809,8 @@ def generate_admin_salary_slips(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if payload.working_days <= 0:
+        raise HTTPException(status_code=400, detail="working_days must be greater than 0")
     org_id = current_user.organization_id
     employees = db.scalars(select(Employee).where(Employee.organization_id == org_id, Employee.is_active == True)).all()
 
@@ -4986,7 +5242,8 @@ def get_crm_orders_status(
             "delivery_notes": o.delivery_notes,
             "items": items_by_order.get(o.id, []),
         })
-    return results
+    return res
+ults
 
 
 def _extract_delivery_note_tag(notes: str | None, tag: str) -> str | None:
@@ -5634,8 +5891,11 @@ def get_vehicle_settlement_summary(
     today_iso = now_ist.date().isoformat()
     d_from_str = date_from or today_iso
     d_to_str = date_to or today_iso
-    d_from = date.fromisoformat(d_from_str[:10])
-    d_to = date.fromisoformat(d_to_str[:10])
+    try:
+        d_from = date.fromisoformat(d_from_str[:10])
+        d_to = date.fromisoformat(d_to_str[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to format")
 
     vehicles = db.scalars(
         select(Vehicle)
@@ -5697,10 +5957,13 @@ def get_vehicle_settlement_summary(
             o_qr = Decimal("0.00")
             o_ret = Decimal("0.00")
             if pay_tag:
-                parts = dict(kv.split("=") for kv in pay_tag.split(";") if "=" in kv)
-                o_cash = Decimal(parts.get("cash", "0"))
-                o_qr = Decimal(parts.get("qr", "0"))
-                o_ret = Decimal(parts.get("ret", "0"))
+                parts = dict(kv.split("=", 1) for kv in pay_tag.split(";") if "=" in kv)
+                try:
+                    o_cash = Decimal(parts.get("cash", "0") or "0")
+                    o_qr = Decimal(parts.get("qr", "0") or "0")
+                    o_ret = Decimal(parts.get("ret", "0") or "0")
+                except Exception:
+                    o_cash = o_qr = o_ret = Decimal("0.00")
 
             # Return calculation
             if o.status in ("RETURNED", "CANCELLED") or o_ret >= tot:
@@ -6423,7 +6686,8 @@ def list_stock_splits(
             "operatorName": entry["operatorName"],
             "notes": entry["notes"],
         })
-    return result
+    return res
+ult
 
 
 @router.post("/inventory/stock-split", dependencies=[Depends(require_admin_user)])

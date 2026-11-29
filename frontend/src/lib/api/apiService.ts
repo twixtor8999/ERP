@@ -291,7 +291,8 @@ export interface ApiVehicleSettlementSummary {
   date_from: string;
   date_to: string;
   missing_denomination_count: number;
-  compulsory_alert: string | null;
+  missing_denomination_alert?: string | null;
+  compulsory_alert?: string | null;
   rows: ApiVehicleSettlementRow[];
 }
 
@@ -353,7 +354,7 @@ export async function createTrip(payload: {
     invoice_number?: string;
     amount_to_collect: number;
   }>;
-}): Promise<{ id: string; trip_number: string } | null> {
+}): Promise<{ id?: string; trip_id?: string; trip_number: string } | null> {
   const res = await apiClient.post("/api/v1/admin/trips", payload);
   return res.data;
 }

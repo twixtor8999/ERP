@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Edit2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import {
   getStoredVehicles,
   saveStoredVehicles,
@@ -79,7 +80,7 @@ export function WholesaleNewVehicleView() {
     }, 800);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const cleanNo = vehicleNo.trim().toUpperCase().replace(/\s+/g, "");
@@ -121,25 +122,36 @@ export function WholesaleNewVehicleView() {
       return;
     }
 
-    const newVeh: VehicleRecord = {
-      id: Date.now(),
-      no: cleanNo,
-      brand: brand,
-      type: vehicleType,
-      model: model.trim() || `${brand} ${vehicleType}`,
-      own: ownerName.trim(),
-      addr: ownerAddress.trim(),
-      oph: cleanPhone,
-      pol: policyNo.trim() || undefined,
-      insx: insuranceTill || "2027-12-31",
-      dr: driverName.trim() || undefined,
-      ph: driverPhone.trim() || undefined,
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
+    try {
+      const res = await apiClient.post("/api/v1/admin/vehicles", {
+        vehicle_number: cleanNo,
+        make: brand,
+        model: model.trim() || `${brand} ${vehicleType}`,
+        vehicle_type: vehicleType,
+        status: "AVAILABLE",
+      });
+      const newVeh: VehicleRecord = {
+        id: res.data?.id || Date.now(),
+        no: cleanNo,
+        brand: brand,
+        type: vehicleType,
+        model: model.trim() || `${brand} ${vehicleType}`,
+        own: ownerName.trim(),
+        addr: ownerAddress.trim(),
+        oph: cleanPhone,
+        pol: policyNo.trim() || undefined,
+        insx: insuranceTill || "2027-12-31",
+        dr: driverName.trim() || undefined,
+        ph: driverPhone.trim() || undefined,
+        createdAt: new Date().toISOString().slice(0, 10),
+      };
 
-    saveStoredVehicles([newVeh, ...currentList]);
-    toast.success(`Vehicle ${newVeh.no} added successfully!`);
-    navigate("/vehicles?tab=list");
+      saveStoredVehicles([newVeh, ...currentList]);
+      toast.success(`Vehicle ${newVeh.no} added successfully!`);
+      navigate("/vehicles?tab=list");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to register vehicle on server");
+    }
   };
 
   return (

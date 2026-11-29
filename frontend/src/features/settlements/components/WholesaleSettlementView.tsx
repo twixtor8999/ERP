@@ -805,7 +805,7 @@ export function WholesaleSettlementView() {
     setDenomRemarks(row.remarks || "");
   };
 
-  const handleSaveDenomination = (e: React.FormEvent) => {
+  const handleSaveDenomination = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeDenomRow) return;
 
@@ -840,49 +840,44 @@ export function WholesaleSettlementView() {
       })`,
     });
 
-    // Persist to Railway PostgreSQL backend
-    void saveSettlementToApi({
-      settlement_date: savedRow.date || todayStr,
-      cash_sales: calculatedCountedCash,
-      card_sales: denomBank,
-      upi_sales: denomQR,
-      expected_total: savedRow.netAmt,
-      actual_total: calculatedCountedCash + denomQR + denomBank,
-      discrepancy: cashDiscrepancy,
-      status: "SUBMITTED",
-      notes: JSON.stringify({
-        vehicleNumber: savedRow.vehicleNumber,
-        remarks: savedRow.remarks,
-        denominations: savedRow.denominations,
-        enteredBy: savedRow.enteredBy,
-      }),
-    });
-
-    // Centralized vehicle denomination persistence in PostgreSQL table
-    void saveVehicleDenomination({
-      vehicle_number: savedRow.vehicleNumber,
-      settlement_date: savedRow.date || todayStr,
-      net_amount: savedRow.netAmt,
-      note_500: Number(noteCounts["500"] || 0),
-      note_200: Number(noteCounts["200"] || 0),
-      note_100: Number(noteCounts["100"] || 0),
-      note_50: Number(noteCounts["50"] || 0),
-      note_20: Number(noteCounts["20"] || 0),
-      note_10: Number(noteCounts["10"] || 0),
-      coins_amount: Number(noteCounts["1"] || 0),
-      qr_total: denomQR,
-      notes: denomRemarks || undefined,
-    });
-
-    // Save to localStorage cache so Sales vs Collection and Denomination Report pick it up immediately
     try {
-      localStorage.setItem(STORAGE_KEY_SETTLEMENTS, JSON.stringify(updated));
-      window.dispatchEvent(new Event("storage"));
+      await Promise.all([
+        saveSettlementToApi({
+          settlement_date: savedRow.date || todayStr,
+          cash_sales: calculatedCountedCash,
+          card_sales: denomBank,
+          upi_sales: denomQR,
+          expected_total: savedRow.netAmt,
+          actual_total: calculatedCountedCash + denomQR + denomBank,
+          discrepancy: cashDiscrepancy,
+          status: "SUBMITTED",
+          notes: JSON.stringify({
+            vehicleNumber: savedRow.vehicleNumber,
+            remarks: savedRow.remarks,
+            denominations: savedRow.denominations,
+            enteredBy: savedRow.enteredBy,
+          }),
+        }),
+        saveVehicleDenomination({
+          vehicle_number: savedRow.vehicleNumber,
+          settlement_date: savedRow.date || todayStr,
+          net_amount: savedRow.netAmt,
+          note_500: Number(noteCounts["500"] || 0),
+          note_200: Number(noteCounts["200"] || 0),
+          note_100: Number(noteCounts["100"] || 0),
+          note_50: Number(noteCounts["50"] || 0),
+          note_20: Number(noteCounts["20"] || 0),
+          note_10: Number(noteCounts["10"] || 0),
+          coins_amount: Number(noteCounts["1"] || 0),
+          qr_total: denomQR,
+          notes: denomRemarks || undefined,
+        }),
+      ]);
       window.dispatchEvent(new Event("settlements_updated"));
-    } catch (e) {
-      console.error("Failed to save settlements to storage", e);
+      setActiveDenomRow(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to save denomination to server");
     }
-    setActiveDenomRow(null);
   };
 
   // Double returns fix action matching client nxRetDupFix()

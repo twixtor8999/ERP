@@ -154,7 +154,7 @@ export function WholesaleVendorsView() {
     setAddress("");
   };
 
-  const handleDeleteVendor = (id: number, name: string) => {
+  const handleDeleteVendor = async (id: number, name: string) => {
     const hasPurchases = purchases.some((p) => p.vendorId === id);
     if (hasPurchases) {
       toast.error(`Cannot delete "${name}" because purchase invoices are linked to this vendor.`);
@@ -162,6 +162,14 @@ export function WholesaleVendorsView() {
     }
 
     if (confirm(`Are you sure you want to delete vendor "${name}"?`)) {
+      try {
+        await apiClient.delete(`/api/v1/admin/suppliers/${id}`);
+      } catch (err: any) {
+        if (err?.response?.status && err.response.status !== 404) {
+          toast.error(err?.response?.data?.detail || "Failed to delete vendor on server");
+          return;
+        }
+      }
       const updated = vendors.filter((v) => v.id !== id);
       setVendors(updated);
       saveStoredVendors(updated);
@@ -203,7 +211,20 @@ export function WholesaleVendorsView() {
       <WholesaleVendorEditView
         vendor={editVendor}
         onBack={() => setEditVendor(null)}
-        onSave={(updated) => {
+        onSave={async (updated) => {
+          try {
+            await apiClient.put(`/api/v1/admin/suppliers/${updated.id}`, {
+              company_name: updated.name,
+              contact_person: updated.name,
+              phone: updated.ph || "9999999999",
+              gstin: updated.gstin || undefined,
+            });
+          } catch (err: any) {
+            if (err?.response?.status && err.response.status !== 404) {
+              toast.error(err?.response?.data?.detail || "Failed to update vendor on server");
+              return;
+            }
+          }
           const next = vendors.map((v) => (v.id === updated.id ? updated : v));
           setVendors(next);
           saveStoredVendors(next);

@@ -97,16 +97,25 @@ export function WholesalePurchaseListView() {
             cost_price: Number(l.grnPrice) || 0,
           })),
         });
-      } catch {
-        // Keep local approval if offline
+      } catch (err: any) {
+        toast.error(err?.response?.data?.detail || "Failed to sync purchase approval to server");
+        return;
       }
     }
     window.dispatchEvent(new Event("inventory_updated"));
     toast.success("Purchase approved! Stock updated in Inventory & CRM.");
   };
 
-  const handleDelete = (id: number, inv: string) => {
+  const handleDelete = async (id: number, inv: string) => {
     if (confirm(`Delete purchase invoice ${inv}?`)) {
+      try {
+        await apiClient.delete(`/api/v1/admin/purchases/${id}`);
+      } catch (err: any) {
+        if (err?.response?.status && err.response.status !== 404) {
+          toast.error(err?.response?.data?.detail || "Failed to delete purchase on server");
+          return;
+        }
+      }
       const updated = purchases.filter((p) => p.id !== id);
       setPurchases(updated);
       saveStoredPurchases(updated);

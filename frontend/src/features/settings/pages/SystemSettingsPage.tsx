@@ -20,8 +20,12 @@ export function SystemSettingsPage() {
       .then((res) => {
         if (!active || !res.data) return;
         if (res.data.timezone) setTimezone(res.data.timezone);
-        if (res.data.currency) setCurrency(res.data.currency);
-        if (typeof res.data.tax_inclusive === "boolean") setTaxInclusive(res.data.tax_inclusive);
+        if (res.data.base_currency || res.data.currency) setCurrency(res.data.base_currency || res.data.currency);
+        const taxVal = res.data.settings?.tax_inclusive ?? res.data.tax_inclusive;
+        if (typeof taxVal === "boolean") setTaxInclusive(taxVal);
+        else if (typeof taxVal === "string") setTaxInclusive(taxVal === "true");
+        const backupVal = res.data.settings?.auto_backup;
+        if (typeof backupVal === "string") setAutoBackup(backupVal === "true");
       })
       .catch(() => {});
     return () => {
@@ -37,6 +41,7 @@ export function SystemSettingsPage() {
         timezone,
         currency,
         tax_inclusive: taxInclusive,
+        auto_backup: autoBackup,
       });
       toast.success("Preferences Saved", { description: "Global ERP configuration updated in Railway DB." });
     } catch {

@@ -101,17 +101,21 @@ export function WholesaleSkuListView() {
     });
   }, [skus, filterMode, searchQuery]);
 
-  const handleToggleStatus = (skuId: number) => {
-    const updated = skus.map((s) => {
-      if (s.id === skuId) {
-        const newStatus: "Active" | "Inactive" = s.status === "Active" ? "Inactive" : "Active";
-        toast.success(`${s.name} marked as ${newStatus}`);
-        return { ...s, status: newStatus };
-      }
-      return s;
-    });
-    setSkus(updated);
-    saveStoredSkuProducts(updated);
+  const handleToggleStatus = async (skuId: number) => {
+    const target = skus.find((s) => s.id === skuId);
+    if (!target) return;
+    const newStatus: "Active" | "Inactive" = target.status === "Active" ? "Inactive" : "Active";
+    try {
+      await apiClient.put(`/api/v1/admin/products/${skuId}`, {
+        is_active: newStatus === "Active",
+      });
+      const updated = skus.map((s) => (s.id === skuId ? { ...s, status: newStatus } : s));
+      setSkus(updated);
+      saveStoredSkuProducts(updated);
+      toast.success(`${target.name} marked as ${newStatus}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to update SKU status on server");
+    }
   };
 
   const handleOpenEdit = (sku: SkuProduct) => {
@@ -124,7 +128,7 @@ export function WholesaleSkuListView() {
     setEditMin(String(sku.min || 0));
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSku) return;
 
@@ -133,25 +137,27 @@ export function WholesaleSkuListView() {
     const m = parseInt(editMin) || 0;
     const g = parseInt(editGst) || 0;
 
-    const updated = skus.map((s) => {
-      if (s.id === editingSku.id) {
-        return {
-          ...s,
-          name: editName,
-          hsn: editHsn,
-          gst: g,
-          price: p,
-          cost: c,
-          min: m,
-        };
-      }
-      return s;
-    });
-
-    setSkus(updated);
-    saveStoredSkuProducts(updated);
-    toast.success(`SKU ${editName} updated successfully`);
-    setEditingSku(null);
+    try {
+      await apiClient.put(`/api/v1/admin/products/${editingSku.id}`, {
+        name: editName,
+        hsn_code: editHsn,
+        tax_rate: g,
+        selling_price: p,
+        cost_price: c,
+        reorder_level: m,
+      });
+      const updated = skus.map((s) =>
+        s.id === editingSku.id
+          ? { ...s, name: editName, hsn: editHsn, gst: g, price: p, cost: c, min: m }
+          : s
+      );
+      setSkus(updated);
+      saveStoredSkuProducts(updated);
+      toast.success(`SKU ${editName} updated successfully`);
+      setEditingSku(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to update SKU on server");
+    }
   };
 
   const handleExport = () => {

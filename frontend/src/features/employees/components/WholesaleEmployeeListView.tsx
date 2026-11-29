@@ -95,8 +95,16 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
     setShowModal(true);
   };
 
-  const handleDelete = (id: number, name: string) => {
-    if (confirm(`Are you sure you want to delete employee "${name}"? Their attendance and salary history will also be removed.`)) {
+  const handleDelete = async (id: number, name: string) => {
+    if (confirm(`Are you sure you want to delete employee "${name}"?`)) {
+      try {
+        await apiClient.delete(`/api/v1/admin/employees/${id}`);
+      } catch (err: any) {
+        if (err?.response?.status && err.response.status !== 404) {
+          toast.error(err?.response?.data?.detail || 'Failed to delete employee on server');
+          return;
+        }
+      }
       const updated = employees.filter((e) => e.id !== id);
       setEmployees(updated);
       saveStoredEmployees(updated);
@@ -155,6 +163,20 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
         onBack={() => setShowModal(false)}
         onSave={async (savedEmp, loginPassword) => {
           if (editingId) {
+            const parts = savedEmp.name.trim().split(/\s+/);
+            try {
+              await apiClient.put(`/api/v1/admin/employees/${editingId}`, {
+                first_name: parts[0] || savedEmp.name,
+                last_name: parts.slice(1).join(' '),
+                phone: savedEmp.ph,
+                base_salary: savedEmp.sal,
+              });
+            } catch (err: any) {
+              if (err?.response?.status && err.response.status !== 404) {
+                toast.error(err?.response?.data?.detail || 'Failed to update employee on server');
+                return;
+              }
+            }
             const updated = employees.map((emp) => (emp.id === editingId ? savedEmp : emp));
             setEmployees(updated);
             saveStoredEmployees(updated);

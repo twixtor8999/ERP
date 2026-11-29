@@ -10,6 +10,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import { getIstDateString } from "@/lib/utilities/istTime";
 import { fetchRealtimeInventory, fetchSuppliers } from "@/lib/api/apiService";
 import { getStoredSkus } from "@/features/inventory/data/mockInventory";
@@ -412,7 +413,7 @@ export function WholesaleNewPurchaseView() {
     };
   }, [lines, transportationCharges]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!selectedVendorObj) {
@@ -458,6 +459,22 @@ export function WholesaleNewPurchaseView() {
       createdAt: todayIso,
     };
 
+    try {
+      await apiClient.post("/api/v1/admin/purchases/receive-stock", {
+        invoice_no: newPurchase.invoiceNo,
+        vendor_name: newPurchase.vendorName,
+        po_date: newPurchase.date,
+        items: mappedLines.map((l) => ({
+          sku_name: l.skuName,
+          qty: Number(l.qty) || 0,
+          cost_price: Number(l.grnPrice) || 0,
+        })),
+      });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to save purchase to server");
+      return;
+    }
+
     const currentList = getStoredPurchases();
     saveStoredPurchases([newPurchase, ...currentList]);
 
@@ -477,7 +494,7 @@ export function WholesaleNewPurchaseView() {
       console.error("Failed to sync inward expense:", err);
     }
 
-    toast.success("Purchase entry saved · Waiting for Owner / Admin approval!");
+    toast.success("Purchase saved to server & stock updated!");
     navigate("/purchases?tab=list");
   };
 

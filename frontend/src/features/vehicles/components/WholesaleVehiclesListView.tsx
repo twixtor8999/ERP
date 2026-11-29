@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Plus, Eye, Phone } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import {
   getStoredVehicles,
   saveStoredVehicles,
@@ -35,22 +36,38 @@ export function WholesaleVehiclesListView() {
     );
   }, [vehicles, searchQuery]);
 
-  const handleDelete = (id: number, no: string) => {
-    if (confirm(`Delete vehicle ${no}? A copy is kept in Owner Module → Deleted records.`)) {
-      const updated = vehicles.filter((v) => v.id !== id);
-      setVehicles(updated);
-      saveStoredVehicles(updated);
-      if (selectedVehicle?.id === id) setSelectedVehicle(null);
-      toast.success(`Vehicle ${no} deleted`);
+  const handleDelete = async (id: number, no: string) => {
+    if (confirm(`Delete vehicle ${no}?`)) {
+      try {
+        await apiClient.delete(`/api/v1/admin/vehicles/${id}`);
+        const updated = vehicles.filter((v) => v.id !== id);
+        setVehicles(updated);
+        saveStoredVehicles(updated);
+        if (selectedVehicle?.id === id) setSelectedVehicle(null);
+        toast.success(`Vehicle ${no} deleted`);
+      } catch (err: any) {
+        toast.error(err?.response?.data?.detail || "Failed to delete vehicle on server");
+      }
     }
   };
 
-  const handleSaveVehicle = (updated: VehicleRecord) => {
-    const next = vehicles.map((v) => (v.id === updated.id ? updated : v));
-    setVehicles(next);
-    saveStoredVehicles(next);
-    setSelectedVehicle(updated);
-    toast.success(`Vehicle ${updated.no} updated successfully`);
+  const handleSaveVehicle = async (updated: VehicleRecord) => {
+    try {
+      await apiClient.put(`/api/v1/admin/vehicles/${updated.id}`, {
+        vehicle_number: updated.no,
+        make: updated.brand || "Mahindra",
+        model: updated.model || "Pickup",
+        vehicle_type: updated.type || "MINI_TRUCK",
+        status: "AVAILABLE",
+      });
+      const next = vehicles.map((v) => (v.id === updated.id ? updated : v));
+      setVehicles(next);
+      saveStoredVehicles(next);
+      setSelectedVehicle(updated);
+      toast.success(`Vehicle ${updated.no} updated successfully`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to update vehicle on server");
+    }
   };
 
   const formatExpiry = (dateStr: string) => {

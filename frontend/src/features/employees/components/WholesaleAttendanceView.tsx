@@ -20,6 +20,7 @@ import {
   HOLIDAYS_2026,
 } from '../data/mockEmployees';
 import { toast } from 'sonner';
+import { apiClient } from '@/lib/api/client';
 
 interface Props {
   onBack?: () => void;
@@ -259,6 +260,14 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
       const updated = [...attendance.filter((a) => !(a.emp === selectedEmp.id && a.date === todayStr)), newRec];
       setAttendance(updated);
       saveStoredAttendance(updated);
+      apiClient
+        .post('/api/v1/admin/attendance', {
+          employee_id: String(selectedEmp.id),
+          attendance_date: todayStr,
+          status: 'PRESENT',
+          notes: `Check-in ${currentTime}`,
+        })
+        .catch(() => toast.error('Failed to sync check-in to server'));
       toast.success(`Check-in recorded at ${currentTime} for ${selectedEmp.name}`);
     } else if (actionKind === 'out') {
       const updated = attendance.map((a) =>
@@ -268,6 +277,14 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
       );
       setAttendance(updated);
       saveStoredAttendance(updated);
+      apiClient
+        .post('/api/v1/admin/attendance', {
+          employee_id: String(selectedEmp.id),
+          attendance_date: todayStr,
+          status: 'PRESENT',
+          notes: `Check-out ${currentTime}`,
+        })
+        .catch(() => toast.error('Failed to sync check-out to server'));
       toast.success(`Check-out recorded at ${currentTime} for ${selectedEmp.name}`);
     }
   };

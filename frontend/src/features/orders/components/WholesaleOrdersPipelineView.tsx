@@ -913,15 +913,12 @@ export function WholesaleOrdersPipelineView() {
             prevMap.delete(orderNo);
           }
 
-          // Retain any remaining initial demo/custom orders and keep strictly newest-first
-          const finalOrders = [...merged, ...Array.from(prevMap.values())].sort(compareOrdersNewestFirst);
-          safeSavePipelineOrders(finalOrders);
+          const finalOrders = merged.sort(compareOrdersNewestFirst);
           return finalOrders;
         });
       }
     } catch {
-      // Fallback: sync orders from localStorage
-      syncOrdersFromStorage();
+      toast.error("Failed to load orders from server");
     }
   }, []);
 
@@ -1295,9 +1292,14 @@ export function WholesaleOrdersPipelineView() {
       }
     } catch {}
 
-    // Notify backend in background for real-time CRM Order Status sync
+    // Notify backend for real-time CRM Order Status sync
     const ordRef = orders.find((o) => o.id === orderId);
-    apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "invoice", order_no: ordRef?.orderNo, invoice_no: invNum }).catch(() => {});
+    apiClient
+      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "invoice", order_no: ordRef?.orderNo, invoice_no: invNum })
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.detail || "Failed to move order to Invoice on server");
+        window.dispatchEvent(new Event("crm_order_placed"));
+      });
     setViewingOrder(null);
   };
 
@@ -1480,7 +1482,12 @@ export function WholesaleOrdersPipelineView() {
       window.dispatchEvent(new Event("settlements_updated"));
       return updated;
     });
-    apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "dispatch", order_no: ordRef?.orderNo }).catch(() => {});
+    apiClient
+      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "dispatch", order_no: ordRef?.orderNo })
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.detail || "Failed to move order to Dispatch on server");
+        window.dispatchEvent(new Event("crm_order_placed"));
+      });
     setViewingOrder(null);
   };
 
@@ -1660,7 +1667,12 @@ export function WholesaleOrdersPipelineView() {
       window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
-    apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "delivery", order_no: ordRef?.orderNo }).catch(() => {});
+    apiClient
+      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "delivery", order_no: ordRef?.orderNo })
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.detail || "Failed to move order to Delivery on server");
+        window.dispatchEvent(new Event("crm_order_placed"));
+      });
     setViewingOrder(null);
   };
 
@@ -1721,7 +1733,10 @@ export function WholesaleOrdersPipelineView() {
         order_no: targetOrder?.orderNo,
         vehicle_no: assignedVehicle,
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.detail || "Failed to mark order delivered on server");
+        window.dispatchEvent(new Event("crm_order_placed"));
+      });
     setViewingOrder(null);
   };
 
@@ -1747,7 +1762,12 @@ export function WholesaleOrdersPipelineView() {
       return updated;
     });
     const ordRef = orders.find((o) => o.id === orderId);
-    apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "cancelled", order_no: ordRef?.orderNo, cancel_reason: reason }).catch(() => {});
+    apiClient
+      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "cancelled", order_no: ordRef?.orderNo, cancel_reason: reason })
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.detail || "Failed to cancel order on server");
+        window.dispatchEvent(new Event("crm_order_placed"));
+      });
   };
 
   // Summary Matrix for "5) Orders Report" - filtered strictly by applied date range

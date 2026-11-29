@@ -17,9 +17,7 @@ import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
 import { FireworksOverlay } from "@/features/crm/components/FireworksOverlay";
-import realCustomersData from "@/data/realCustomers.json";
 import realProductsData from "@/data/realProducts.json";
-import realCustomerOrders from "@/data/realCustomerOrders.json";
 
 export interface CustomerOption {
   id: string;
@@ -142,25 +140,65 @@ export function PlaceOrderWholesaleView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBeat, setSelectedBeat] = useState<string | null>(null);
 
-  const [customersList, setCustomersList] = useState<CustomerOption[]>(
-    () => realCustomersData as CustomerOption[]
-  );
+  const [customersList, setCustomersList] = useState<CustomerOption[]>([]);
+
+  useEffect(() => {
+    apiClient
+      .get("/api/v1/admin/customers")
+      .then((res) => {
+        if (Array.isArray(res.data)) {
+          setCustomersList(
+            res.data.map((c: any) => ({
+              id: String(c.id),
+              name: c.display_name || c.name || "Customer",
+              shop: c.company_name || c.display_name || "Retail Store",
+              village: c.village || "Bijapur",
+              phone: c.phone || "",
+              route: c.route || "Bijapur",
+              status: c.is_active === false ? "Inactive" : "Active",
+            }))
+          );
+        }
+      })
+      .catch(() => toast.error("Failed to load customers from server"));
+  }, []);
 
   // Active Customer selected to place order for
   const [activeCustomerForOrder, setActiveCustomerForOrder] = useState<CustomerOption | null>(null);
 
-  // Customer Orders State (for ORDER HISTORY and OPEN ORDER) — loads persisted Admin/POS orders + baseline dataset
-  const [allOrders, setAllOrders] = useState<CustomerOrderRecord[]>(() => {
-    let saved: CustomerOrderRecord[] = [];
-    try {
-      const raw = localStorage.getItem("pos_wholesale_placed_orders");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) saved = parsed;
-      }
-    } catch {}
-    return [...saved, ...(realCustomerOrders as CustomerOrderRecord[])];
-  });
+  // Customer Orders State (for ORDER HISTORY and OPEN ORDER) — loads from Railway PostgreSQL
+  const [allOrders, setAllOrders] = useState<CustomerOrderRecord[]>([]);
+  useEffect(() => {
+    apiClient
+      .get("/api/v1/admin/crm/orders")
+      .then((res) => {
+        if (Array.isArray(res.data)) {
+          setAllOrders(
+            res.data.map((o: any) => ({
+              id: String(o.id),
+              orderNo: o.order_number || "",
+              customerId: String(o.customer_id || ""),
+              date: o.order_date || "",
+              at: o.order_placed || o.order_date || "",
+              status: (o.status || "placed").toLowerCase(),
+              createdBy: o.created_by || "Staff",
+              remarks: o.delivery_notes || "",
+              items: Array.isArray(o.items)
+                ? o.items.map((it: any) => ({
+                    skuId: String(it.variant_id || it.sku || ""),
+                    name: it.product_name || "Item",
+                    qty: Number(it.quantity) || 1,
+                    price: Number(it.unit_price) || 0,
+                    total: Number(it.total_amount) || 0,
+                  }))
+                : [],
+              total: Number(o.total_amount) || 0,
+            }))
+          );
+        }
+      })
+      .catch(() => { /* silent on initial */ });
+  }, []);
 
   // Live stock map from Railway PostgreSQL
   const [liveStockByName, setLiveStockByName] = useState<Record<string, number>>({});
@@ -448,31 +486,43 @@ export function PlaceOrderWholesaleView() {
     setActiveCustomerForOrder(null);
   };
 
-  const handleSaveCustomer = (e: React.FormEvent) => {
+  const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPhone.trim()) {
       toast.error("Mobile number is required");
       return;
     }
-    const newCust: CustomerOption = {
-      id: String(Date.now()),
-      name: newName.trim() || "Retail Store",
-      shop: newShop.trim() || newName.trim() || "Kirana Store",
-      village: newVillage.trim() || "Bijapur",
-      phone: newPhone.trim(),
-      route: newRoute,
-      status: "Active",
-    };
-    setCustomersList((prev) => [newCust, ...prev]);
-    toast.success("Customer Registered Successfully!", {
-      description: `${newCust.shop} (${newCust.village}) registered on ${newCust.route} route.`,
-    });
-    setShowAddCustomerModal(false);
-    setActiveCustomerForOrder(newCust);
-    setNewName("");
-    setNewShop("");
-    setNewVillage("");
-    setNewPhone("");
+    try {
+      const res = await apiClient.post("/api/v1/admin/customers", {
+        display_name: newName.trim() || "Retail Store",
+        company_name: newShop.trim() || newName.trim() || "Kirana Store",
+        phone: newPhone.trim(),
+        village: newVillage.trim() || "Bijapur",
+        route: newRoute,
+      });
+      const created = res.data;
+      const newCust: CustomerOption = {
+        id: String(created?.id || created?.customer_id || Date.now()),
+        name: newName.trim() || "Retail Store",
+        shop: newShop.trim() || newName.trim() || "Kirana Store",
+        village: newVillage.trim() || "Bijapur",
+        phone: newPhone.trim(),
+        route: newRoute,
+        status: "Active",
+      };
+      setCustomersList((prev) => [newCust, ...prev]);
+      toast.success("Customer Registered Successfully!", {
+        description: `${newCust.shop} (${newCust.village}) registered on ${newCust.route} route.`,
+      });
+      setShowAddCustomerModal(false);
+      setActiveCustomerForOrder(newCust);
+      setNewName("");
+      setNewShop("");
+      setNewVillage("");
+      setNewPhone("");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to register customer on server");
+    }
   };
 
   // Filtered Products for All Items view
