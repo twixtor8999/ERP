@@ -1139,6 +1139,7 @@ export function WholesaleOrdersPipelineView() {
   const [deliveryUtrNumber, setDeliveryUtrNumber] = useState("");
   const [deliverySlipDataUrl, setDeliverySlipDataUrl] = useState("");
   const [deliverySlipName, setDeliverySlipName] = useState("");
+  const [fullReturnRemarks, setFullReturnRemarks] = useState("");
 
   // Reset per-order delivery form state whenever switching viewed orders
   useEffect(() => {
@@ -1146,6 +1147,7 @@ export function WholesaleOrdersPipelineView() {
     setDeliveryPaymentType("QR");
     setDeliveryQrAmount("");
     setQrBoxFocused(false);
+    setFullReturnRemarks("");
     setDeliveryUtrNumber(viewingOrder?.utrNumber || "");
     setDeliverySlipDataUrl(viewingOrder?.screenshotUrl || "");
     setDeliverySlipName(viewingOrder?.screenshotUrl ? "Uploaded slip" : "");
@@ -2032,17 +2034,17 @@ export function WholesaleOrdersPipelineView() {
     };
 
     const handleFullReturn = () => {
-      const assignedVehicle = (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)")
-        ? selectedVehicle
-        : (viewingOrder.vehicleNo || "");
-      if (!assignedVehicle || assignedVehicle === "Select Vehicle No" || assignedVehicle === "Select vehicle") {
-        toast.error("Please select vehicle number");
+      if (!fullReturnRemarks.trim()) {
+        toast.error("Please enter remarks before completing full return.");
         return;
       }
 
+      const assignedVehicle = viewingOrder.vehicleNo || (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)" ? selectedVehicle : "") || "Unassigned";
+
+      const returnReason = fullReturnRemarks.trim();
       const full: Record<number, { qty: number; reason: string }> = {};
       const returnedItems = viewingOrder.items.map((it, idx) => {
-        const reason = itemReturns[idx]?.reason || "Customer Returned (Full Return)";
+        const reason = returnReason;
         full[idx] = { qty: it.qty, reason };
         const rate = (it as any).rate ?? it.price;
         return {
@@ -2071,6 +2073,8 @@ export function WholesaleOrdersPipelineView() {
               balance: 0,
               deliveredAt: timestampStr,
               returnAmount: fullReturnAmount,
+              returnReason,
+              deliveryFailureReason: returnReason,
               returnedItems,
               paymentMode: "Cash" as const,
               cashPaid: 0,
@@ -2094,6 +2098,8 @@ export function WholesaleOrdersPipelineView() {
           qr_paid: 0,
           return_amount: fullReturnAmount,
           returned_items: returnedItems.map((it) => ({ name: it.name, qty: it.qty, reason: it.reason })),
+          notes: returnReason,
+          delivery_failure_reason: returnReason,
         })
         .then(() => {
           window.dispatchEvent(new Event("inventory_updated"));
@@ -2109,14 +2115,7 @@ export function WholesaleOrdersPipelineView() {
     };
 
     const handleCompleteDelivery = () => {
-      const assignedVehicle = (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)")
-        ? selectedVehicle
-        : (viewingOrder.vehicleNo || "");
-
-      if (!assignedVehicle || assignedVehicle === "Select Vehicle No") {
-        toast.error("Please select a Vehicle No before marking delivered.");
-        return;
-      }
+      const assignedVehicle = viewingOrder.vehicleNo || (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)" ? selectedVehicle : "") || "Unassigned";
 
       const hasMissingReason = viewingOrder.items.some((_, idx) => {
         const r = itemReturns[idx];
@@ -2333,22 +2332,6 @@ export function WholesaleOrdersPipelineView() {
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Payment</h4>
           <div className="flex flex-wrap items-center gap-4 text-xs">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-slate-600">Vehicle:</span>
-              <select
-                value={selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)" ? selectedVehicle : (viewingOrder.vehicleNo || "")}
-                onChange={(e) => setSelectedVehicle(e.target.value)}
-                className="px-2.5 py-1 border border-slate-300 rounded-md bg-white font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-              >
-                <option value="">Vehicle No</option>
-                {availableVehicleOptions.map((veh) => (
-                  <option key={veh} value={veh}>
-                    {veh}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2">
               <span className="font-semibold text-slate-600">Payment Type:</span>
               <select
                 value={deliveryPaymentType}
@@ -2483,14 +2466,22 @@ export function WholesaleOrdersPipelineView() {
 
         {/* Bottom Actions Row matching Image 2 */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          {/* Full Return on the left */}
-          <div>
+          {/* Full Return on the left with required remarks input */}
+          <div className="flex items-center gap-2 flex-wrap">
             <button
+              type="button"
               onClick={handleFullReturn}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-rose-300 text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-rose-300 text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors shrink-0"
             >
               <span>↶ Full Return</span>
             </button>
+            <input
+              type="text"
+              placeholder="Return remarks (required for return) *"
+              value={fullReturnRemarks}
+              onChange={(e) => setFullReturnRemarks(e.target.value)}
+              className="px-2.5 py-1.5 text-xs border border-rose-300 rounded-md bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-rose-500 w-64 md:w-80 shadow-2xs"
+            />
           </div>
 
           {/* Close, Duplicate Print, Mark delivered on the right */}
