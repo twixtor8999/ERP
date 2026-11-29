@@ -845,7 +845,7 @@ export function WholesaleOrdersPipelineView() {
             else if (existing && (existing.stage === "completed" || existing.stage === "return" || existing.stage === "cancelled")) stage = existing.stage;
             else if (sUpper === "OUT_FOR_DELIVERY") stage = "delivery";
             else if (sUpper === "DISPATCHED") stage = "dispatch";
-            else if (sUpper === "INVOICED" || sUpper === "INVOICE") stage = "invoice";
+            else if (sUpper === "INVOICED" || sUpper === "INVOICE" || sUpper === "PACKED") stage = "invoice";
             else if (existing) stage = existing.stage;
             else stage = "packing";
 

@@ -327,7 +327,7 @@ export function BusinessDashboardView() {
           if (sUpper === "DELIVERED") stage = "completed";
           else if (sUpper === "OUT_FOR_DELIVERY") stage = "delivery";
           else if (sUpper === "DISPATCHED") stage = "dispatch";
-          else if (sUpper === "INVOICED" || sUpper === "INVOICE") stage = "invoice";
+          else if (sUpper === "INVOICED" || sUpper === "INVOICE" || sUpper === "PACKED") stage = "invoice";
           else if (sUpper === "CANCELLED") stage = "cancelled";
 
           merged.push({
