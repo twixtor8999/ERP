@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -100,14 +101,53 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(selectedSkuName);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; showAbove: boolean }>({
+    top: 0,
+    left: 0,
+    width: 0,
+    showAbove: false,
+  });
 
   useEffect(() => {
     setQuery(selectedSkuName);
   }, [selectedSkuName]);
 
+  const updatePosition = () => {
+    if (!wrapperRef.current) return;
+    const rect = wrapperRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const showAbove = spaceBelow < 240 && rect.top > 240;
+
+    setCoords({
+      top: showAbove ? rect.top - 4 : rect.bottom + 4,
+      left: rect.left,
+      width: Math.max(rect.width, 320),
+      showAbove,
+    });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const onScrollOrResize = () => updatePosition();
+    window.addEventListener("scroll", onScrollOrResize, true);
+    window.addEventListener("resize", onScrollOrResize);
+    return () => {
+      window.removeEventListener("scroll", onScrollOrResize, true);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [open]);
+
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(target) &&
+        dropdownRef.current &&
+        !dropdownRef.current.contains(target)
+      ) {
         setOpen(false);
         setQuery(selectedSkuName);
       }
@@ -132,38 +172,71 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
           type="text"
           value={query}
           placeholder="Search item name..."
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            updatePosition();
+            setOpen(true);
+          }}
           onChange={(e) => {
             setQuery(e.target.value);
+            updatePosition();
             setOpen(true);
           }}
           className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 font-medium"
         />
       </div>
-      {open && (
-        <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl z-50 max-h-56 overflow-y-auto divide-y divide-slate-50">
-          {filtered.length === 0 ? (
-            <div className="px-3 py-2.5 text-xs text-slate-400 text-center">No matching SKUs</div>
-          ) : (
-            filtered.map((s) => (
-              <button
-                key={s.variantId}
-                type="button"
-                onClick={() => {
-                  onSelect(s);
-                  setQuery(s.name);
-                  setOpen(false);
-                }}
-                className={`w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 transition-colors cursor-pointer ${
-                  s.name === selectedSkuName ? "bg-blue-600 text-white hover:bg-blue-600 font-semibold" : "text-slate-700"
-                }`}
-              >
-                <div className="truncate">{s.name}</div>
-              </button>
-            ))
-          )}
-        </div>
-      )}
+
+      {open &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            style={{
+              position: "fixed",
+              top: coords.showAbove ? undefined : `${coords.top}px`,
+              bottom: coords.showAbove ? `${window.innerHeight - coords.top}px` : undefined,
+              left: `${coords.left}px`,
+              width: `${coords.width}px`,
+              zIndex: 999999,
+            }}
+            className="bg-white border border-slate-200 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.18)] max-h-64 overflow-y-auto divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100"
+          >
+            {filtered.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-slate-400 text-center font-medium">No matching SKUs found</div>
+            ) : (
+              filtered.map((s) => {
+                const isSelected = s.name === selectedSkuName;
+                return (
+                  <button
+                    key={s.variantId}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onSelect(s);
+                      setQuery(s.name);
+                      setOpen(false);
+                    }}
+                    className={`w-full text-left px-3.5 py-2 text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                      isSelected
+                        ? "bg-blue-600 text-white font-semibold"
+                        : "text-slate-800 hover:bg-blue-50"
+                    }`}
+                  >
+                    <div className="truncate font-medium">{s.name}</div>
+                    {s.defaultCost > 0 && (
+                      <span
+                        className={`text-[10px] shrink-0 font-mono ${
+                          isSelected ? "text-blue-100" : "text-slate-400"
+                        }`}
+                      >
+                        ₹{s.defaultCost}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
