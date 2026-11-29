@@ -754,33 +754,21 @@ export function WholesaleNewPurchaseView() {
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-[#1e5ad7] text-white font-semibold">
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Sl No</th>
+                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-12">Sl No</th>
                         <th className="py-2.5 px-3 min-w-[220px] whitespace-nowrap">SKU Name</th>
                         <th className="py-2.5 px-2.5 text-center whitespace-nowrap">GRN Qty</th>
                         <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Rate (excl. GST)</th>
-                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Taxable Value</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">GST Rate</th>
-                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">CGST</th>
-                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">SGST</th>
-                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                          <div>Net Amount</div>
-                          <div className="text-[10px] font-normal text-blue-100">Qty × (Rate+CGST+SGST)</div>
-                        </th>
+                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">GST %</th>
                         <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
                           <div>GRN Price</div>
                           <div className="text-[10px] font-normal text-blue-100">Rate+CGST+SGST</div>
                         </th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Expiry Date</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">
-                          <div>Unloading Charges</div>
-                          <div className="text-[10px] font-normal text-blue-100">₹ per unit</div>
-                        </th>
+                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Selling Rate (incl. GST)</th>
                         <th className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                          <div>Landing Cost</div>
-                          <div className="text-[10px] font-normal text-blue-100">GRN Price + Unloading</div>
+                          <div>Line Total</div>
+                          <div className="text-[10px] font-normal text-blue-100">Qty × GRN Price</div>
                         </th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Selling rate (incl. GST)</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap"></th>
+                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-16"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
@@ -816,9 +804,6 @@ export function WholesaleNewPurchaseView() {
                                 className="w-24 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
                               />
                             </td>
-                            <td className="py-2 px-2.5 text-right font-mono text-slate-800 whitespace-nowrap">
-                              {m.taxableValue.toFixed(2)}
-                            </td>
                             <td className="py-2 px-2.5 text-center">
                               <select
                                 value={l.gstPercent}
@@ -833,37 +818,7 @@ export function WholesaleNewPurchaseView() {
                               </select>
                             </td>
                             <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
-                              {m.cgst.toFixed(2)}
-                            </td>
-                            <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
-                              {m.sgst.toFixed(2)}
-                            </td>
-                            <td className="py-2 px-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                              {m.netAmount.toFixed(2)}
-                            </td>
-                            <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
                               {m.grnPriceInclGst.toFixed(2)}
-                            </td>
-                            <td className="py-2 px-2.5 text-center">
-                              <input
-                                type="date"
-                                value={l.expiryDate}
-                                onChange={(e) => handleLineChange(idx, "expiryDate", e.target.value)}
-                                className="px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
-                              />
-                            </td>
-                            <td className="py-2 px-2.5 text-center">
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                value={l.unloadingPerUnit}
-                                onChange={(e) => handleLineChange(idx, "unloadingPerUnit", e.target.value)}
-                                className="w-20 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
-                              />
-                            </td>
-                            <td className="py-2 px-2.5 text-right font-mono font-semibold text-slate-800 whitespace-nowrap">
-                              {m.landingCost.toFixed(2)}
                             </td>
                             <td className="py-2 px-2.5 text-center">
                               <input
@@ -874,6 +829,9 @@ export function WholesaleNewPurchaseView() {
                                 onChange={(e) => handleLineChange(idx, "sellingRate", e.target.value)}
                                 className="w-24 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono"
                               />
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                              {m.netAmount.toFixed(2)}
                             </td>
                             <td className="py-2 px-2.5 text-center">
                               <button
