@@ -925,8 +925,12 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
+                          placeholder="0.00"
                           value={cashAmount}
                           onChange={(e) => setCashAmount(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                          }}
                           className="font-mono text-xs h-7 px-1.5"
                         />
                       </div>
@@ -935,8 +939,12 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
+                          placeholder="0.00"
                           value={upiAmount}
                           onChange={(e) => setUpiAmount(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                          }}
                           className="font-mono text-xs h-7 px-1.5"
                         />
                       </div>
@@ -945,8 +953,12 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
+                          placeholder="0.00"
                           value={cardAmount}
                           onChange={(e) => setCardAmount(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                          }}
                           className="font-mono text-xs h-7 px-1.5"
                         />
                       </div>
@@ -955,8 +967,12 @@ export function PosBillingPage() {
                         <Input
                           type="number"
                           step="0.01"
+                          placeholder="0.00"
                           value={khataAmount}
                           onChange={(e) => setKhataAmount(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                          }}
                           className="font-mono text-xs h-7 px-1.5 border-rose-300"
                         />
                       </div>
@@ -1144,10 +1160,14 @@ export function PosBillingPage() {
                           <Input
                             type="number"
                             min="0"
+                            placeholder="0"
                             value={count === 0 ? "" : count}
                             onChange={(e) => {
                               const qty = Math.max(0, parseInt(e.target.value) || 0);
                               setDenominations((prev) => ({ ...prev, [denom]: qty }));
+                            }}
+                            onKeyDown={(e) => {
+                              if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
                             }}
                             className="h-7 text-xs font-mono font-bold text-center bg-slate-50"
                           />
@@ -1168,8 +1188,12 @@ export function PosBillingPage() {
                     id={countedCashId}
                     type="number"
                     step="0.01"
+                    placeholder="0.00"
                     value={closingCashInput}
                     onChange={(e) => setClosingCashInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                    }}
                     className="font-mono text-lg font-bold"
                     autoFocus
                   />

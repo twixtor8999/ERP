@@ -454,8 +454,12 @@ export function CustomersCrmPage() {
                   type="number"
                   step="0.01"
                   required
+                  placeholder="0.00"
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="font-mono text-base font-bold"
                   autoFocus
                 />

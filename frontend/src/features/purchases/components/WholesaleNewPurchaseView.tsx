@@ -912,8 +912,12 @@ export function WholesaleNewPurchaseView() {
                                 type="number"
                                 min="1"
                                 step="any"
+                                placeholder="0"
                                 value={l.qty}
                                 onChange={(e) => handleLineChange(idx, "qty", e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                                }}
                                 className="w-16 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
@@ -922,8 +926,12 @@ export function WholesaleNewPurchaseView() {
                                 type="number"
                                 min="0"
                                 step="0.01"
+                                placeholder="0.00"
                                 value={l.rateExclGst}
                                 onChange={(e) => handleLineChange(idx, "rateExclGst", e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                                }}
                                 className="w-20 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
@@ -968,8 +976,12 @@ export function WholesaleNewPurchaseView() {
                                 type="number"
                                 min="0"
                                 step="0.01"
+                                placeholder="0.00"
                                 value={l.unloadingPerUnit}
                                 onChange={(e) => handleLineChange(idx, "unloadingPerUnit", e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                                }}
                                 className="w-16 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
@@ -981,8 +993,12 @@ export function WholesaleNewPurchaseView() {
                                 type="number"
                                 min="0"
                                 step="0.01"
+                                placeholder="0.00"
                                 value={l.sellingRate}
                                 onChange={(e) => handleLineChange(idx, "sellingRate", e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                                }}
                                 className="w-20 px-2 py-1.5 text-xs border border-slate-300 rounded-md font-mono text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
                               />
                             </td>
@@ -1056,8 +1072,12 @@ export function WholesaleNewPurchaseView() {
                       type="number"
                       min="0"
                       step="0.01"
+                      placeholder="0.00"
                       value={transportationCharges}
                       onChange={(e) => setTransportationCharges(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                      }}
                       className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
                     />
                   </div>
@@ -1067,8 +1087,12 @@ export function WholesaleNewPurchaseView() {
                       type="number"
                       min="0"
                       step="0.01"
+                      placeholder="0.00"
                       value={manualRoundUp}
                       onChange={(e) => setManualRoundUp(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                      }}
                       className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
                     />
                   </div>

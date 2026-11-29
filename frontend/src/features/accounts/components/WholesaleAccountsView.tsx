@@ -1501,8 +1501,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={entryAmt}
                   onChange={(e) => setEntryAmt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                   required
                 />
@@ -1601,8 +1606,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                 />
               </div>
@@ -1653,8 +1663,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                 />
               </div>
@@ -1695,8 +1710,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                 />
               </div>
@@ -1748,8 +1768,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                 />
               </div>
@@ -1800,8 +1825,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Valuation ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                 />
               </div>
@@ -1849,8 +1879,13 @@ export function WholesaleAccountsView() {
                 <label className="font-bold text-slate-700 block mb-1">Amount ₹</label>
                 <input
                   type="number"
+                  step="0.01"
+                  placeholder="0.00"
                   value={modalAmount}
                   onChange={(e) => setModalAmount(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg p-2 font-mono font-bold text-sm"
                 />
               </div>

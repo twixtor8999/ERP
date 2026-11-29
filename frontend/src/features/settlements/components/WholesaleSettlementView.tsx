@@ -1163,6 +1163,7 @@ export function WholesaleSettlementView() {
                     <input
                       type="number"
                       min="0"
+                      placeholder="0"
                       value={count || ""}
                       onChange={(e) =>
                         setNoteCounts((prev) => ({
@@ -1170,6 +1171,9 @@ export function WholesaleSettlementView() {
                           [note]: Math.max(0, parseInt(e.target.value) || 0),
                         }))
                       }
+                      onKeyDown={(e) => {
+                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                      }}
                       className="w-28 text-center font-mono font-bold border border-slate-300 rounded-md py-1.5 bg-white focus:outline-none focus:border-blue-500 text-xs"
                     />
                     <span className="w-28 text-right font-mono font-bold text-slate-900">
@@ -1193,8 +1197,13 @@ export function WholesaleSettlementView() {
                 <input
                   type="number"
                   min="0"
+                  step="0.01"
+                  placeholder="0.00"
                   value={denomQR || ""}
                   onChange={(e) => setDenomQR(Math.max(0, parseFloat(e.target.value) || 0))}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-slate-900 bg-white focus:outline-none focus:border-blue-500"
                 />
               </div>
@@ -1203,8 +1212,13 @@ export function WholesaleSettlementView() {
                 <input
                   type="number"
                   min="0"
+                  step="0.01"
+                  placeholder="0.00"
                   value={denomBank || ""}
                   onChange={(e) => setDenomBank(Math.max(0, parseFloat(e.target.value) || 0))}
+                  onKeyDown={(e) => {
+                    if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                  }}
                   className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-slate-900 bg-white focus:outline-none focus:border-blue-500"
                 />
               </div>

@@ -248,6 +248,9 @@ export function WholesaleCreateNewSkuView() {
                 placeholder="Enter GRN price"
                 value={cost}
                 onChange={(e) => setCost(e.target.value)}
+                onKeyDown={(e) => {
+                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                }}
                 className="w-full border border-slate-300 rounded px-3 py-2 text-xs text-slate-800 focus:ring-1 focus:ring-blue-500 font-medium"
               />
             </div>
@@ -262,6 +265,9 @@ export function WholesaleCreateNewSkuView() {
                 placeholder="Enter selling rate"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
+                onKeyDown={(e) => {
+                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                }}
                 className="w-full border border-slate-300 rounded px-3 py-2 text-xs text-slate-800 focus:ring-1 focus:ring-blue-500 font-bold"
               />
             </div>
@@ -278,6 +284,9 @@ export function WholesaleCreateNewSkuView() {
               placeholder="Enter MRP"
               value={mrp}
               onChange={(e) => setMrp(e.target.value)}
+              onKeyDown={(e) => {
+                if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+              }}
               className="w-full border border-slate-300 rounded px-3 py-2 text-xs text-slate-800 focus:ring-1 focus:ring-blue-500"
             />
           </div>
@@ -289,8 +298,12 @@ export function WholesaleCreateNewSkuView() {
               <input
                 type="number"
                 min="0"
+                placeholder="0"
                 value={stock}
                 onChange={(e) => setStock(e.target.value)}
+                onKeyDown={(e) => {
+                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                }}
                 className="w-full border border-slate-300 rounded px-3 py-2 text-xs text-slate-800 focus:ring-1 focus:ring-blue-500"
               />
             </div>
@@ -299,8 +312,12 @@ export function WholesaleCreateNewSkuView() {
               <input
                 type="number"
                 min="0"
+                placeholder="0"
                 value={min}
                 onChange={(e) => setMin(e.target.value)}
+                onKeyDown={(e) => {
+                  if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                }}
                 className="w-full border border-slate-300 rounded px-3 py-2 text-xs text-slate-800 focus:ring-1 focus:ring-blue-500"
               />
             </div>
