@@ -21,11 +21,13 @@ export function PnlPage() {
     ['pl', 'plo', 'plc', 'plv'].includes(tabParam) ? tabParam : 'pl'
   );
 
-  // Dynamic date range state defaulting to live IST date
-  const todayIst = getIstDateString(); // e.g. "2026-11-26"
-  const [fromDate, setFromDate] = useState(todayIst);
+  // Dynamic date range state defaulting to Month-to-Date for comprehensive P&L visibility
+  const todayIst = getIstDateString(); // e.g. "2026-11-29"
+  const parts = todayIst.split('-').map(Number);
+  const monthStartIst = `${parts[0] || 2026}-${String(parts[1] || 11).padStart(2, '0')}-01`;
+  const [fromDate, setFromDate] = useState(monthStartIst);
   const [toDate, setToDate] = useState(todayIst);
-  const [selectedPeriod, setSelectedPeriod] = useState<string>('today');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>('this_month');
   const [pnlSyncTick, setPnlSyncTick] = useState(0);
 
   useEffect(() => {

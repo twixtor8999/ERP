@@ -8,6 +8,7 @@ import {
   VehicleProfitRow,
 } from '../types';
 import {
+  PNL_ORDERS,
   PNL_SKUS,
   PNL_VEHICLES,
   PNL_TRIPS,
@@ -83,10 +84,10 @@ function normalizeDateStr(d: string): string {
   return d;
 }
 
-// Get all orders from live CRM orders (no static mock order injection)
+// Get all orders by combining PNL_ORDERS with live CRM orders
 export function getAllMergedPnlOrders(): PnlOrder[] {
-  const merged: PnlOrder[] = [];
-  const existingOrderNos = new Set<string>();
+  const merged: PnlOrder[] = [...PNL_ORDERS];
+  const existingOrderNos = new Set<string>(merged.map((o) => (o.no || '').toLowerCase()));
 
   try {
     const liveCrmOrders = getAllCrmOrders();
@@ -696,7 +697,15 @@ export function computeVehicleWiseProfit(
 
   const vehiclesSource =
     live?.vehicles && live.vehicles.length > 0
-      ? live.vehicles.map((v) => ({ id: v.id, no: v.no, dr: v.dr || 'Driver' }))
+      ? live.vehicles.map((v) => {
+          const vNo = normVeh(v.no);
+          const known = PNL_VEHICLES.find((pv) => normVeh(pv.no) === vNo);
+          return {
+            id: v.id,
+            no: v.no,
+            dr: v.dr || (v as any).driver || (v as any).own || known?.dr || 'Driver',
+          };
+        })
       : PNL_VEHICLES;
 
   const liveTrips = live?.trips || [];
@@ -744,7 +753,9 @@ export function computeVehicleWiseProfit(
         (tripOrderIds.has(String(o.id)) ||
           tripOrderNos.has(String(o.no || '').trim().toUpperCase()) ||
           normVeh(o.veh) === vNoNorm ||
-          String(o.veh) === String(v.id)) &&
+          String(o.veh) === String(v.id) ||
+          normVeh(o.vehNo) === vNoNorm ||
+          normVeh((o as any).vehicleNo) === vNoNorm) &&
         isOrderDelivered(o) &&
         inRange(getDeliveryDay(o))
     );
