@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Search, Plus, Trash2, ChevronDown, Loader2, AlertCircle, RefreshCw, ExternalLink } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Search, Plus, Trash2, ChevronDown, Loader2, AlertCircle, RefreshCw, X, Sparkles, Package } from 'lucide-react';
 import { StockSplitRecord, SplitSkuOption } from '../types';
 import { getStoredSkus } from '@/features/inventory/data/mockInventory';
 import { computeLiveRealtimeSkus } from '@/features/inventory/utils/liveInventory';
@@ -62,6 +62,7 @@ interface SearchableItemDropdownProps {
   onChange: (id: string) => void;
   placeholder: string;
   suggestedIds?: Set<string>;
+  onOpenFullPicker?: () => void;
 }
 
 const SearchableItemDropdown: React.FC<SearchableItemDropdownProps> = ({
@@ -70,8 +71,8 @@ const SearchableItemDropdown: React.FC<SearchableItemDropdownProps> = ({
   onChange,
   placeholder,
   suggestedIds,
+  onOpenFullPicker,
 }) => {
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -128,27 +129,37 @@ const SearchableItemDropdown: React.FC<SearchableItemDropdownProps> = ({
               />
             </div>
             <div className="flex items-center justify-between text-[11px] px-1 text-slate-500 font-medium">
-              <span>Connected to SKU List ({options.length} items)</span>
-              <button
-                type="button"
-                onClick={() => navigate('/products?tab=create')}
-                className="text-blue-600 hover:text-blue-800 font-bold hover:underline"
-              >
-                + Create SKU
-              </button>
+              <span>SKU Catalog ({options.length} items)</span>
+              {onOpenFullPicker && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenFullPicker();
+                  }}
+                  className="text-blue-600 hover:text-blue-800 font-bold hover:underline cursor-pointer"
+                >
+                  Browse Full SKU List ↗
+                </button>
+              )}
             </div>
           </div>
           <div className="max-h-60 overflow-y-auto divide-y divide-slate-50">
             {filtered.length === 0 ? (
               <div className="p-4 text-center space-y-2">
                 <div className="text-xs text-slate-400">No matching SKU found in catalog</div>
-                <button
-                  type="button"
-                  onClick={() => navigate('/products?tab=create')}
-                  className="px-3 py-1 bg-blue-600 text-white text-xs font-semibold rounded hover:bg-blue-700 transition"
-                >
-                  + Create New SKU in Catalog
-                </button>
+                {onOpenFullPicker && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenFullPicker();
+                    }}
+                    className="px-3 py-1 bg-[#0d1b4c] text-white text-xs font-semibold rounded hover:bg-[#1a2d6d] transition cursor-pointer"
+                  >
+                    Browse All SKUs in Catalog
+                  </button>
+                )}
               </div>
             ) : (
               filtered.map((s) => {
@@ -198,6 +209,258 @@ const SearchableItemDropdown: React.FC<SearchableItemDropdownProps> = ({
   );
 };
 
+interface SkuListPickerModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  options: SplitSkuOption[];
+  parentSku?: SplitSkuOption;
+  suggestedIds: Set<string>;
+  onSelect: (sku: SplitSkuOption) => void;
+}
+
+const SkuListPickerModal: React.FC<SkuListPickerModalProps> = ({
+  isOpen,
+  onClose,
+  options,
+  parentSku,
+  suggestedIds,
+  onSelect,
+}) => {
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSearch('');
+      setSelectedCategory('All');
+      setTimeout(() => searchInputRef.current?.focus(), 50);
+    }
+  }, [isOpen]);
+
+  const categories = useMemo(() => {
+    const cats = new Set<string>();
+    options.forEach((o) => {
+      if (o.category) cats.add(o.category);
+    });
+    return ['All', ...Array.from(cats).sort()];
+  }, [options]);
+
+  const filteredOptions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return options.filter((s) => {
+      if (parentSku && String(s.id) === String(parentSku.id)) return false;
+      if (selectedCategory !== 'All' && s.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.skuNo.toLowerCase().includes(q) ||
+        (s.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [options, search, selectedCategory, parentSku]);
+
+  const suggestedList = useMemo(() => {
+    return filteredOptions.filter((s) => suggestedIds.has(String(s.id)));
+  }, [filteredOptions, suggestedIds]);
+
+  const allOtherList = useMemo(() => {
+    return filteredOptions.filter((s) => !suggestedIds.has(String(s.id)));
+  }, [filteredOptions, suggestedIds]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+      <div
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-2xl w-full flex flex-col max-h-[85vh] overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
+          <div>
+            <div className="flex items-center gap-2">
+              <Package className="w-5 h-5 text-blue-600" />
+              <h3 className="text-base font-bold text-slate-900">Select Item from SKU List</h3>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Connect existing catalog SKU into split conversion {parentSku ? `for ${parentSku.name}` : ''}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Search & Category Filter */}
+        <div className="p-4 border-b border-slate-100 space-y-3 bg-white">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              placeholder="Search by SKU name, barcode/code or category..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white placeholder-slate-400 font-medium"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Category Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs scrollbar-thin">
+            {categories.slice(0, 10).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
+                  selectedCategory === cat
+                    ? 'bg-[#0d1b4c] text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Scrollable SKU Items List */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4 divide-y divide-slate-100">
+          {filteredOptions.length === 0 ? (
+            <div className="py-12 text-center space-y-2">
+              <Package className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-xs font-semibold text-slate-600">No matching SKU found in catalog</p>
+              <p className="text-[11px] text-slate-400">Try adjusting your search query or category filter</p>
+            </div>
+          ) : (
+            <>
+              {/* Suggested Variations Section */}
+              {suggestedList.length > 0 && (
+                <div className="space-y-2 pb-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Suggested Variations / Matching Pack Sizes</span>
+                    <span className="text-[10px] font-semibold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full ml-1">
+                      {suggestedList.length} matching
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    {suggestedList.map((sku) => (
+                      <div
+                        key={sku.id}
+                        onClick={() => onSelect(sku)}
+                        className="p-3 bg-emerald-50/50 hover:bg-emerald-100/60 border border-emerald-200 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-all hover:shadow-xs group"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-900 group-hover:text-emerald-950 truncate">
+                              {sku.name}
+                            </span>
+                            <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded shrink-0">
+                              Variation
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
+                            <span>Code: <b>{sku.skuNo}</b></span>
+                            <span>•</span>
+                            <span>Category: {sku.category}</span>
+                            <span>•</span>
+                            <span>Stock: <b>{sku.stock}</b></span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <div className="text-right">
+                            <div className="text-xs font-bold text-slate-900 font-mono">₹{sku.price}</div>
+                            <div className="text-[10px] text-slate-500">Selling</div>
+                          </div>
+                          <button
+                            type="button"
+                            className="px-3 py-1.5 bg-emerald-600 group-hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-2xs transition"
+                          >
+                            + Select
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* All Other Catalog SKUs */}
+              <div className="space-y-2 pt-2">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                  <span>All Catalog Items ({allOtherList.length})</span>
+                  <span className="text-[11px] font-normal text-slate-400">Click to connect to split row</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {allOtherList.map((sku) => (
+                    <div
+                      key={sku.id}
+                      onClick={() => onSelect(sku)}
+                      className="p-3 bg-white hover:bg-blue-50/60 border border-slate-200 hover:border-blue-300 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-all hover:shadow-xs group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-slate-900 group-hover:text-blue-900 truncate">
+                          {sku.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
+                          <span>Code: <b>{sku.skuNo}</b></span>
+                          <span>•</span>
+                          <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded text-[10px]">{sku.category}</span>
+                          <span>•</span>
+                          <span>Stock: <b>{sku.stock}</b></span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <div className="text-xs font-bold text-slate-900 font-mono">₹{sku.price}</div>
+                          <div className="text-[10px] text-slate-500">Selling</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="px-3 py-1.5 bg-slate-100 group-hover:bg-[#0d1b4c] text-slate-700 group-hover:text-white text-xs font-bold rounded-lg transition"
+                        >
+                          + Select
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Modal Footer */}
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-between text-xs">
+          <span className="text-slate-500 font-medium">Total {filteredOptions.length} items available in SKU list</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold rounded-lg transition cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 function createSplitRow(idx: number): SplitItemRow {
   return {
     uid: `split-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -224,7 +487,6 @@ export const parsePackSize = (name: string): { baseQty: number; unit: string } =
 
 export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess }) => {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const urlSkuId = searchParams.get('skuId') || searchParams.get('id') || searchParams.get('parent');
 
   const user = useAuthStore((s) => s.user);
@@ -236,6 +498,8 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const [selectedParentId, setSelectedParentId] = useState<string>('');
   const [outQtyInput, setOutQtyInput] = useState<string>('');
   const [splitRows, setSplitRows] = useState<SplitItemRow[]>(() => [createSplitRow(0)]);
+  const [skuPickerOpen, setSkuPickerOpen] = useState(false);
+  const [pickerTargetRowUid, setPickerTargetRowUid] = useState<string | null>(null);
 
   const [shrinkageItemId, setShrinkageItemId] = useState<string>('');
   const [shrinkagePrice, setShrinkagePrice] = useState<string>('');
@@ -399,6 +663,63 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
 
   const handleRowChange = (uid: string, patch: Partial<SplitItemRow>) => {
     setSplitRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
+  };
+
+  const suggestedChildIds = useMemo(() => {
+    if (!parentSku) return new Set<string>();
+    const familyVariations = getMatchingChildVariations(parentSku, skuOptions);
+    return new Set(familyVariations.map((s) => String(s.id)));
+  }, [parentSku, skuOptions]);
+
+  const handleOpenSkuPicker = (rowUid?: string) => {
+    setPickerTargetRowUid(rowUid || null);
+    setSkuPickerOpen(true);
+  };
+
+  const handleSelectSkuFromPicker = (pickedSku: SplitSkuOption) => {
+    if (parentSku && String(pickedSku.id) === String(parentSku.id)) {
+      toast.error('Cannot select the same SKU being split.');
+      return;
+    }
+
+    let targetUid = pickerTargetRowUid;
+    if (!targetUid) {
+      const emptyRow = splitRows.find((r) => !r.childId);
+      if (emptyRow) {
+        targetUid = emptyRow.uid;
+      } else {
+        const newRow = createSplitRow(splitRows.length);
+        setSplitRows((prev) => [...prev, newRow]);
+        targetUid = newRow.uid;
+      }
+    }
+
+    let autoInQty = '1';
+    if (parentSku && outQtyNum > 0) {
+      const cPack = parsePackSize(pickedSku.name);
+      if (cPack.unit === parentPack.unit && cPack.baseQty > 0) {
+        const otherBase = splitRows.reduce((sum, r) => {
+          if (r.uid === targetUid || !r.childId) return sum;
+          const otherSku = skuOptions.find((s) => String(s.id) === String(r.childId));
+          if (!otherSku) return sum;
+          const oPack = parsePackSize(otherSku.name);
+          return oPack.unit === parentPack.unit ? sum + (Number(r.inQty) || 0) * oPack.baseQty : sum;
+        }, 0);
+        const remBase = Math.max(0, outQtyNum * parentPack.baseQty - otherBase - shrinkageBase);
+        const calc = Math.round((remBase / cPack.baseQty) * 1000) / 1000;
+        if (calc > 0) autoInQty = String(calc);
+      }
+    }
+
+    handleRowChange(targetUid, {
+      childId: String(pickedSku.id),
+      sellingPrice: pickedSku.price > 0 ? String(pickedSku.price) : '',
+      inQty: autoInQty,
+    });
+
+    setSkuPickerOpen(false);
+    setPickerTargetRowUid(null);
+    toast.success(`Connected "${pickedSku.name}" from SKU list`);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -618,10 +939,10 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                   </div>
                   <button
                     type="button"
-                    onClick={() => navigate('/products?tab=list')}
+                    onClick={() => handleOpenSkuPicker()}
                     className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-semibold hover:underline cursor-pointer"
                   >
-                    View SKU List <ExternalLink className="w-3 h-3" />
+                    Browse SKU Catalog ({skuOptions.length} items)
                   </button>
                 </div>
                 <div className="text-xs text-slate-600">
@@ -630,17 +951,10 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
-                    onClick={() => setSplitRows((prev) => [...prev, createSplitRow(prev.length)])}
-                    className="inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-full cursor-pointer shadow-2xs"
+                    onClick={() => handleOpenSkuPicker()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-full cursor-pointer shadow-xs transition-colors"
                   >
-                    <Plus className="w-3 h-3" /> Add split item
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/products?tab=create')}
-                    className="inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-full cursor-pointer shadow-2xs"
-                  >
-                    <Plus className="w-3 h-3" /> + New SKU in Catalog
+                    <Plus className="w-3.5 h-3.5" /> + Add split item
                   </button>
                 </div>
               </div>
@@ -723,6 +1037,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                             options={selectableChildOptions}
                             suggestedIds={suggestedChildIds}
                             value={row.childId}
+                            onOpenFullPicker={() => handleOpenSkuPicker(row.uid)}
                             onChange={(id) => {
                               const picked = skuOptions.find((s) => String(s.id) === id);
                               let autoInQty = row.inQty;
@@ -806,9 +1121,9 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
               <div>
                 <button
                   type="button"
-                  onClick={() => setSplitRows((prev) => [...prev, createSplitRow(prev.length)])}
+                  onClick={() => handleOpenSkuPicker()}
                   className="w-7 h-7 rounded-full bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white inline-flex items-center justify-center shadow-sm cursor-pointer"
-                  title="Add another split item"
+                  title="Add split item from SKU list"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -908,6 +1223,19 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
           )}
         </div>
       </div>
+
+      {/* SKU List Selection Modal */}
+      <SkuListPickerModal
+        isOpen={skuPickerOpen}
+        onClose={() => {
+          setSkuPickerOpen(false);
+          setPickerTargetRowUid(null);
+        }}
+        options={skuOptions}
+        parentSku={parentSku}
+        suggestedIds={suggestedChildIds}
+        onSelect={handleSelectSkuFromPicker}
+      />
     </div>
   );
 };
