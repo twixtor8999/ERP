@@ -346,7 +346,11 @@ export function BusinessDashboardView() {
             source: bo.source === "Admin" ? "Store" : bo.source || existing?.source || "CRM",
             orderDate: bo.order_date || existing?.orderDate || getIstDateString(),
             orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
-            vehicleNo: existing?.vehicleNo || "KA28AA6256",
+            vehicleNo:
+              existing?.vehicleNo ||
+              (bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
+                ? String(bo.vehicle_no)
+                : ""),
             total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
             balance: bo.payment_status === "PAID" ? 0 : typeof bo.total_amount === "number" ? bo.total_amount : existing?.balance || 0,
             paymentMode: bo.payment_method || existing?.paymentMode || "Cash",
