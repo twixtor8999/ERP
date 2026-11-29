@@ -48,6 +48,13 @@ export function LoginPage() {
     role: string;
   }>({ visible: false, userName: "", role: "" });
 
+  // Admin wrong-portal modal state (admin trying to login via CRM page)
+  const [adminModal, setAdminModal] = useState<{
+    visible: boolean;
+    userName: string;
+    role: string;
+  }>({ visible: false, userName: "", role: "" });
+
   const isCrm =
     searchParams.get("portal") === "crm" ||
     location.pathname.startsWith("/crm");
@@ -91,6 +98,18 @@ export function LoginPage() {
         return;
       }
 
+      // If an Admin/Owner logs in on the CRM page → show admin wrong-portal modal and do NOT log them in
+      if (isCrm && !isCrmRole) {
+        tokenStorage.clear();
+        setAdminModal({
+          visible: true,
+          userName: response.user.fullName || "Admin User",
+          role: response.user.role || "Admin",
+        });
+        setIsSubmitting(false);
+        return;
+      }
+
       setUser(response.user);
       if (response.user.allowedBranches && response.user.allowedBranches.length > 0) {
         setAvailableBranches(response.user.allowedBranches);
@@ -125,6 +144,59 @@ export function LoginPage() {
   if (isCrm) {
     return (
       <div className="h-screen w-full relative flex flex-col items-center justify-start pt-2 sm:pt-3 bg-white text-slate-800 antialiased px-3 sm:px-4 overflow-hidden">
+        {/* ── Admin Wrong-Portal Modal for Admin logging in on CRM Login ─── */}
+        {adminModal.visible && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs px-4">
+            <div className="bg-white rounded-[20px] shadow-2xl w-full max-w-lg p-6 sm:p-7 space-y-4 animate-in fade-in zoom-in-95 duration-150 border border-slate-100">
+              {/* Title */}
+              <div className="flex items-center gap-2">
+                <span className="text-indigo-400 text-lg">🔗</span>
+                <h2 className="text-base font-bold text-[#0d1b4c]">Use your own login link</h2>
+              </div>
+
+              {/* User identity line */}
+              <div className="space-y-3 pt-1">
+                <p className="text-sm font-bold text-slate-900">
+                  {adminModal.userName} - {adminModal.role} - SIDDESHWAR ENTERPRISES
+                </p>
+
+                <div className="space-y-1">
+                  <p className="text-sm text-slate-700">This login works only on:</p>
+                  <p className="text-base font-extrabold text-[#0d1b4c] tracking-tight">
+                    siddeshwar-ent.web.app
+                  </p>
+                </div>
+
+                <p className="text-xs text-slate-500">
+                  Admins and Managers must sign in through the main Admin Login portal.
+                </p>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdminModal({ visible: false, userName: "", role: "" })}
+                  className="px-6 py-2 rounded-full border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 transition cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminModal({ visible: false, userName: "", role: "" });
+                    navigate("/login");
+                  }}
+                  className="px-6 py-2 rounded-full bg-[#0d1b4c] hover:bg-[#081233] text-white text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                >
+                  <span>Open my link</span>
+                  <span className="text-base font-light">↗</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Exact Reference Curved Royal Blue Canopy Arc */}
         <div
           className="absolute pointer-events-none z-0"
