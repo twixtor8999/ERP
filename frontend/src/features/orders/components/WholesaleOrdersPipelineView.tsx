@@ -1663,10 +1663,22 @@ export function WholesaleOrdersPipelineView() {
 
   const handleMoveToDelivery = (orderId: string) => {
     const ordRef = orders.find((o) => o.id === orderId);
-    const assignedVehicle = (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)")
-      ? selectedVehicle
-      : (ordRef?.vehicleNo || "");
-    if (!assignedVehicle || assignedVehicle === "Select Vehicle No" || assignedVehicle === "Vehicle No") {
+    const topVeh =
+      selectedVehicle &&
+      selectedVehicle !== "0" &&
+      selectedVehicle !== "Select vehicle" &&
+      selectedVehicle !== "Select Vehicle No" &&
+      selectedVehicle !== "All Vehicle(s)"
+        ? selectedVehicle
+        : "";
+    const rowVeh =
+      ordRef?.vehicleNo &&
+      ordRef.vehicleNo !== "Select vehicle" &&
+      ordRef.vehicleNo !== "Select Vehicle No"
+        ? ordRef.vehicleNo
+        : "";
+    const assignedVehicle = (rowVeh || topVeh).trim();
+    if (!assignedVehicle) {
       toast.error("Please select a Vehicle No before moving to Delivery.");
       return;
     }
@@ -1679,23 +1691,44 @@ export function WholesaleOrdersPipelineView() {
       const updated = prev.map((o) => {
         if (o.id === orderId) {
           toast.success(`Order ${o.orderNo} Moved to Delivery!`, {
-            description: `Ready in 4) Delivery tab.`,
+            description: `Vehicle ${assignedVehicle} carried over to 4) Delivery.`,
           });
           return {
             ...o,
             stage: "delivery" as const,
+            vehicleNo: assignedVehicle,
             outForDeliveryAt: timestampStr,
           };
         }
         return o;
       });
       safeSavePipelineOrders(updated);
+      try {
+        const rawMaster = localStorage.getItem("crm_orders_master");
+        if (rawMaster) {
+          const list = JSON.parse(rawMaster);
+          if (Array.isArray(list)) {
+            const updatedMaster = list.map((m: any) =>
+              (m.id === orderId || m.order_number === ordRef?.orderNo || m.orderNo === ordRef?.orderNo)
+                ? { ...m, vehicle_no: assignedVehicle, vehicleNo: assignedVehicle, status: "delivery" }
+                : m
+            );
+            localStorage.setItem("crm_orders_master", JSON.stringify(updatedMaster));
+          }
+        }
+      } catch {}
       window.dispatchEvent(new Event("settlements_updated"));
-      window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
     apiClient
-      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, { stage: "delivery", order_no: ordRef?.orderNo })
+      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
+        stage: "delivery",
+        order_no: ordRef?.orderNo,
+        vehicle_no: assignedVehicle,
+      })
+      .then(() => {
+        window.dispatchEvent(new Event("crm_order_placed"));
+      })
       .catch((err: any) => {
         toast.error(err?.response?.data?.detail || "Failed to move order to Delivery on server");
         window.dispatchEvent(new Event("crm_order_placed"));
@@ -1707,10 +1740,22 @@ export function WholesaleOrdersPipelineView() {
     const targetOrder = orders.find((o) => o.id === orderId);
     if (!targetOrder) return;
 
-    const assignedVehicle = (selectedVehicle && selectedVehicle !== "0" && selectedVehicle !== "Select vehicle" && selectedVehicle !== "All Vehicle(s)")
-      ? selectedVehicle
-      : (targetOrder.vehicleNo || "");
-    if (!assignedVehicle || assignedVehicle === "Select Vehicle No") {
+    const topVeh =
+      selectedVehicle &&
+      selectedVehicle !== "0" &&
+      selectedVehicle !== "Select vehicle" &&
+      selectedVehicle !== "Select Vehicle No" &&
+      selectedVehicle !== "All Vehicle(s)"
+        ? selectedVehicle
+        : "";
+    const rowVeh =
+      targetOrder.vehicleNo &&
+      targetOrder.vehicleNo !== "Select vehicle" &&
+      targetOrder.vehicleNo !== "Select Vehicle No"
+        ? targetOrder.vehicleNo
+        : "";
+    const assignedVehicle = (rowVeh || topVeh).trim();
+    if (!assignedVehicle) {
       toast.error("Please select a Vehicle No before marking delivered.");
       setViewingOrder(targetOrder);
       return;
@@ -3431,18 +3476,15 @@ export function WholesaleOrdersPipelineView() {
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">
-                          <select
-                            value={o.vehicleNo && availableVehicleOptions.includes(o.vehicleNo) ? o.vehicleNo : ""}
-                            onChange={(e) => handleUpdateOrderVehicle(o.id, e.target.value)}
-                            className="border border-slate-200 bg-white rounded-md px-2 py-1 text-[11px] font-mono font-bold text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
-                          >
-                            <option value="">Vehicle No</option>
-                            {availableVehicleOptions.map((veh) => (
-                              <option key={veh} value={veh}>
-                                {veh}
-                              </option>
-                            ))}
-                          </select>
+                          {o.vehicleNo && o.vehicleNo !== "Select vehicle" && o.vehicleNo !== "Select Vehicle No" ? (
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-mono font-bold text-slate-800 whitespace-nowrap">
+                              {o.vehicleNo}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-medium text-slate-400 italic">
+                              Unassigned
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-black text-slate-900">
                           ₹{(Number(o.total) || 0).toLocaleString("en-IN")}
