@@ -424,6 +424,10 @@ export function WholesaleNewPurchaseView() {
       toast.error("Invoice number is required");
       return;
     }
+    if (!attachedFileName) {
+      toast.error("Invoice file is required. Please attach the invoice before saving.");
+      return;
+    }
     const validLines = lines.filter((l) => l.skuName.trim());
     if (validLines.length === 0) {
       toast.error("Please select at least one SKU");
