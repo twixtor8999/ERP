@@ -1554,7 +1554,7 @@ export function WholesaleOrdersPipelineView() {
     });
   };
 
-  const handlePrintAndDispatch = (orderId: string) => {
+  const handlePrintAndDispatch = async (orderId: string) => {
     const orderToPrint = orders.find((o) => o.id === orderId);
     const topSelectedVehicle =
       selectedVehicle &&
@@ -1580,6 +1580,19 @@ export function WholesaleOrdersPipelineView() {
     }
 
     setDispatchError(null);
+    try {
+      await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
+        stage: "dispatch",
+        order_no: orderToPrint?.orderNo,
+        vehicle_no: assignedVehicle,
+      });
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || "Failed to dispatch order";
+      setDispatchError(detail);
+      toast.error(detail);
+      return;
+    }
+
     if (orderToPrint) {
       handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false);
     }
@@ -1608,13 +1621,6 @@ export function WholesaleOrdersPipelineView() {
       window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
-    apiClient
-      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
-        stage: "dispatch",
-        order_no: orderToPrint?.orderNo,
-        vehicle_no: assignedVehicle,
-      })
-      .catch(() => {});
     setViewingOrder(null);
   };
 
