@@ -29,31 +29,36 @@ export function WholesalePurchaseListView() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => getStoredPurchases());
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
 
+  // Dynamic today (IST)
+  const todayIso = getIstDateString();
+
+  const [fromDate, setFromDate] = useState(() => {
+    const stored = getStoredPurchases();
+    if (stored.length > 0) {
+      const dates = stored.map((p) => p.date).filter(Boolean).sort();
+      if (dates[0]) return dates[0];
+    }
+    return "2026-10-01";
+  });
+  const [toDate, setToDate] = useState(todayIso);
+  const [searchQuery, setSearchQuery] = useState("");
+
   // Load from Railway backend on mount (preserving newly created pending entries)
   useEffect(() => {
     loadPurchasesFromApi().then((data) => {
-      if (data && data.length > 0) setPurchases(data);
+      if (data && data.length > 0) {
+        setPurchases(data);
+        const dates = data.map((p) => p.date).filter(Boolean).sort();
+        if (dates[0]) {
+          setFromDate((prev) => (dates[0] < prev ? dates[0] : prev));
+        }
+      }
     }).catch(() => { /* keep in-memory */ });
 
     loadVendorsFromApi().then((data) => {
       if (data && data.length > 0) setVendors(data);
     }).catch(() => { /* keep in-memory */ });
   }, []);
-
-  // Dynamic today (IST) and earliest purchase date
-  const todayIso = getIstDateString();
-
-  const defaultFrom = useMemo(() => {
-    if (purchases.length > 0) {
-      const dates = purchases.map((p) => p.date).sort();
-      return dates[0] || todayIso;
-    }
-    return todayIso;
-  }, [purchases, todayIso]);
-
-  const [fromDate, setFromDate] = useState(defaultFrom);
-  const [toDate, setToDate] = useState(todayIso);
-  const [searchQuery, setSearchQuery] = useState("");
 
   const [selectedPurchase, setSelectedPurchase] = useState<PurchaseRecord | null>(null);
 

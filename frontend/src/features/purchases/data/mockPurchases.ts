@@ -1901,32 +1901,75 @@ export const INITIAL_PURCHASES: PurchaseRecord[] = [
 
 export const INITIAL_DEBIT_NOTES: DebitNoteRecord[] = [];
 
-let memVendors: VendorRecord[] = [];
-let memPurchases: PurchaseRecord[] = [];
-let memDebitNotes: DebitNoteRecord[] = [];
+const STORAGE_KEY_VENDORS = "erp_purchases_vendors_v2";
+const STORAGE_KEY_PURCHASES = "erp_purchases_list_v2";
+const STORAGE_KEY_DEBITS = "erp_purchases_debits_v2";
+
+let memVendors: VendorRecord[] = [...INITIAL_VENDORS];
+let memPurchases: PurchaseRecord[] = [...INITIAL_PURCHASES];
+let memDebitNotes: DebitNoteRecord[] = [...INITIAL_DEBIT_NOTES];
 
 export function getStoredVendors(): VendorRecord[] {
-  return memVendors;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_VENDORS) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  if (memVendors.length > 0) return memVendors;
+  return INITIAL_VENDORS;
 }
 
 export function saveStoredVendors(list: VendorRecord[]) {
   memVendors = Array.isArray(list) ? list : [];
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY_VENDORS, JSON.stringify(memVendors));
+    }
+  } catch {}
 }
 
 export function getStoredPurchases(): PurchaseRecord[] {
-  return memPurchases;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_PURCHASES) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  if (memPurchases.length > 0) return memPurchases;
+  return INITIAL_PURCHASES;
 }
 
 export function saveStoredPurchases(list: PurchaseRecord[]) {
   memPurchases = Array.isArray(list) ? list : [];
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY_PURCHASES, JSON.stringify(memPurchases));
+    }
+  } catch {}
 }
 
 export function getStoredDebitNotes(): DebitNoteRecord[] {
-  return memDebitNotes;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_DEBITS) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  if (memDebitNotes.length > 0) return memDebitNotes;
+  return INITIAL_DEBIT_NOTES;
 }
 
 export function saveStoredDebitNotes(list: DebitNoteRecord[]) {
   memDebitNotes = Array.isArray(list) ? list : [];
+  try {
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEY_DEBITS, JSON.stringify(memDebitNotes));
+    }
+  } catch {}
 }
 
 export const STATE_CODE_MAP: Record<string, string> = {

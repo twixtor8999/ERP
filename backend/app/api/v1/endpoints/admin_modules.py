@@ -53,6 +53,7 @@ from app.models import (
     ProductTaxConfiguration,
     ProductVariant,
     PurchaseOrder,
+    PurchaseOrderItem,
     Role,
     RolePermission,
     SalarySlip,
@@ -2699,6 +2700,7 @@ def list_admin_purchases(
 ) -> list[dict[str, Any]]:
     query = (
         select(PurchaseOrder)
+        .options(joinedload(PurchaseOrder.items))
         .where(PurchaseOrder.organization_id == current_user.organization_id)
         .order_by(PurchaseOrder.created_at.desc())
     )
@@ -2712,7 +2714,7 @@ def list_admin_purchases(
             query = query.where(PurchaseOrder.po_date <= date.fromisoformat(date_to[:10]))
         except ValueError:
             pass
-    pos = db.scalars(query).all()
+    pos = db.scalars(query).unique().all()
 
     suppliers = {s.id: s.company_name for s in db.scalars(select(Supplier)).all()}
 
@@ -2726,7 +2728,18 @@ def list_admin_purchases(
             "date": p.po_date.isoformat() if p.po_date else None,
             "status": p.status,
             "total_amount": float(p.total_amount or 0),
-            "items": [],
+            "items_count": len(p.items) if p.items else 0,
+            "items": [
+                {
+                    "id": item.id,
+                    "product_variant_id": item.product_variant_id,
+                    "quantity": float(item.quantity or 0),
+                    "unit_cost": float(item.unit_price or 0),
+                    "tax_rate": float(item.tax_rate or 0),
+                    "total_cost": float(item.total_amount or 0),
+                }
+                for item in (p.items or [])
+            ],
         }
         for p in pos
     ]
@@ -2899,6 +2912,83 @@ def receive_purchase_stock(
                 created_by=current_user.user_id,
             )
         updated_count += 1
+
+    # Ensure PurchaseOrder and items are recorded in DB for list retrieval and persistence
+    inv_num = (payload.invoice_no or "").strip()
+    if inv_num:
+        existing_po = db.scalar(
+            select(PurchaseOrder).where(
+                PurchaseOrder.organization_id == org_id,
+                PurchaseOrder.po_number == inv_num,
+            )
+        )
+        if not existing_po:
+            supplier = db.scalar(
+                select(Supplier).where(
+                    Supplier.organization_id == org_id,
+                    func.lower(Supplier.company_name) == payload.vendor_name.strip().lower(),
+                )
+            )
+            if not supplier:
+                supplier = db.scalar(select(Supplier).where(Supplier.organization_id == org_id))
+
+            branch_id = warehouse.branch_id if warehouse else getattr(current_user, "branch_id", None)
+            if not branch_id:
+                first_branch = db.scalar(select(Branch).where(Branch.organization_id == org_id))
+                if first_branch:
+                    branch_id = first_branch.id
+
+            if branch_id and supplier:
+                po_dt = date.today()
+                if payload.po_date:
+                    try:
+                        po_dt = date.fromisoformat(payload.po_date[:10])
+                    except Exception:
+                        pass
+                tot_amt = sum(Decimal(str(it.cost_price or 0)) * Decimal(str(it.qty or 0)) for it in payload.items)
+                new_po = PurchaseOrder(
+                    id=str(uuid.uuid4()),
+                    organization_id=org_id,
+                    branch_id=branch_id,
+                    supplier_id=supplier.id,
+                    po_number=inv_num,
+                    po_date=po_dt,
+                    status="APPROVED",
+                    subtotal=tot_amt,
+                    tax_amount=Decimal("0.00"),
+                    total_amount=tot_amt,
+                    notes=f"Received via Purchase Entry from {payload.vendor_name}",
+                )
+                db.add(new_po)
+                db.flush()
+
+                for it in payload.items:
+                    v = None
+                    if it.sku_code:
+                        v = db.scalar(select(ProductVariant).where(ProductVariant.sku == it.sku_code.strip()))
+                    if not v and it.sku_name:
+                        p = db.scalar(
+                            select(Product).where(
+                                Product.organization_id == org_id,
+                                func.lower(Product.name) == it.sku_name.strip().lower(),
+                            )
+                        )
+                        if p:
+                            v = db.scalar(select(ProductVariant).where(ProductVariant.product_id == p.id))
+                    if v:
+                        line_tot = Decimal(str(it.qty or 0)) * Decimal(str(it.cost_price or 0))
+                        db.add(
+                            PurchaseOrderItem(
+                                id=str(uuid.uuid4()),
+                                purchase_order_id=new_po.id,
+                                product_variant_id=v.id,
+                                quantity=it.qty,
+                                unit_price=it.cost_price,
+                                tax_rate=Decimal("0.0000"),
+                                tax_amount=Decimal("0.00"),
+                                total_amount=line_tot,
+                            )
+                        )
 
     db.commit()
     return {"success": True, "updated_skus": updated_count}
