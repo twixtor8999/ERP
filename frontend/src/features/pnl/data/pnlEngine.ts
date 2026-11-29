@@ -16,7 +16,8 @@ import {
   PNL_ROUTE_CRM_MAP,
 } from './mockPnlData';
 import { getAllCrmOrders } from '@/features/crm/data/mockCrmReports';
-import { getStoredExpenses } from '@/features/expenses/data/mockExpenses';
+import { getStoredExpenses, type ExpenseRecord } from '@/features/expenses/data/mockExpenses';
+import type { VehicleRecord, VehicleTripRecord } from '@/features/vehicles/data/mockVehicles';
 
 // Lookup dictionaries
 const SKU_MAP = new Map<string | number, PnlSku>(
@@ -628,7 +629,12 @@ export function computeCrmWiseProfit(
 
 export function computeVehicleWiseProfit(
   fromDate: string,
-  toDate: string
+  toDate: string,
+  live?: {
+    vehicles?: VehicleRecord[];
+    trips?: VehicleTripRecord[];
+    expenses?: ExpenseRecord[];
+  }
 ): {
   rows: VehicleProfitRow[];
   totalVehicles: number;
@@ -645,6 +651,7 @@ export function computeVehicleWiseProfit(
     const nd = normalizeDateStr(d);
     return (!fromDate || nd >= fromDate) && (!toDate || nd <= toDate);
   };
+  const normVeh = (v: unknown) => String(v || '').trim().toUpperCase();
   const rows: VehicleProfitRow[] = [];
 
   let sumSales = 0;
@@ -655,23 +662,57 @@ export function computeVehicleWiseProfit(
   let sumNetProfit = 0;
   let sumTrips = 0;
 
-  for (const v of PNL_VEHICLES) {
-    // Trips in range
-    const vTrips = PNL_TRIPS.filter((t) => String(t.veh) === String(v.id) && inRange(t.date));
-    const tripOrderIds = new Set<string>();
-    let tripCost = 0;
+  const vehiclesSource =
+    live?.vehicles && live.vehicles.length > 0
+      ? live.vehicles.map((v) => ({ id: v.id, no: v.no, dr: v.dr || 'Driver' }))
+      : PNL_VEHICLES;
 
-    for (const t of vTrips) {
-      tripCost += (t.st === 'closed' ? +(t.rent || 0) : 0) + +(t.cost || 0);
-      for (const oId of t.ords || []) {
-        tripOrderIds.add(String(oId));
+  const liveTrips = live?.trips || [];
+  const liveExpenses = live?.expenses && live.expenses.length > 0 ? live.expenses : getStoredExpenses();
+
+  for (const v of vehiclesSource) {
+    const vNoNorm = normVeh(v.no);
+    // Trips in range: combine live API trips (matched by vehicle number) and legacy PNL_TRIPS
+    const matchedLiveTrips = liveTrips.filter(
+      (t) => (normVeh(t.vehNo) === vNoNorm || String(t.vehId) === String(v.id)) && inRange(t.date)
+    );
+    const matchedLegacyTrips = PNL_TRIPS.filter(
+      (t) =>
+        (String(t.veh) === String(v.id) || normVeh(VEH_MAP.get(String(t.veh))) === vNoNorm) &&
+        inRange(t.date)
+    );
+
+    const tripOrderIds = new Set<string>();
+    const tripOrderNos = new Set<string>();
+    let tripCost = 0;
+    let tripsCount = 0;
+
+    if (matchedLiveTrips.length > 0) {
+      tripsCount = matchedLiveTrips.length;
+      for (const t of matchedLiveTrips) {
+        tripCost += +(t.totalRent || t.fixedRent + (t.dieselCost || 0) + (t.tollCost || 0) + (t.otherCost || 0));
+        for (const o of t.orders || []) {
+          if (o.id) tripOrderIds.add(String(o.id));
+          if (o.no) tripOrderNos.add(String(o.no).trim().toUpperCase());
+        }
+      }
+    } else {
+      tripsCount = matchedLegacyTrips.length;
+      for (const t of matchedLegacyTrips) {
+        tripCost += (t.st === 'closed' ? +(t.rent || 0) : 0) + +(t.cost || 0);
+        for (const oId of t.ords || []) {
+          tripOrderIds.add(String(oId));
+        }
       }
     }
 
     // Delivered orders for this vehicle in range
     const vOrders = allOrders.filter(
       (o) =>
-        (tripOrderIds.has(String(o.id)) || String(o.veh) === String(v.id)) &&
+        (tripOrderIds.has(String(o.id)) ||
+          tripOrderNos.has(String(o.no || '').trim().toUpperCase()) ||
+          normVeh(o.veh) === vNoNorm ||
+          String(o.veh) === String(v.id)) &&
         isOrderDelivered(o) &&
         inRange(getDeliveryDay(o))
     );
@@ -687,10 +728,18 @@ export function computeVehicleWiseProfit(
       orderGrossProfit += totals.grossProfit;
     }
 
-    // Vehicle specific expenses in range (fuel, repairs, maintenance)
-    const vehExpenses = PNL_EXPENSES.filter(
-      (e) => String(e.veh) === String(v.id) && inRange(e.date)
+    // Vehicle specific expenses in range (live expenses matched by vehicle_no + legacy PNL_EXPENSES)
+    const liveVehExp = liveExpenses
+      .filter((e) => normVeh(e.veh) === vNoNorm && inRange(e.date))
+      .reduce((a, e) => a + +(e.amt || 0), 0);
+    const seenLiveExpIds = new Set(liveExpenses.map((e) => String(e.id)));
+    const legacyVehExp = PNL_EXPENSES.filter(
+      (e) =>
+        !seenLiveExpIds.has(String(e.id)) &&
+        (String(e.veh) === String(v.id) || normVeh(VEH_MAP.get(String(e.veh))) === vNoNorm) &&
+        inRange(e.date)
     ).reduce((a, e) => a + +(e.amt || 0), 0);
+    const vehExpenses = liveVehExp + legacyVehExp;
 
     sales = Math.round(sales * 100) / 100;
     cost = Math.round(cost * 100) / 100;
@@ -706,13 +755,13 @@ export function computeVehicleWiseProfit(
     sumTripCost += tripCost;
     sumVehExp += vehExpTotal;
     sumNetProfit += netProfit;
-    sumTrips += vTrips.length;
+    sumTrips += tripsCount;
 
     rows.push({
       vehicleId: v.id,
       vehicleNo: v.no,
       driverName: v.dr || 'Driver',
-      tripsCount: vTrips.length,
+      tripsCount,
       ordersCount: vOrders.length,
       sales,
       cost,
@@ -733,7 +782,7 @@ export function computeVehicleWiseProfit(
 
   return {
     rows,
-    totalVehicles: PNL_VEHICLES.length,
+    totalVehicles: vehiclesSource.length,
     totalTrips: sumTrips,
     totalSales: sumSales,
     totalGrossProfit: sumGrossProfit,

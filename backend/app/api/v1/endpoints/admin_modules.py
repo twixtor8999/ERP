@@ -2314,38 +2314,90 @@ def list_admin_vehicles(
 class CreateExpensePayload(BaseModel):
     branch_id: str | None = None
     amount: Decimal
-    paid_to: str
-    description: str
-    payment_mode: str = "CASH"
+    paid_to: str = "General"
+    description: str | None = None
+    payment_mode: str | None = None
+    payment_type: str | None = None
+    date: str | None = None
+    category: str | None = None
+    sub_category: str | None = None
+    vehicle_no: str | None = None
+    bill_no: str | None = None
+    remarks: str | None = None
     allow_duplicate: bool = False
+
+
+def _parse_expense_tags(raw_desc: str | None) -> dict[str, str]:
+    text = raw_desc or ""
+    tags: dict[str, str] = {}
+    import re as _re
+    for key in ("MODE", "CAT", "SUB", "VEH", "BILL"):
+        m = _re.search(rf"\[{key}:([^\]]*)\]", text)
+        if m:
+            tags[key] = m.group(1).strip()
+            text = text.replace(m.group(0), "").strip()
+    # Legacy "[CASH] ..." prefix support
+    if "MODE" not in tags:
+        m_legacy = _re.match(r"^\[([A-Za-z]+)\]\s*(.*)$", text)
+        if m_legacy:
+            tags["MODE"] = m_legacy.group(1).strip()
+            text = m_legacy.group(2).strip()
+    tags["TEXT"] = text.strip()
+    return tags
 
 
 @router.get("/expenses", dependencies=[Depends(require_admin_user)])
 def list_admin_expenses(
+    date_from: str | None = None,
+    date_to: str | None = None,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    exps = db.scalars(
+    query = (
         select(Expense)
         .where(Expense.organization_id == current_user.organization_id)
-        .order_by(Expense.created_at.desc())
-    ).all()
+        .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+    )
+    if date_from:
+        try:
+            query = query.where(Expense.expense_date >= date.fromisoformat(date_from[:10]))
+        except ValueError:
+            pass
+    if date_to:
+        try:
+            query = query.where(Expense.expense_date <= date.fromisoformat(date_to[:10]))
+        except ValueError:
+            pass
+    exps = db.scalars(query).all()
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
 
-    return [
-        {
+    results: list[dict[str, Any]] = []
+    for e in exps:
+        tags = _parse_expense_tags(e.description)
+        exp_date_str = (
+            e.expense_date.isoformat()
+            if e.expense_date
+            else (e.created_at.date().isoformat() if e.created_at else None)
+        )
+        results.append({
             "id": e.id,
             "expense_number": e.expense_number,
             "branch_name": branches.get(e.branch_id, "HQ"),
+            "date": exp_date_str,
+            "category": tags.get("CAT") or "Office Expenses",
+            "sub_category": tags.get("SUB") or None,
+            "payment_type": tags.get("MODE") or "Cash",
+            "vehicle_no": tags.get("VEH") or None,
+            "bill_no": tags.get("BILL") or None,
+            "remarks": tags.get("TEXT") or None,
             "amount": float(e.total_amount or e.amount),
             "paid_to": e.paid_to,
             "description": e.description,
             "status": e.status,
             "created_at": e.created_at.isoformat() if e.created_at else None,
-        }
-        for e in exps
-    ]
+        })
+    return results
 
 
 @router.post("/expenses", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -2355,6 +2407,8 @@ def create_admin_expense(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
+    paid_to_clean = (payload.paid_to or "General").strip() or "General"
+    mode_clean = (payload.payment_type or payload.payment_mode or "Cash").strip()
 
     # Duplicate Expense Prevention Check
     if not payload.allow_duplicate:
@@ -2362,7 +2416,7 @@ def create_admin_expense(
         duplicate = db.scalar(
             select(Expense).where(
                 Expense.organization_id == org_id,
-                Expense.paid_to.ilike(payload.paid_to.strip()),
+                Expense.paid_to.ilike(paid_to_clean),
                 Expense.amount == payload.amount,
                 Expense.created_at >= cutoff,
             )
@@ -2370,7 +2424,7 @@ def create_admin_expense(
         if duplicate:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate Expense Warning: An expense of ₹{payload.amount:.2f} to '{payload.paid_to.strip()}' was already logged recently ({duplicate.expense_number}). If this is a separate expense, enable 'Allow Duplicate'.",
+                detail=f"Duplicate Expense Warning: An expense of ₹{payload.amount:.2f} to '{paid_to_clean}' was already logged recently ({duplicate.expense_number}). If this is a separate expense, enable 'Allow Duplicate'.",
             )
 
     count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
@@ -2381,23 +2435,42 @@ def create_admin_expense(
         target_branch = first_b.id if first_b else str(uuid.uuid4())
 
     now_utc = datetime.now(UTC)
+    exp_date = now_utc.date()
+    if payload.date:
+        try:
+            exp_date = date.fromisoformat(payload.date[:10])
+        except ValueError:
+            pass
+
+    tag_parts = [f"[MODE:{mode_clean}]"]
+    if payload.category:
+        tag_parts.append(f"[CAT:{payload.category.strip()}]")
+    if payload.sub_category:
+        tag_parts.append(f"[SUB:{payload.sub_category.strip()}]")
+    if payload.vehicle_no:
+        tag_parts.append(f"[VEH:{payload.vehicle_no.strip()}]")
+    if payload.bill_no:
+        tag_parts.append(f"[BILL:{payload.bill_no.strip()}]")
+    text_body = (payload.remarks or payload.description or payload.category or "Expense").strip()
+    full_desc = f"{' '.join(tag_parts)} {text_body}".strip()
+
     exp = Expense(
         id=str(uuid.uuid4()),
         organization_id=org_id,
         branch_id=target_branch,
         category_id=None,
         expense_number=exp_num,
-        expense_date=now_utc.date(),
+        expense_date=exp_date,
         amount=payload.amount,
         tax_amount=Decimal("0.00"),
         total_amount=payload.amount,
-        paid_to=payload.paid_to.strip(),
-        description=f"[{payload.payment_mode}] {payload.description.strip()}".strip(),
+        paid_to=paid_to_clean,
+        description=full_desc,
         status="APPROVED",
     )
     db.add(exp)
     db.commit()
-    return {"message": "Expense logged", "expense_number": exp_num}
+    return {"message": "Expense logged", "expense_id": exp.id, "expense_number": exp_num}
 
 
 # ---------------------------------------------------------------------------

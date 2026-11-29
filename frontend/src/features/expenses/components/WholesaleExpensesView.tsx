@@ -16,6 +16,7 @@ import {
   getStoredExpenses,
   saveStoredExpenses,
   loadExpensesFromApi,
+  addExpenseToApi,
   type ExpenseRecord,
 } from "../data/mockExpenses";
 import { WholesaleExpenseDetailView } from "./WholesaleExpenseDetailView";
@@ -210,6 +211,20 @@ export function WholesaleExpensesView() {
     const updated = [newExpense, ...expenses];
     setExpenses(updated);
     saveStoredExpenses(updated);
+    void addExpenseToApi({
+      date: newExpense.date,
+      cat: newExpense.cat,
+      sub: newExpense.sub,
+      amt: newExpense.amt,
+      paymentType: newExpense.paymentType,
+      paidTo: newExpense.paidTo,
+      veh: newExpense.veh,
+      billNo: newExpense.billNo,
+      remarks: newExpense.remarks,
+      ap: newExpense.ap,
+    }).then((saved) => {
+      setExpenses((prev) => prev.map((item) => (item.id === newExpense.id ? saved : item)));
+    });
 
     toast.success(`Expense ₹${amountVal.toLocaleString()} logged and approved!`);
 

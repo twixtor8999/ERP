@@ -1,7 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Download, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { computeVehicleWiseProfit } from '../data/pnlEngine';
+import {
+  loadVehiclesFromApi,
+  loadTripsFromApi,
+  type VehicleRecord,
+  type VehicleTripRecord,
+} from '@/features/vehicles/data/mockVehicles';
+import {
+  loadExpensesFromApi,
+  getStoredExpenses,
+  type ExpenseRecord,
+} from '@/features/expenses/data/mockExpenses';
 import { toast } from 'sonner';
 
 interface Props {
@@ -21,10 +32,30 @@ export const WholesaleVehicleWiseProfitView: React.FC<Props> = ({
 }) => {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
+  const [liveVehicles, setLiveVehicles] = useState<VehicleRecord[]>([]);
+  const [liveTrips, setLiveTrips] = useState<VehicleTripRecord[]>([]);
+  const [liveExpenses, setLiveExpenses] = useState<ExpenseRecord[]>(() => getStoredExpenses());
+
+  useEffect(() => {
+    Promise.allSettled([
+      loadVehiclesFromApi(),
+      loadTripsFromApi(),
+      loadExpensesFromApi(fromDate, toDate),
+    ]).then(([vRes, tRes, eRes]) => {
+      if (vRes.status === 'fulfilled' && Array.isArray(vRes.value)) setLiveVehicles(vRes.value);
+      if (tRes.status === 'fulfilled' && tRes.value?.trips) setLiveTrips(tRes.value.trips);
+      if (eRes.status === 'fulfilled' && Array.isArray(eRes.value)) setLiveExpenses(eRes.value);
+    });
+  }, [fromDate, toDate]);
 
   const data = useMemo(
-    () => computeVehicleWiseProfit(fromDate, toDate),
-    [fromDate, toDate]
+    () =>
+      computeVehicleWiseProfit(fromDate, toDate, {
+        vehicles: liveVehicles,
+        trips: liveTrips,
+        expenses: liveExpenses,
+      }),
+    [fromDate, toDate, liveVehicles, liveTrips, liveExpenses]
   );
 
   const formatMoney = (val: number) =>
