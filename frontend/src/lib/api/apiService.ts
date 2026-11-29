@@ -462,9 +462,46 @@ export interface ApiSkuJourney {
   }>;
 }
 
+let cachedRealtimeInventory: ApiRealtimeSku[] | null = null;
+let realtimeInventoryInFlight: Promise<ApiRealtimeSku[]> | null = null;
+
+async function retryIdempotentGet<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err: any) {
+      lastErr = err;
+      const status = err?.response?.status;
+      const isTransient = !status || status === 429 || status === 502 || status === 503 || status === 504;
+      if (!isTransient || attempt === retries) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+export function getCachedRealtimeInventory(): ApiRealtimeSku[] | null {
+  return cachedRealtimeInventory;
+}
+
 export async function fetchRealtimeInventory(): Promise<ApiRealtimeSku[]> {
-  const res = await apiClient.get<ApiRealtimeSku[]>("/api/v1/admin/inventory/realtime");
-  return Array.isArray(res.data) ? res.data : [];
+  if (realtimeInventoryInFlight) {
+    return realtimeInventoryInFlight;
+  }
+  realtimeInventoryInFlight = retryIdempotentGet(async () => {
+    const res = await apiClient.get<ApiRealtimeSku[]>("/api/v1/admin/inventory/realtime");
+    const rows = Array.isArray(res.data) ? res.data : [];
+    if (rows.length > 0) {
+      cachedRealtimeInventory = rows;
+    }
+    return rows;
+  }).finally(() => {
+    realtimeInventoryInFlight = null;
+  });
+  return realtimeInventoryInFlight;
 }
 
 export async function fetchStockMovements(
@@ -478,8 +515,10 @@ export async function fetchStockMovements(
   if (toDate) params.set("to_date", toDate);
   if (variantId && variantId !== "all") params.set("variant_id", variantId);
   if (search && search.trim()) params.set("search", search.trim());
-  const res = await apiClient.get<ApiStockMovementRow[]>(`/api/v1/admin/inventory/stock-movements?${params}`);
-  return Array.isArray(res.data) ? res.data : [];
+  return retryIdempotentGet(async () => {
+    const res = await apiClient.get<ApiStockMovementRow[]>(`/api/v1/admin/inventory/stock-movements?${params}`);
+    return Array.isArray(res.data) ? res.data : [];
+  });
 }
 
 export async function fetchSkuJourney(variantId: string): Promise<ApiSkuJourney> {

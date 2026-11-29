@@ -1,9 +1,9 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { ArrowLeft, Search, Plus, Trash2, ChevronDown } from 'lucide-react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { ArrowLeft, Search, Plus, Trash2, ChevronDown, Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 import { StockSplitRecord, SplitSkuOption } from '../types';
 import { getStoredSkus } from '@/features/inventory/data/mockInventory';
 import { computeLiveRealtimeSkus } from '@/features/inventory/utils/liveInventory';
-import { fetchRealtimeInventory, executeStockSplit, type ApiRealtimeSku } from '@/lib/api/apiService';
+import { fetchRealtimeInventory, getCachedRealtimeInventory, executeStockSplit, type ApiRealtimeSku } from '@/lib/api/apiService';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { useAuthStore } from '@/stores/auth.store';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
@@ -189,15 +189,30 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const [shrinkagePrice, setShrinkagePrice] = useState<string>('');
   const [shrinkageQtyInput, setShrinkageQtyInput] = useState<string>('');
 
-  const [liveApiSkus, setLiveApiSkus] = useState<ApiRealtimeSku[] | null>(null);
+  const [liveApiSkus, setLiveApiSkus] = useState<ApiRealtimeSku[] | null>(() => getCachedRealtimeInventory());
+  const [inventoryLoading, setInventoryLoading] = useState<boolean>(() => !getCachedRealtimeInventory());
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+
+  const loadInventory = useCallback(async () => {
+    setInventoryLoading(true);
+    setInventoryError(null);
+    try {
+      const rows = await fetchRealtimeInventory();
+      if (rows.length > 0) {
+        setLiveApiSkus(rows);
+      }
+    } catch (err: any) {
+      if (!getCachedRealtimeInventory()) {
+        setInventoryError(err?.message || 'Failed to load inventory. Please try again.');
+      }
+    } finally {
+      setInventoryLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    fetchRealtimeInventory()
-      .then((rows) => {
-        if (rows.length > 0) setLiveApiSkus(rows);
-      })
-      .catch(() => {});
-  }, []);
+    void loadInventory();
+  }, [loadInventory]);
 
   const skuOptions: SplitSkuOption[] = useMemo(() => {
     if (liveApiSkus && liveApiSkus.length > 0) {
@@ -477,8 +492,27 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
           </div>
 
           <div className="max-h-[460px] overflow-y-auto space-y-2 pr-1">
-            {leftFilteredSkus.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-400">No items found</div>
+            {inventoryLoading && !liveApiSkus ? (
+              <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                <span className="text-xs font-medium">Loading live inventory...</span>
+              </div>
+            ) : inventoryError && !liveApiSkus ? (
+              <div className="py-8 px-4 text-center space-y-2.5">
+                <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-rose-50 text-rose-500">
+                  <AlertCircle className="w-4 h-4" />
+                </div>
+                <div className="text-xs font-medium text-rose-700">{inventoryError}</div>
+                <button
+                  type="button"
+                  onClick={() => void loadInventory()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry
+                </button>
+              </div>
+            ) : leftFilteredSkus.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">No in-stock items found</div>
             ) : (
               leftFilteredSkus.map((s) => {
                 const isSelected = String(s.id) === String(selectedParentId);

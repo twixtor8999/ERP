@@ -1,10 +1,11 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, RefreshCw, Download, Search, X } from "lucide-react";
+import { ArrowLeft, RefreshCw, Download, Search, X, Loader2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString, getIstTimeString } from "@/lib/utilities/istTime";
 import {
   fetchRealtimeInventory,
+  getCachedRealtimeInventory,
   adjustInventoryStock,
   type ApiRealtimeSku,
 } from "@/lib/api/apiService";
@@ -14,8 +15,9 @@ type LiveRealtimeSku = ApiRealtimeSku;
 export function WholesaleRealtimeInventoryView() {
   const navigate = useNavigate();
   const todayIso = getIstDateString();
-  const [skus, setSkus] = useState<LiveRealtimeSku[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [skus, setSkus] = useState<LiveRealtimeSku[]>(() => getCachedRealtimeInventory() || []);
+  const [loading, setLoading] = useState(() => !getCachedRealtimeInventory());
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [lastRefreshed, setLastRefreshed] = useState(() => getIstTimeString());
 
@@ -25,16 +27,23 @@ export function WholesaleRealtimeInventoryView() {
   const [adjustReason, setAdjustReason] = useState("");
 
   const syncRealtime = useCallback(async () => {
+    setLoadError(null);
+    if (!getCachedRealtimeInventory() && skus.length === 0) {
+      setLoading(true);
+    }
     try {
       const data = await fetchRealtimeInventory();
       setSkus(data);
       setLastRefreshed(getIstTimeString());
-    } catch {
+    } catch (err: any) {
+      if (!getCachedRealtimeInventory() && skus.length === 0) {
+        setLoadError(err?.message || "Failed to load live inventory from Railway database");
+      }
       toast.error("Failed to load live inventory from Railway database");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [skus.length]);
 
   useEffect(() => {
     const onRefresh = () => void syncRealtime();
@@ -273,10 +282,29 @@ export function WholesaleRealtimeInventoryView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
-              {loading ? (
+              {loading && skus.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="py-8 text-center text-slate-500 font-medium">
-                    Loading live inventory from Railway PostgreSQL...
+                  <td colSpan={16} className="py-12 text-center text-slate-500 font-medium">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                      <span className="text-xs">Loading live inventory from Railway PostgreSQL...</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : loadError && skus.length === 0 ? (
+                <tr>
+                  <td colSpan={16} className="py-10 text-center">
+                    <div className="flex flex-col items-center justify-center gap-2.5">
+                      <AlertCircle className="w-5 h-5 text-rose-500" />
+                      <span className="text-xs font-medium text-rose-700">{loadError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void syncRealtime()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-semibold cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Retry
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ) : filteredSkus.length === 0 ? (
