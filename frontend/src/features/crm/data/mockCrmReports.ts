@@ -494,6 +494,8 @@ export function syncBackendOrdersToLocalStore(backendOrders: any[]): void {
           : "placed";
 
       const prev = masterMap.get(orderNo) || {};
+      const backendVeh = bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no)) ? String(bo.vehicle_no) : "";
+      const effectiveVeh = backendVeh || prev.vehicle_no || prev.vehicleNo || "";
       masterMap.set(orderNo, {
         ...prev,
         id: bo.id || prev.id || `ord-${orderNo}`,
@@ -509,6 +511,8 @@ export function syncBackendOrdersToLocalStore(backendOrders: any[]): void {
         status: mappedStatus,
         order_placed: bo.order_placed || prev.order_placed || bo.order_date,
         items: Array.isArray(bo.items) && bo.items.length > 0 ? bo.items : prev.items || [],
+        vehicle_no: effectiveVeh,
+        vehicleNo: effectiveVeh,
       });
     }
 

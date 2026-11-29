@@ -15,7 +15,10 @@ import {
   getStoredPurchases,
   saveStoredPurchases,
   loadPurchasesFromApi,
+  getStoredVendors,
+  loadVendorsFromApi,
   type PurchaseRecord,
+  type VendorRecord,
 } from "../data/mockPurchases";
 import { WholesalePurchaseInvoiceDetailView } from "./WholesalePurchaseInvoiceDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
@@ -24,11 +27,16 @@ import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 export function WholesalePurchaseListView() {
   const navigate = useNavigate();
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => getStoredPurchases());
+  const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
 
   // Load from Railway backend on mount (preserving newly created pending entries)
   useEffect(() => {
     loadPurchasesFromApi().then((data) => {
       if (data && data.length > 0) setPurchases(data);
+    }).catch(() => { /* keep in-memory */ });
+
+    loadVendorsFromApi().then((data) => {
+      if (data && data.length > 0) setVendors(data);
     }).catch(() => { /* keep in-memory */ });
   }, []);
 
@@ -64,6 +72,12 @@ export function WholesalePurchaseListView() {
       return true;
     });
   }, [purchases, fromDate, toDate, searchQuery]);
+
+  const matchingVendorWithoutPurchases = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || filteredPurchases.length > 0) return null;
+    return vendors.find((v) => v.name.toLowerCase().includes(q));
+  }, [searchQuery, filteredPurchases.length, vendors]);
 
   const approvedSum = useMemo(() => {
     return filteredPurchases
@@ -288,8 +302,27 @@ export function WholesalePurchaseListView() {
             <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
               {filteredPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400 italic">
-                    No purchases in this range.
+                  <td colSpan={8} className="py-12 text-center text-slate-500">
+                    {matchingVendorWithoutPurchases ? (
+                      <div className="flex flex-col items-center justify-center gap-2">
+                        <div className="text-sm font-semibold text-slate-800">
+                          Vendor <span className="text-blue-600 font-bold">"{matchingVendorWithoutPurchases.name}"</span> found in Vendor Master, but has no purchase invoices in this date range.
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Would you like to record a new purchase invoice for this vendor?
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => navigate("/purchases/new")}
+                          className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Create Purchase Invoice for {matchingVendorWithoutPurchases.name}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="italic">No purchases in this range.</span>
+                    )}
                   </td>
                 </tr>
               ) : (

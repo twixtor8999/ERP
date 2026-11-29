@@ -865,9 +865,11 @@ export function WholesaleOrdersPipelineView() {
               orderDate: bo.order_date || existing?.orderDate || "24-11-2026",
               orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
               vehicleNo:
-                bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
+                (bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
                   ? String(bo.vehicle_no)
-                  : "",
+                  : "") ||
+                existing?.vehicleNo ||
+                "",
               total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
               balance: bo.payment_status === "PAID" ? 0 : typeof bo.total_amount === "number" ? bo.total_amount : existing?.balance || 0,
               stage: stage,
@@ -956,6 +958,7 @@ export function WholesaleOrdersPipelineView() {
 
       // 2. Read CRM reports across all stored dates in localStorage
       const reportOrders: PipelineOrder[] = [];
+      const prevOrdersMap = new Map<string, PipelineOrder>(orders.map((o) => [o.orderNo, o]));
 
       try {
         for (const key of relevantKeys) {
@@ -968,6 +971,7 @@ export function WholesaleOrdersPipelineView() {
                 for (const mo of list) {
                   const oNo = mo.order_number || mo.orderNo;
                   if (!oNo) continue;
+                  const prevVeh = prevOrdersMap.get(oNo)?.vehicleNo || "";
                   reportOrders.push({
                     id: mo.id || `ord-${oNo}`,
                     orderNo: oNo,
@@ -980,7 +984,7 @@ export function WholesaleOrdersPipelineView() {
                     orderDate: mo.order_date || mo.orderDate || "24-11-2026",
                     orderTime: mo.order_placed ? (mo.order_placed.split(" ")[1] || "10:30 am") : (mo.orderTime || "10:30 am"),
                     phone: mo.customer_phone || mo.phone || "",
-                    vehicleNo: "",
+                    vehicleNo: (mo.vehicle_no && !/^\d{10,}$/.test(String(mo.vehicle_no)) ? String(mo.vehicle_no) : "") || prevVeh,
                     total: mo.total_amount || mo.total || 0,
                     balance: 0,
                     stage: "packing",
@@ -1397,8 +1401,21 @@ export function WholesaleOrdersPipelineView() {
     setOrders((prev) => {
       const updated = prev.map((o) => (o.id === orderId ? { ...o, vehicleNo } : o));
       safeSavePipelineOrders(updated);
+      try {
+        const rawMaster = localStorage.getItem("crm_orders_master");
+        if (rawMaster) {
+          const list = JSON.parse(rawMaster);
+          if (Array.isArray(list)) {
+            const updatedMaster = list.map((m: any) =>
+              (m.id === orderId || m.order_number === targetOrder?.orderNo || m.orderNo === targetOrder?.orderNo)
+                ? { ...m, vehicle_no: vehicleNo, vehicleNo }
+                : m
+            );
+            localStorage.setItem("crm_orders_master", JSON.stringify(updatedMaster));
+          }
+        }
+      } catch {}
       window.dispatchEvent(new Event("settlements_updated"));
-      window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
     if (targetOrder) {
