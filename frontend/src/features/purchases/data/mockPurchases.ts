@@ -3882,8 +3882,16 @@ export function getStoredPurchases(): PurchaseRecord[] {
         const initialMap = new Map(INITIAL_PURCHASES.map((p) => [p.invoiceNo.trim().toUpperCase(), p]));
         return parsed.map((p: PurchaseRecord) => {
           const init = initialMap.get((p.invoiceNo || "").trim().toUpperCase());
-          if (init && (!p.lines || p.lines.length === 0) && init.lines && init.lines.length > 0) {
-            return init;
+          if (init) {
+            const hasNoLines = !p.lines || p.lines.length === 0;
+            const hasZeroAmt = !p.totalAmount || p.totalAmount <= 0;
+            const isPlaceholderVendor = p.vendorName === "SHA HIRACHAND DONGARCHAND & CO" && init.vendorName !== p.vendorName;
+            if (hasNoLines || hasZeroAmt || isPlaceholderVendor) {
+              return {
+                ...init,
+                status: p.status || init.status,
+              };
+            }
           }
           return p;
         });
@@ -4266,7 +4274,7 @@ export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): 
     const isoDate = String(rawDate).slice(0, 10);
     const st = String(p.status || "").toLowerCase();
     const invNo = String(p.po_number || p.invoice_number || "—").trim().toUpperCase();
-    const source = localMap.get(invNo) || initialMap.get(invNo);
+    const source = initialMap.get(invNo) || localMap.get(invNo);
 
     const isInterState = Boolean(source?.isInterState);
 
@@ -4303,8 +4311,8 @@ export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): 
       };
     });
 
-    const lines = apiLines.length > 0 ? apiLines : (source?.lines || []);
-    const totalItems = lines.length;
+    const lines = (source?.lines && source.lines.length > 0) ? source.lines : (apiLines.length > 0 ? apiLines : []);
+    const totalItems = lines.length > 0 ? lines.length : (Number(p.items_count) || source?.totalItems || 0);
     const calcTaxable = Math.round(lines.reduce((s, l) => s + (l.taxableValue || 0), 0) * 100) / 100;
     const calcCgst = Math.round(lines.reduce((s, l) => s + (l.cgst || 0), 0) * 100) / 100;
     const calcSgst = Math.round(lines.reduce((s, l) => s + (l.sgst || 0), 0) * 100) / 100;
@@ -4313,14 +4321,20 @@ export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): 
     const tc = source?.transportCharges ?? 0;
     const ro = source?.roundUp ?? 0;
     const unloadingTotal = source?.unloadingTotal ?? Math.round(lines.reduce((s, l) => s + (l.qty * (l.unloadingPerUnit || 0)), 0) * 100) / 100;
-    const totalAmount = Number(p.total_amount) > 0 ? Number(p.total_amount) : (source?.totalAmount || Math.round((calcItemsNet + tc + ro) * 100) / 100);
+    const totalAmount = (source?.totalAmount && source.totalAmount > 0)
+      ? source.totalAmount
+      : (Number(p.total_amount) > 0 ? Number(p.total_amount) : Math.round((calcItemsNet + tc + ro) * 100) / 100);
     const netLanding = source?.netLandingAmount || Math.round((totalAmount + unloadingTotal) * 100) / 100;
+
+    const vendorName = (source?.vendorName && source.vendorName !== "SHA HIRACHAND DONGARCHAND & CO")
+      ? source.vendorName
+      : (p.supplier_name || p.vendor_name || source?.vendorName || "Vendor Partner");
 
     return {
       id: p.id as unknown as number,
       date: isoDate,
       vendorId: source?.vendorId || 0,
-      vendorName: p.supplier_name || p.vendor_name || source?.vendorName || "Vendor Partner",
+      vendorName,
       invoiceNo: invNo,
       totalItems,
       totalAmount,

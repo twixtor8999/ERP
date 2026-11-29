@@ -824,9 +824,14 @@ export function WholesaleOrdersPipelineView() {
   const [pageSearch, setPageSearch] = useState("");
 
   // Sync real-time orders from backend API
-  const fetchLiveOrders = useCallback(async () => {
+  const fetchLiveOrders = useCallback(async (start?: string, end?: string) => {
     try {
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=250");
+      const sDate = start || appliedFromDate;
+      const eDate = end || appliedToDate;
+      const queryParams = new URLSearchParams({ limit: "1000" });
+      if (sDate) queryParams.set("start_date", sDate);
+      if (eDate) queryParams.set("end_date", eDate);
+      const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
         setOrders((prev) => {
           const prevMap = new Map(prev.map((o) => [o.orderNo, o]));
@@ -2847,7 +2852,7 @@ export function WholesaleOrdersPipelineView() {
               setAppliedFromDate(fromDate);
               setAppliedToDate(toDate);
               syncOrdersFromStorage();
-              fetchLiveOrders();
+              fetchLiveOrders(fromDate, toDate);
               toast.info("Filter Applied", { description: `Loaded orders for ${fromDate} to ${toDate}` });
             }}
             className="bg-[#132038] hover:bg-[#1c2e4f] text-white px-3 py-1 rounded-md text-xs font-bold shadow-xs transition-colors cursor-pointer"

@@ -4939,7 +4939,11 @@ def get_crm_telecaller_reports(
             orders_per_cust[o.customer_id] = orders_per_cust.get(o.customer_id, 0) + 1
 
     if visited_customer_ids:
-        v_custs = db.scalars(select(Customer).where(Customer.id.in_(visited_customer_ids))).all()
+        v_custs = db.scalars(
+            select(Customer)
+            .options(joinedload(Customer.addresses))
+            .where(Customer.id.in_(visited_customer_ids))
+        ).unique().all()
         for vc in v_custs:
             full = f"{vc.first_name} {vc.last_name or ''}".strip()
             disp = vc.display_name or vc.company_name or full
@@ -4948,11 +4952,19 @@ def get_crm_telecaller_reports(
                 person = parts[1].strip()
                 if person:
                     disp = person
+            vc_addr = vc.addresses[0] if (hasattr(vc, "addresses") and vc.addresses) else None
+            vc_vil = (
+                (vc_addr.address_line1 if vc_addr and vc_addr.address_line1 else None)
+                or getattr(vc, "address_line1", None)
+                or (vc_addr.city if vc_addr and vc_addr.city else None)
+                or getattr(vc, "city", None)
+                or "Bijapur"
+            )
             visited_customers.append({
                 "id": str(vc.id),
                 "name": disp.title(),
                 "shop_name": vc.company_name or "Kirani store",
-                "village": vc.address_line1 or vc.city or "Bijapur",
+                "village": vc_vil,
                 "phone": vc.phone or "",
                 "orders_count": orders_per_cust.get(vc.id, 1),
             })
@@ -5295,7 +5307,7 @@ def get_crm_orders_status(
         addr = c.addresses[0] if (c and hasattr(c, "addresses") and c.addresses) else None
         raw_vil = (
             (addr.address_line1 if addr and addr.address_line1 else None)
-            or (c.city if c and c.city else None)
+            or getattr(c, "city", None)
             or o.shipping_address_line1
             or "Bijapur"
         ).strip()
@@ -5306,7 +5318,7 @@ def get_crm_orders_status(
                 raw_vil = raw_vil.split(",")[0].strip()
         raw_route = (
             (addr.city if addr and addr.city else None)
-            or (c.state if c and c.state else None)
+            or getattr(c, "state", None)
             or o.shipping_city
             or "Bijapur"
         ).strip()
