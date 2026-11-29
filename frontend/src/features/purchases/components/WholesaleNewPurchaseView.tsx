@@ -571,6 +571,16 @@ export function WholesaleNewPurchaseView() {
       att: attachedFileName || undefined,
       lines: mappedLines,
       createdAt: todayIso,
+      taxableValue: summary.taxableValue,
+      cgst: summary.cgst,
+      sgst: summary.sgst,
+      igst: summary.igst,
+      itemsNetAmount: summary.itemsNetAmount,
+      transportCharges: Number(transportationCharges) || 0,
+      roundUp: summary.roundUp,
+      unloadingTotal: summary.unloadingTotal,
+      netLandingAmount: summary.netLandingAmount,
+      isInterState,
     };
 
     try {

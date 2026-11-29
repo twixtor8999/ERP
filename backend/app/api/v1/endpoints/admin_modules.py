@@ -2717,6 +2717,12 @@ def list_admin_purchases(
     pos = db.scalars(query).unique().all()
 
     suppliers = {s.id: s.company_name for s in db.scalars(select(Supplier)).all()}
+    variants_info = {
+        v.id: (v.sku or "", p.name or "Item")
+        for v, p in db.execute(
+            select(ProductVariant, Product).join(Product, ProductVariant.product_id == Product.id)
+        ).all()
+    }
 
     return [
         {
@@ -2728,14 +2734,19 @@ def list_admin_purchases(
             "date": p.po_date.isoformat() if p.po_date else None,
             "status": p.status,
             "total_amount": float(p.total_amount or 0),
+            "subtotal": float(p.subtotal or 0),
+            "tax_amount": float(p.tax_amount or 0),
             "items_count": len(p.items) if p.items else 0,
             "items": [
                 {
                     "id": item.id,
                     "product_variant_id": item.product_variant_id,
+                    "sku_code": variants_info.get(item.product_variant_id, ("", ""))[0],
+                    "product_name": variants_info.get(item.product_variant_id, ("", ""))[1] or "Item",
                     "quantity": float(item.quantity or 0),
                     "unit_cost": float(item.unit_price or 0),
                     "tax_rate": float(item.tax_rate or 0),
+                    "tax_amount": float(item.tax_amount or 0),
                     "total_cost": float(item.total_amount or 0),
                 }
                 for item in (p.items or [])
