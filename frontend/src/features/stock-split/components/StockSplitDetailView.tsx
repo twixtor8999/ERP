@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { StockSplitRecord } from '../types';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
+import { parsePackSize } from './WholesaleAddStockSplitView';
 
 interface Props {
   record: StockSplitRecord;
@@ -11,6 +12,14 @@ interface Props {
 export const StockSplitDetailView: React.FC<Props> = ({ record, onBack }) => {
   const totalBulkValue = record.splitQty * record.parentGrnPrice;
   const totalConvertedValue = record.convertedQty * record.splitGrnPrice;
+  const outPack = parsePackSize(record.parentItemName);
+  const inPack = parsePackSize(record.childItemName);
+  const outTotalBase = Math.round(record.splitQty * outPack.baseQty * 1000) / 1000;
+  const inTotalBase = Math.round(record.convertedQty * inPack.baseQty * 1000) / 1000;
+  const diffBase =
+    outPack.unit !== 'unit' && outPack.unit === inPack.unit
+      ? Math.round((outTotalBase - inTotalBase - (record.shrinkageQty || 0)) * 1000) / 1000
+      : record.shrinkageQty || 0;
   const companyName = record.dcName || getInvoiceTemplateConfig().companyName || 'SIDDESHWAR ENTERPRISES';
 
   const formattedDate = (() => {
@@ -75,7 +84,12 @@ export const StockSplitDetailView: React.FC<Props> = ({ record, onBack }) => {
                   <td className="py-2.5 px-3 font-bold text-rose-600">Split Out</td>
                   <td className="py-2.5 px-3 font-mono text-slate-700">{record.parentSkuNo}</td>
                   <td className="py-2.5 px-3 font-medium text-slate-900">{record.parentItemName}</td>
-                  <td className="py-2.5 px-3 text-right font-mono">{record.splitQty}</td>
+                  <td className="py-2.5 px-3 text-right font-mono">
+                    {record.splitQty}
+                    {outPack.unit !== 'unit' && (
+                      <span className="text-[10px] text-slate-500 ml-1">({outTotalBase} {outPack.unit})</span>
+                    )}
+                  </td>
                   <td className="py-2.5 px-3 text-right font-mono">
                     {record.parentGrnPrice.toLocaleString('en-IN')}
                   </td>
@@ -87,7 +101,12 @@ export const StockSplitDetailView: React.FC<Props> = ({ record, onBack }) => {
                   <td className="py-2.5 px-3 font-bold text-emerald-600">Split In</td>
                   <td className="py-2.5 px-3 font-mono text-slate-700">{record.childSkuNo}</td>
                   <td className="py-2.5 px-3 font-medium text-slate-900">{record.childItemName}</td>
-                  <td className="py-2.5 px-3 text-right font-mono">{record.convertedQty}</td>
+                  <td className="py-2.5 px-3 text-right font-mono">
+                    {record.convertedQty}
+                    {inPack.unit !== 'unit' && (
+                      <span className="text-[10px] text-slate-500 ml-1">({inTotalBase} {inPack.unit})</span>
+                    )}
+                  </td>
                   <td className="py-2.5 px-3 text-right font-mono">
                     {record.splitGrnPrice.toLocaleString('en-IN')}
                   </td>
@@ -103,7 +122,7 @@ export const StockSplitDetailView: React.FC<Props> = ({ record, onBack }) => {
         <div className="space-y-1 text-xs text-slate-700">
           {record.notes && <div className="text-slate-600">{record.notes}</div>}
           <div>
-            Difference in stock: <b>{record.shrinkageQty || 0} kg</b>
+            Difference in stock: <b>{diffBase} {outPack.unit !== 'unit' ? outPack.unit : 'kg'}</b>
           </div>
         </div>
 

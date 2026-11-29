@@ -139,6 +139,21 @@ function createSplitRow(idx: number): SplitItemRow {
   };
 }
 
+export const parsePackSize = (name: string): { baseQty: number; unit: string } => {
+  const s = (name || '').toLowerCase();
+  const kgMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:kg|kgs|kilo|kilogram)\b/);
+  if (kgMatch?.[1]) return { baseQty: parseFloat(kgMatch[1]), unit: 'kg' };
+  const gmMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b/);
+  if (gmMatch?.[1]) return { baseQty: parseFloat(gmMatch[1]) / 1000, unit: 'kg' };
+  const ltrMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:l|ltr|ltrs|liter|litre|liters|litres)\b/);
+  if (ltrMatch?.[1]) return { baseQty: parseFloat(ltrMatch[1]), unit: 'L' };
+  const mlMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:ml|milliliter)\b/);
+  if (mlMatch?.[1]) return { baseQty: parseFloat(mlMatch[1]) / 1000, unit: 'L' };
+  const pcsMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:pcs|pc|pkt|pkts|pack|packs|nos|unit|units|tin|tins|bottle|bottles)\b/);
+  if (pcsMatch?.[1]) return { baseQty: parseFloat(pcsMatch[1]), unit: 'pcs' };
+  return { baseQty: 1, unit: 'unit' };
+};
+
 export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess }) => {
   const user = useAuthStore((s) => s.user);
   const dcName = user?.organizationName || getInvoiceTemplateConfig().companyName || 'SIDDESHWAR ENTERPRISES';
@@ -212,7 +227,48 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const outQtyNum = Math.max(0, Number(outQtyInput) || 0);
   const totalInQty = splitRows.reduce((sum, r) => sum + Math.max(0, Number(r.inQty) || 0), 0);
   const shrinkageQtyNum = Math.max(0, Number(shrinkageQtyInput) || 0);
-  const diffQty = Math.max(0, outQtyNum - (totalInQty > 0 ? outQtyNum : 0));
+
+  const parentPack = useMemo(
+    () => (parentSku ? parsePackSize(parentSku.name) : { baseQty: 1, unit: 'unit' }),
+    [parentSku]
+  );
+  const totalOutBase = Math.round(outQtyNum * parentPack.baseQty * 1000) / 1000;
+
+  const { totalInBase, allUnitsComparable } = useMemo(() => {
+    let sumBase = 0;
+    let comparable = parentPack.unit !== 'unit';
+    for (const r of splitRows) {
+      const qty = Math.max(0, Number(r.inQty) || 0);
+      if (!r.childId || qty <= 0) continue;
+      const child = skuOptions.find((s) => String(s.id) === String(r.childId));
+      if (!child) continue;
+      const cPack = parsePackSize(child.name);
+      if (cPack.unit !== parentPack.unit) {
+        comparable = false;
+      } else {
+        sumBase += qty * cPack.baseQty;
+      }
+    }
+    return {
+      totalInBase: Math.round(sumBase * 1000) / 1000,
+      allUnitsComparable: comparable,
+    };
+  }, [splitRows, skuOptions, parentPack]);
+
+  const shrinkageBase = useMemo(() => {
+    if (shrinkageQtyNum <= 0) return 0;
+    if (shrinkageItemId) {
+      const sItem = skuOptions.find((s) => String(s.id) === String(shrinkageItemId));
+      if (sItem) {
+        const sPack = parsePackSize(sItem.name);
+        if (sPack.unit === parentPack.unit) return Math.round(shrinkageQtyNum * sPack.baseQty * 1000) / 1000;
+      }
+    }
+    return shrinkageQtyNum;
+  }, [shrinkageQtyNum, shrinkageItemId, skuOptions, parentPack.unit]);
+
+  const diffBase = Math.round((totalOutBase - totalInBase - shrinkageBase) * 1000) / 1000;
+  const isBalanced = outQtyNum > 0 && totalInQty > 0 && (!allUnitsComparable || Math.abs(diffBase) < 0.001);
 
   const handleSelectParent = (sku: SplitSkuOption) => {
     setSelectedParentId(String(sku.id));
@@ -264,6 +320,17 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
     }
 
     if (mappedItems.length === 0) return;
+
+    if (allUnitsComparable && Math.abs(diffBase) >= 0.001) {
+      const statusText =
+        diffBase > 0
+          ? `${diffBase} ${parentPack.unit} short`
+          : `${Math.abs(diffBase)} ${parentPack.unit} excess`;
+      toast.error(
+        `Stock mismatch: ${totalOutBase} ${parentPack.unit} Out vs ${totalInBase} ${parentPack.unit} In (${statusText}). Update In Qty or Shrinkage.`
+      );
+      return;
+    }
 
     let voucherId = `SP${Date.now().toString(36).toUpperCase()}`;
     try {
@@ -431,7 +498,24 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                   min="1"
                   placeholder="Enter qty"
                   value={outQtyInput}
-                  onChange={(e) => setOutQtyInput(e.target.value)}
+                  onChange={(e) => {
+                    const nextOutStr = e.target.value;
+                    setOutQtyInput(nextOutStr);
+                    const nextOut = Math.max(0, Number(nextOutStr) || 0);
+                    const firstRow = splitRows[0];
+                    if (nextOut > 0 && splitRows.length === 1 && firstRow?.childId) {
+                      const picked = skuOptions.find((s) => String(s.id) === String(firstRow.childId));
+                      if (picked) {
+                        const cPack = parsePackSize(picked.name);
+                        if (cPack.unit === parentPack.unit && cPack.baseQty > 0) {
+                          const calcIn = Math.round(((nextOut * parentPack.baseQty) / cPack.baseQty) * 1000) / 1000;
+                          if (calcIn > 0) {
+                            handleRowChange(firstRow.uid, { inQty: String(calcIn) });
+                          }
+                        }
+                      }
+                    }
+                  }}
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   required
                 />
@@ -480,9 +564,26 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                             value={row.childId}
                             onChange={(id) => {
                               const picked = skuOptions.find((s) => String(s.id) === id);
+                              let autoInQty = row.inQty;
+                              if (picked && outQtyNum > 0) {
+                                const cPack = parsePackSize(picked.name);
+                                if (cPack.unit === parentPack.unit && cPack.baseQty > 0) {
+                                  const otherBase = splitRows.reduce((sum, r) => {
+                                    if (r.uid === row.uid || !r.childId) return sum;
+                                    const otherSku = skuOptions.find((s) => String(s.id) === String(r.childId));
+                                    if (!otherSku) return sum;
+                                    const oPack = parsePackSize(otherSku.name);
+                                    return oPack.unit === parentPack.unit ? sum + (Number(r.inQty) || 0) * oPack.baseQty : sum;
+                                  }, 0);
+                                  const remBase = Math.max(0, outQtyNum * parentPack.baseQty - otherBase - shrinkageBase);
+                                  const calc = Math.round((remBase / cPack.baseQty) * 1000) / 1000;
+                                  if (calc > 0) autoInQty = String(calc);
+                                }
+                              }
                               handleRowChange(row.uid, {
                                 childId: id,
                                 sellingPrice: picked && picked.price > 0 ? String(picked.price) : row.sellingPrice,
+                                inQty: autoInQty,
                               });
                             }}
                             placeholder={idx === 0 ? 'Select item' : 'Select item'}
@@ -597,15 +698,33 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                   <input
                     type="text"
                     readOnly
-                    value={`${diffQty} Box ✓`}
-                    className="w-full px-3 py-2 text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-700 font-semibold"
+                    value={
+                      outQtyNum <= 0
+                        ? `0 ${parentPack.unit}`
+                        : Math.abs(diffBase) < 0.001
+                          ? `0 ${parentPack.unit} ✓`
+                          : diffBase > 0
+                            ? `${diffBase} ${parentPack.unit} short`
+                            : `${Math.abs(diffBase)} ${parentPack.unit} excess`
+                    }
+                    className={`w-full px-3 py-2 text-xs border rounded-lg font-semibold ${
+                      isBalanced
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                    }`}
                   />
                 </div>
               </div>
 
               {/* Balance Summary Bar */}
-              <div className="bg-rose-50/70 border border-rose-200 text-rose-700 px-3.5 py-2 rounded-lg text-xs font-semibold">
-                Main item: {outQtyNum} Out · Split items total: {totalInQty} Pcs
+              <div
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold border ${
+                  isBalanced
+                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50/70 border-rose-200 text-rose-700'
+                }`}
+              >
+                Main item: {outQtyNum} Out ({totalOutBase} {parentPack.unit}) · Split items total: {totalInQty} units ({totalInBase} {parentPack.unit})
               </div>
 
               {/* Footer Buttons */}
