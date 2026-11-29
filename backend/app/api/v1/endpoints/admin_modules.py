@@ -41,6 +41,7 @@ from app.models import (
     DeliveryTripStop,
     Employee,
     Expense,
+    IncentiveRule,
     IncentiveScheme,
     Invoice,
     Order,
@@ -126,12 +127,15 @@ class CreateProductVariantPayload(BaseModel):
 
 class CreateProductPayload(BaseModel):
     name: str
-    code: str
+    code: str | None = None
     display_name: str | None = None
     image_url: str | None = None
     category_id: str | None = None
+    category_name: str | None = None
     uom_id: str | None = None
     tax_config_id: str | None = None
+    hsn_code: str | None = None
+    tax_rate: Decimal | None = None
     description: str | None = None
     is_saleable: bool = True
     is_purchasable: bool = True
@@ -139,7 +143,13 @@ class CreateProductPayload(BaseModel):
     is_perishable: bool = False
     is_batch_tracked: bool = False
     is_expiry_tracked: bool = False
-    initial_variant: CreateProductVariantPayload
+    cost_price: Decimal | None = None
+    selling_price: Decimal | None = None
+    mrp: Decimal | None = None
+    opening_stock: Decimal | None = None
+    reorder_level: Decimal | None = None
+    kannada_name: str | None = None
+    initial_variant: CreateProductVariantPayload | None = None
 
 
 class UpdateProductPayload(BaseModel):
@@ -419,17 +429,39 @@ def create_admin_product(
 ) -> dict[str, Any]:
     check_product_manage_permission(current_user)
 
+    # Resolve product code if omitted
+    prod_code = (payload.code or "").strip().upper()
+    if not prod_code:
+        prod_code = f"SKU-{abs(hash(payload.name + str(uuid.uuid4()))) % 1000000:06d}"
+
+    # Resolve initial variant if omitted
+    initial_variant = payload.initial_variant
+    if not initial_variant:
+        cost_val = payload.cost_price if payload.cost_price is not None else Decimal("0.00")
+        selling_val = payload.selling_price if payload.selling_price is not None else Decimal("0.00")
+        mrp_val = payload.mrp if payload.mrp is not None else selling_val
+        stock_val = payload.opening_stock if payload.opening_stock is not None else Decimal("0.00")
+        initial_variant = CreateProductVariantPayload(
+            variant_name="Standard",
+            sku=prod_code,
+            barcode=prod_code,
+            cost_price=cost_val,
+            selling_price=selling_val,
+            mrp=mrp_val,
+            initial_stock=stock_val,
+        )
+
     # Validate SKU and image
-    clean_sku = validate_sku(payload.initial_variant.sku)
+    clean_sku = validate_sku(initial_variant.sku)
     validate_product_image(payload.image_url)
 
     # Validate pricing relationships
-    mrp_val = payload.initial_variant.mrp or payload.initial_variant.selling_price
-    wholesale_val = payload.initial_variant.wholesale_price or payload.initial_variant.selling_price
-    min_price_val = payload.initial_variant.min_selling_price or payload.initial_variant.cost_price
+    mrp_val = initial_variant.mrp or initial_variant.selling_price
+    wholesale_val = initial_variant.wholesale_price or initial_variant.selling_price
+    min_price_val = initial_variant.min_selling_price or initial_variant.cost_price
     validate_pricing(
-        cost_price=payload.initial_variant.cost_price,
-        selling_price=payload.initial_variant.selling_price,
+        cost_price=initial_variant.cost_price,
+        selling_price=initial_variant.selling_price,
         mrp=mrp_val,
         wholesale_price=wholesale_val,
         min_selling_price=min_price_val,
@@ -439,21 +471,78 @@ def create_admin_product(
     existing = db.scalar(
         select(Product).where(
             Product.organization_id == current_user.organization_id,
-            Product.code == payload.code.strip(),
+            Product.code == prod_code,
         )
     )
     if existing:
-        raise HTTPException(status_code=400, detail=f"Product with code '{payload.code}' already exists")
+        if payload.code:
+            raise HTTPException(status_code=400, detail=f"Product with code '{prod_code}' already exists")
+        prod_code = f"SKU-{abs(hash(payload.name + str(uuid.uuid4()))) % 1000000:06d}"
 
     sku_existing = db.scalar(
         select(ProductVariant).where(ProductVariant.sku == clean_sku)
     )
     if sku_existing:
-        raise HTTPException(status_code=400, detail=f"SKU '{clean_sku}' already exists")
+        if payload.initial_variant and payload.initial_variant.sku:
+            raise HTTPException(status_code=400, detail=f"SKU '{clean_sku}' already exists")
+        clean_sku = f"{clean_sku}-{str(uuid.uuid4())[:4].upper()}"
 
     # Resolve default warehouse and branch
     branch = db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
     warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == current_user.organization_id)) if branch else None
+
+    # Resolve category if category_name passed but category_id omitted
+    category_id = payload.category_id
+    if not category_id and payload.category_name:
+        c_name = payload.category_name.strip()
+        cat = db.scalar(
+            select(ProductCategory).where(
+                (ProductCategory.organization_id == current_user.organization_id) | (ProductCategory.organization_id.is_(None)),
+                func.lower(ProductCategory.name) == c_name.lower(),
+            )
+        )
+        if cat:
+            category_id = cat.id
+        else:
+            cat = ProductCategory(
+                id=str(uuid.uuid4()),
+                organization_id=current_user.organization_id,
+                name=c_name,
+                code=c_name.upper().replace(" ", "_")[:20],
+                is_active=True,
+            )
+            db.add(cat)
+            db.flush()
+            category_id = cat.id
+
+    # Resolve tax_config_id if tax_rate passed but tax_config_id omitted
+    tax_config_id = payload.tax_config_id
+    if not tax_config_id and payload.tax_rate is not None:
+        rate_dec = Decimal(str(payload.tax_rate))
+        if rate_dec > 1:
+            rate_dec = rate_dec / Decimal("100")
+        tcfg = db.scalar(
+            select(ProductTaxConfiguration).where(
+                (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None)),
+                ProductTaxConfiguration.tax_rate == rate_dec,
+            )
+        )
+        if tcfg:
+            tax_config_id = tcfg.id
+        else:
+            pct = int(rate_dec * 100)
+            tcfg = ProductTaxConfiguration(
+                id=str(uuid.uuid4()),
+                organization_id=current_user.organization_id,
+                tax_name=f"GST {pct}%",
+                tax_rate=rate_dec,
+                hsn_sac_code=payload.hsn_code,
+                description=f"Standard GST {pct}%",
+                is_active=True,
+            )
+            db.add(tcfg)
+            db.flush()
+            tax_config_id = tcfg.id
 
     # Resolve default UOM if not passed
     uom_id = payload.uom_id
@@ -461,17 +550,25 @@ def create_admin_product(
         def_uom = db.scalar(select(UnitOfMeasure).where(UnitOfMeasure.organization_id == current_user.organization_id))
         uom_id = def_uom.id if def_uom else None
 
+    # Resolve display_name
+    display_name = payload.display_name.strip() if payload.display_name else None
+    if not display_name:
+        if payload.kannada_name and payload.kannada_name.strip():
+            display_name = f"{payload.name.strip()} ({payload.kannada_name.strip()})"
+        else:
+            display_name = payload.name.strip()
+
     prod_id = str(uuid.uuid4())
     product = Product(
         id=prod_id,
         organization_id=current_user.organization_id,
         name=payload.name.strip(),
-        code=payload.code.strip().upper(),
-        display_name=payload.display_name.strip() if payload.display_name else payload.name.strip(),
+        code=prod_code,
+        display_name=display_name,
         image_url=payload.image_url,
-        category_id=payload.category_id,
+        category_id=category_id,
         uom_id=uom_id,
-        tax_config_id=payload.tax_config_id,
+        tax_config_id=tax_config_id,
         description=payload.description,
         is_saleable=payload.is_saleable,
         is_purchasable=payload.is_purchasable,
@@ -486,30 +583,30 @@ def create_admin_product(
     db.flush()
 
     var_id = str(uuid.uuid4())
-    mrp_val = payload.initial_variant.mrp or payload.initial_variant.selling_price
-    wholesale_val = payload.initial_variant.wholesale_price or payload.initial_variant.selling_price
-    min_price_val = payload.initial_variant.min_selling_price or payload.initial_variant.cost_price
+    mrp_val = initial_variant.mrp or initial_variant.selling_price
+    wholesale_val = initial_variant.wholesale_price or initial_variant.selling_price
+    min_price_val = initial_variant.min_selling_price or initial_variant.cost_price
 
     variant = ProductVariant(
         id=var_id,
         product_id=product.id,
-        variant_name=payload.initial_variant.variant_name.strip(),
-        sku=payload.initial_variant.sku.strip().upper(),
-        barcode=payload.initial_variant.barcode.strip() if payload.initial_variant.barcode else payload.initial_variant.sku.strip().upper(),
-        cost_price=payload.initial_variant.cost_price,
-        selling_price=payload.initial_variant.selling_price,
+        variant_name=initial_variant.variant_name.strip(),
+        sku=clean_sku,
+        barcode=initial_variant.barcode.strip() if initial_variant.barcode else clean_sku,
+        cost_price=initial_variant.cost_price,
+        selling_price=initial_variant.selling_price,
         mrp=mrp_val,
         wholesale_price=wholesale_val,
         min_selling_price=min_price_val,
-        weight=payload.initial_variant.weight,
+        weight=initial_variant.weight,
         is_active=True,
     )
     db.add(variant)
     db.flush()
 
     # Alternate barcodes if provided
-    if payload.initial_variant.alternate_barcodes:
-        for alt in payload.initial_variant.alternate_barcodes:
+    if initial_variant.alternate_barcodes:
+        for alt in initial_variant.alternate_barcodes:
             alt_clean = alt.strip()
             if alt_clean and alt_clean != variant.barcode:
                 db.add(ProductBarcode(
@@ -527,21 +624,23 @@ def create_admin_product(
             warehouse_id=warehouse.id,
             branch_id=branch.id,
             product_variant_id=variant.id,
-            quantity_on_hand=payload.initial_variant.initial_stock,
+            quantity_on_hand=initial_variant.initial_stock,
             quantity_reserved=Decimal("0.0000"),
         )
         db.add(stock_bal)
 
         # Branch product availability & price override setting
+        reorder_val = payload.reorder_level or Decimal("5.0000")
+        min_stock_val = payload.reorder_level or Decimal("10.0000")
         branch_setting = BranchProductSetting(
             id=str(uuid.uuid4()),
             organization_id=current_user.organization_id,
             branch_id=branch.id,
             product_variant_id=variant.id,
             is_available=True,
-            branch_selling_price=payload.initial_variant.selling_price,
-            branch_min_stock=Decimal("10.0000"),
-            branch_reorder_level=Decimal("5.0000"),
+            branch_selling_price=initial_variant.selling_price,
+            branch_min_stock=min_stock_val,
+            branch_reorder_level=reorder_val,
         )
         db.add(branch_setting)
 
@@ -551,6 +650,9 @@ def create_admin_product(
         "message": "Product master record and SKU created successfully",
         "product_id": product.id,
         "variant_id": variant.id,
+        "id": product.id,
+        "code": product.code,
+        "sku": variant.sku,
     }
 
 
@@ -2303,6 +2405,20 @@ def reject_access_request(
 # ---------------------------------------------------------------------------
 
 
+class CreateIncentiveSchemePayload(BaseModel):
+    name: str
+    code: str | None = None
+    scheme_type: str = "SLAB_PERCENTAGE"
+    calculation_basis: str = "GROSS_SALES"
+    start_date: str | None = None
+    end_date: str | None = None
+    is_active: bool = True
+    min_target: Decimal = Decimal("0.00")
+    max_target: Decimal | None = None
+    incentive_percentage: Decimal = Decimal("0.0000")
+    fixed_bonus: Decimal = Decimal("0.00")
+
+
 @router.get("/incentives", dependencies=[Depends(require_admin_user)])
 def list_admin_incentives(
     current_user: AuthContext = Depends(get_current_user),
@@ -2314,6 +2430,86 @@ def list_admin_incentives(
         .order_by(IncentiveScheme.name)
     ).all()
 
+    if not schemes:
+        from datetime import date as _dt_date
+        today_val = _dt_date.today()
+        default_schemes = [
+            {
+                "name": "Rice & Atta Volume Target Scheme",
+                "code": "SCH-RICE-01",
+                "scheme_type": "SLAB_PERCENTAGE",
+                "calculation_basis": "GROSS_SALES",
+                "min_target": Decimal("50000.00"),
+                "fixed_bonus": Decimal("1000.00"),
+                "pct": Decimal("2.5000"),
+            },
+            {
+                "name": "Customer Acquisition Target Scheme",
+                "code": "SCH-CUST-01",
+                "scheme_type": "FIXED_BONUS",
+                "calculation_basis": "CUSTOMER_COUNT",
+                "min_target": Decimal("25.00"),
+                "fixed_bonus": Decimal("1500.00"),
+                "pct": Decimal("0.0000"),
+            },
+            {
+                "name": "Village Network Expansion Target Scheme",
+                "code": "SCH-VILL-01",
+                "scheme_type": "FIXED_BONUS",
+                "calculation_basis": "VILLAGE_COUNT",
+                "min_target": Decimal("8.00"),
+                "fixed_bonus": Decimal("1200.00"),
+                "pct": Decimal("0.0000"),
+            },
+            {
+                "name": "Daily Order Frequency Target Scheme",
+                "code": "SCH-ORD-01",
+                "scheme_type": "SLAB_PERCENTAGE",
+                "calculation_basis": "ORDER_COUNT",
+                "min_target": Decimal("15.00"),
+                "fixed_bonus": Decimal("800.00"),
+                "pct": Decimal("1.5000"),
+            },
+        ]
+        for ds in default_schemes:
+            sc_id = str(uuid.uuid4())
+            new_scheme = IncentiveScheme(
+                id=sc_id,
+                organization_id=current_user.organization_id,
+                name=ds["name"],
+                code=ds["code"],
+                scheme_type=ds["scheme_type"],
+                calculation_basis=ds["calculation_basis"],
+                start_date=today_val,
+                is_active=True,
+            )
+            db.add(new_scheme)
+            db.flush()
+            db.add(
+                IncentiveRule(
+                    id=str(uuid.uuid4()),
+                    scheme_id=new_scheme.id,
+                    min_target=ds["min_target"],
+                    fixed_bonus=ds["fixed_bonus"],
+                    incentive_percentage=ds["pct"],
+                )
+            )
+        db.commit()
+        schemes = db.scalars(
+            select(IncentiveScheme)
+            .where(IncentiveScheme.organization_id == current_user.organization_id)
+            .order_by(IncentiveScheme.name)
+        ).all()
+
+    rules_by_scheme: dict[str, list[IncentiveRule]] = {}
+    scheme_ids = [s.id for s in schemes]
+    if scheme_ids:
+        all_rules = db.scalars(
+            select(IncentiveRule).where(IncentiveRule.scheme_id.in_(scheme_ids))
+        ).all()
+        for r in all_rules:
+            rules_by_scheme.setdefault(r.scheme_id, []).append(r)
+
     return [
         {
             "id": s.id,
@@ -2321,11 +2517,76 @@ def list_admin_incentives(
             "code": s.code,
             "scheme_type": s.scheme_type,
             "calculation_basis": s.calculation_basis,
-            "reward": "Performance incentive tier",
+            "start_date": s.start_date.isoformat() if s.start_date else None,
+            "end_date": s.end_date.isoformat() if s.end_date else None,
+            "reward": (
+                f"Fixed Bonus ₹{float(rules_by_scheme[s.id][0].fixed_bonus):,.0f} + {float(rules_by_scheme[s.id][0].incentive_percentage)}%"
+                if s.id in rules_by_scheme and rules_by_scheme[s.id]
+                else "Performance incentive tier"
+            ),
+            "min_target": float(rules_by_scheme[s.id][0].min_target) if s.id in rules_by_scheme and rules_by_scheme[s.id] else 0.0,
+            "fixed_bonus": float(rules_by_scheme[s.id][0].fixed_bonus) if s.id in rules_by_scheme and rules_by_scheme[s.id] else 0.0,
             "is_active": s.is_active,
         }
         for s in schemes
     ]
+
+
+@router.post("/incentives", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def create_admin_incentive(
+    payload: CreateIncentiveSchemePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from datetime import date as _dt_date
+    scheme_code = (payload.code or "").strip().upper()
+    if not scheme_code:
+        scheme_code = f"SCH-{abs(hash(payload.name + str(uuid.uuid4()))) % 100000:05d}"
+
+    st_date = _dt_date.today()
+    if payload.start_date:
+        try:
+            st_date = _dt_date.fromisoformat(payload.start_date[:10])
+        except Exception:
+            pass
+
+    end_date = None
+    if payload.end_date:
+        try:
+            end_date = _dt_date.fromisoformat(payload.end_date[:10])
+        except Exception:
+            pass
+
+    scheme = IncentiveScheme(
+        id=str(uuid.uuid4()),
+        organization_id=current_user.organization_id,
+        name=payload.name.strip(),
+        code=scheme_code,
+        scheme_type=payload.scheme_type,
+        calculation_basis=payload.calculation_basis,
+        start_date=st_date,
+        end_date=end_date,
+        is_active=payload.is_active,
+    )
+    db.add(scheme)
+    db.flush()
+
+    rule = IncentiveRule(
+        id=str(uuid.uuid4()),
+        scheme_id=scheme.id,
+        min_target=payload.min_target,
+        max_target=payload.max_target,
+        incentive_percentage=payload.incentive_percentage,
+        fixed_bonus=payload.fixed_bonus,
+    )
+    db.add(rule)
+    db.commit()
+
+    return {
+        "message": f"Incentive scheme '{scheme.name}' created successfully",
+        "id": scheme.id,
+        "code": scheme.code,
+    }
 
 
 # ---------------------------------------------------------------------------

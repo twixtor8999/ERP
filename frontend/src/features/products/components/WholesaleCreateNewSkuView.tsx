@@ -76,8 +76,12 @@ export function WholesaleCreateNewSkuView() {
     }
 
     try {
+      const generatedCode = `SKU-${Date.now().toString().slice(-6)}`;
+      const displayName = kannadaName.trim() ? `${trimName} (${kannadaName.trim()})` : trimName;
       const res = await apiClient.post("/api/v1/admin/products", {
         name: trimName,
+        code: generatedCode,
+        display_name: displayName,
         kannada_name: kannadaName.trim() || undefined,
         category_name: category.trim() || "Atta And Sooji Flours",
         hsn_code: hsn.trim() || undefined,
@@ -88,13 +92,22 @@ export function WholesaleCreateNewSkuView() {
         opening_stock: parseInt(stock) || 0,
         reorder_level: parseInt(min) || 0,
         is_active: true,
+        initial_variant: {
+          variant_name: "Standard",
+          sku: generatedCode,
+          cost_price: costNum,
+          selling_price: priceNum,
+          mrp: mrp ? parseFloat(mrp) : priceNum,
+          initial_stock: parseInt(stock) || 0,
+        },
       });
+      const newSkuCode = res.data?.sku || res.data?.code || generatedCode;
       const newId = res.data?.id || (skus.length ? Math.max(...skus.map((s) => Number(s.id) || 0)) + 1 : 1);
       const newSku: SkuProduct = {
         id: newId,
-        name: trimName,
+        name: displayName,
         kannadaName: kannadaName.trim() || undefined,
-        code: res.data?.sku || `SKU-${String(newId).padStart(3, "0")}`,
+        code: newSkuCode,
         category: category.trim() || "Atta And Sooji Flours",
         hsn: hsn.trim(),
         gst: parseInt(gst) || 0,
@@ -111,7 +124,7 @@ export function WholesaleCreateNewSkuView() {
       setSkus(updated);
       saveStoredSkuProducts(updated);
 
-      toast.success(`SKU ${trimName} created successfully`);
+      toast.success(`SKU ${trimName} created and saved to database successfully`);
       navigate("/products?tab=list");
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to create SKU on server");
