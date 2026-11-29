@@ -49,8 +49,16 @@ export const WholesaleStockSplitView: React.FC<Props> = ({ onBack }) => {
   }, []);
 
   // Modals & 2nd Page Selected Record
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(() => {
+    return searchParams.get('tab') === 'add' || searchParams.get('action') === 'new' || !!searchParams.get('skuId');
+  });
   const [selectedSplit, setSelectedSplit] = useState<StockSplitRecord | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'add' || searchParams.get('action') === 'new' || !!searchParams.get('skuId')) {
+      setShowAddModal(true);
+    }
+  }, [searchParams]);
 
   // Check if user is viewing a dedicated voucher 2nd page
   const activeRecord = useMemo(() => {
@@ -137,7 +145,10 @@ export const WholesaleStockSplitView: React.FC<Props> = ({ onBack }) => {
   if (showAddModal) {
     return (
       <WholesaleAddStockSplitView
-        onBack={() => setShowAddModal(false)}
+        onBack={() => {
+          setShowAddModal(false);
+          setSearchParams({});
+        }}
         onSuccess={handleSplitCreated}
       />
     );

@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Plus, Search, Edit3 } from "lucide-react";
+import { ArrowLeft, Download, Plus, Search, Edit3, Scissors } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import {
@@ -346,19 +346,29 @@ export function WholesaleSkuListView() {
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200 shadow-sm">
         <button
           onClick={() => navigate("/dashboard")}
-          className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
+          className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           Back
         </button>
 
-        <button
-          onClick={handleExport}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Export
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate("/stock-split?tab=add")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded shadow-sm transition cursor-pointer"
+            title="Open Stock Split module"
+          >
+            <Scissors className="w-3.5 h-3.5" />
+            Stock Split
+          </button>
+          <button
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+        </div>
       </div>
 
       <div>
@@ -459,7 +469,7 @@ export function WholesaleSkuListView() {
                 </th>
                 <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-right">Margin %</th>
                 <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-center">Incentive ₹ / unit</th>
-                <th className="py-2.5 px-2.5 text-center w-20">Action</th>
+                <th className="py-2.5 px-2.5 text-center w-36">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-800">
@@ -548,13 +558,24 @@ export function WholesaleSkuListView() {
                         />
                       </td>
                       <td className="py-2 px-2.5 text-center">
-                        <button
-                          onClick={() => handleOpenEdit(s)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold border border-slate-300 transition"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          Edit
-                        </button>
+                        <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                          <button
+                            onClick={() => handleOpenEdit(s)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold border border-slate-300 transition cursor-pointer"
+                            title="Edit SKU"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => navigate(`/stock-split?tab=add&skuId=${s.id}`)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded text-xs font-semibold border border-amber-300 transition cursor-pointer"
+                            title="Split bulk box/bag into packets/pieces"
+                          >
+                            <Scissors className="w-3 h-3" />
+                            Add Split
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
