@@ -809,39 +809,7 @@ export function WholesaleOrdersPipelineView() {
   const rawTab = searchParams.get("tab") || "packing";
   const activeTab = rawTab.toLowerCase().replace(/[^a-z]/g, "");
 
-  const [orders, setOrders] = useState<PipelineOrder[]>(() => {
-    // Check if any real-time orders stored in local cache from CRM / Store
-    if (typeof window !== "undefined") {
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      if (storedPipeline) {
-        try {
-          const parsed = JSON.parse(storedPipeline);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            // Ensure newly added authoritative orders (like ORD-1690) are always merged in
-            const map = new Map(parsed.map((o: PipelineOrder) => [o.orderNo, normalizePipelineOrder(o)]));
-            for (const initO of INITIAL_PIPELINE_ORDERS) {
-              if (!map.has(initO.orderNo)) {
-                map.set(initO.orderNo, initO.stage !== "completed" ? { ...initO, vehicleNo: "" } : initO);
-              }
-            }
-            const loaded = Array.from(map.values());
-            if (!localStorage.getItem("pk_all_vehicle_default_cleared_v4")) {
-              localStorage.setItem("pk_all_vehicle_default_cleared_v4", "1");
-              const cleared = loaded.map((o) =>
-                o.stage === "packing" || o.stage === "invoice" ? { ...o, vehicleNo: "" } : o
-              );
-              safeSavePipelineOrders(cleared);
-              return cleared;
-            }
-            return loaded;
-          }
-        } catch {}
-      }
-    }
-    return INITIAL_PIPELINE_ORDERS.map((o) =>
-      o.stage === "packing" || o.stage === "invoice" ? { ...o, vehicleNo: "" } : o
-    );
-  });
+  const [orders, setOrders] = useState<PipelineOrder[]>([]);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
   const [justMovedToInvoiceIds, setJustMovedToInvoiceIds] = useState<Set<string>>(new Set());
@@ -983,9 +951,8 @@ export function WholesaleOrdersPipelineView() {
       }
       lastStorageMapRef.current = nextRaw;
 
-      // 1. Read crm_wholesale_pipeline_orders
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const pipelineOrders: PipelineOrder[] = storedPipeline ? JSON.parse(storedPipeline) : [];
+      // 1. Live orders are synced directly from Railway PostgreSQL
+      const pipelineOrders: PipelineOrder[] = [];
 
       // 2. Read CRM reports across all stored dates in localStorage
       const reportOrders: PipelineOrder[] = [];

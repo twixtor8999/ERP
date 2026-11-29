@@ -185,14 +185,10 @@ const STAFF_COLORS = [
 
 const TARGET_GOAL_AMOUNT = 120000; // ₹1.2 Lakh target for staff
 
+let memDashboardPipelineOrders: any[] = [];
+
 function getStoredPipelineOrders(): any[] {
-  try {
-    const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return memDashboardPipelineOrders;
 }
 
 function getDynamicStaffList(fDate?: string, tDate?: string): CrmStaffMember[] {
@@ -375,9 +371,7 @@ export function BusinessDashboardView() {
         }
 
         const nextPipeline = [...merged, ...Array.from(prevMap.values())];
-        try {
-          localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(nextPipeline));
-        } catch {}
+        memDashboardPipelineOrders = nextPipeline;
         setDataRevision((v) => v + 1);
       }
     } catch {
@@ -661,16 +655,9 @@ export function BusinessDashboardView() {
         (o) => o.orderNo === selectedSalesOrder.id || o.id === selectedSalesOrder.id
       );
 
-      let matchedPipelineOrder: any = null;
-      try {
-        const rawPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-        if (rawPipeline) {
-          const parsed = JSON.parse(rawPipeline);
-          if (Array.isArray(parsed)) {
-            matchedPipelineOrder = parsed.find((p: any) => p.orderNo === selectedSalesOrder.id);
-          }
-        }
-      } catch {}
+      const matchedPipelineOrder = memDashboardPipelineOrders.find(
+        (p: any) => p.orderNo === selectedSalesOrder.id
+      ) || null;
 
       const rawItems: Array<{ name: string; qty: number; rate: number; gstPct: number; amount: number }> =
         matchedCrmOrder && matchedCrmOrder.items.length > 0
