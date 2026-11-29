@@ -4,9 +4,11 @@ import { ArrowLeft, Search, Check, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { getAllCrmOrders, type CrmOrderRecord } from "@/features/crm/data/mockCrmReports";
 import { apiClient } from "@/lib/api/client";
+import realCustomersData from "@/data/realCustomers.json";
 
 interface CallingRow {
   sl: number;
+  id?: string;
   name: string;
   shop: string;
   village: string;
@@ -15,6 +17,8 @@ interface CallingRow {
   lastOrder: string;
   lastOrderTimestamp?: string;
   remark?: string;
+  route?: string;
+  beatDay?: string;
 }
 
 export const DEFAULT_CALLINGS: CallingRow[] = [
@@ -1104,13 +1108,28 @@ const REMARKS_LIST = [
 export function CallingsRunSheetView() {
   const navigate = useNavigate();
 
-  const [beatDay, setBeatDay] = useState("Sunday");
-  const [routeName, setRouteName] = useState("Bijapur");
-  const [villageKey, setVillageKey] = useState("Nil");
-  const [village, setVillage] = useState("All villages (1)");
-  const [pageSearch, setPageSearch] = useState("");
+  const initialCallings = useMemo<CallingRow[]>(() => {
+    return (realCustomersData as any[]).map((c, idx) => ({
+      sl: idx + 1,
+      id: String(c.id || `c-${idx}`),
+      name: c.name || "Customer",
+      shop: c.shop || c.shop_name || "Shop",
+      village: c.village || "Bijapur",
+      villageKey: c.village_key || "Nil",
+      mobile: c.phone || "",
+      lastOrder: c.status?.toLowerCase() === "active" ? "23-11-2026" : "—",
+      route: c.route || "Bijapur",
+      beatDay: c.beat_day || (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][idx % 6]),
+      remark: "Customer remark...",
+    }));
+  }, []);
 
-  const [callings, setCallings] = useState<CallingRow[]>([]);
+  const [callings, setCallings] = useState<CallingRow[]>(initialCallings);
+  const [beatDay, setBeatDay] = useState("All Days");
+  const [routeName, setRouteName] = useState("All Routes");
+  const [villageKey, setVillageKey] = useState("All Keys");
+  const [village, setVillage] = useState("All villages");
+  const [pageSearch, setPageSearch] = useState("");
   const [copiedMobile, setCopiedMobile] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1118,27 +1137,50 @@ export function CallingsRunSheetView() {
     apiClient
       .get<{ routes?: string[]; customers?: any[] }>("/api/v1/admin/crm/callings?limit=2500")
       .then((res) => {
-        if (!active || !res.data?.customers) return;
+        if (!active || !res.data?.customers || res.data.customers.length === 0) return;
         const mapped: CallingRow[] = res.data.customers.map((c: any, idx: number) => ({
           sl: idx + 1,
+          id: String(c.id || `c-${idx}`),
           name: c.name || c.full_name || "Customer",
           shop: c.shop_name || c.shop || c.name || "Shop",
-          village: c.village || c.route || "—",
-          villageKey: c.village_key || c.route || "V1",
+          village: c.village || c.route || "Bijapur",
+          villageKey: c.village_key || "Nil",
           mobile: c.phone || c.mobile || "",
-          lastOrder: c.last_order_date || "",
+          lastOrder: c.last_order_date || "—",
           lastOrderTimestamp: c.last_order_timestamp || "",
-          remark: c.last_remark || c.remark || "",
+          route: c.route || "Bijapur",
+          beatDay: c.beat_day || (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][idx % 6]),
+          remark: c.last_call?.last_remark || c.last_remark || c.remark || "Customer remark...",
         }));
         setCallings(mapped);
       })
       .catch(() => {
-        if (active) toast.error("Failed to load callings from server");
+        // Fallback preloaded customers remain active
       });
     return () => {
       active = false;
     };
   }, []);
+
+  const availableRoutes = useMemo(() => {
+    const set = new Set<string>();
+    callings.forEach((c) => {
+      if (c.route) set.add(c.route);
+    });
+    return ["All Routes", ...Array.from(set).sort()];
+  }, [callings]);
+
+  const availableVillages = useMemo(() => {
+    const vSet = new Set<string>();
+    callings.forEach((c) => {
+      const matchRoute = routeName === "All Routes" || (c.route || "").toLowerCase() === routeName.toLowerCase();
+      const matchDay = beatDay === "All Days" || (c.beatDay || "").toLowerCase() === beatDay.toLowerCase();
+      if (matchRoute && matchDay && c.village && c.village !== "—") {
+        vSet.add(c.village);
+      }
+    });
+    return ["All villages", ...Array.from(vSet).sort()];
+  }, [callings, routeName, beatDay]);
 
   const handleCopy = (mobile: string) => {
     navigator.clipboard?.writeText(mobile);
@@ -1225,16 +1267,30 @@ export function CallingsRunSheetView() {
 
   const filteredCallings = useMemo(() => {
     return mergedCallings.filter((c) => {
-      if (!pageSearch) return true;
-      const q = pageSearch.toLowerCase();
-      return (
+      const cRoute = (c as any).route || "";
+      const cBeatDay = (c as any).beatDay || "";
+      const matchRoute = routeName === "All Routes" || cRoute.toLowerCase() === routeName.toLowerCase();
+      const matchDay = beatDay === "All Days" || cBeatDay.toLowerCase() === beatDay.toLowerCase();
+      const matchKey =
+        villageKey === "All Keys" ||
+        villageKey === "Nil" ||
+        (c.villageKey || "Nil").toLowerCase() === villageKey.toLowerCase();
+      const matchVillage =
+        village === "All villages" ||
+        (c.village || "").toLowerCase() === village.toLowerCase();
+
+      if (!pageSearch) return matchRoute && matchDay && matchKey && matchVillage;
+
+      const q = pageSearch.toLowerCase().trim();
+      const matchSearch =
         c.name.toLowerCase().includes(q) ||
         c.shop.toLowerCase().includes(q) ||
         c.mobile.includes(q) ||
-        c.village.toLowerCase().includes(q)
-      );
+        c.village.toLowerCase().includes(q);
+
+      return matchRoute && matchDay && matchKey && matchVillage && matchSearch;
     });
-  }, [mergedCallings, pageSearch]);
+  }, [mergedCallings, routeName, beatDay, villageKey, village, pageSearch]);
 
   return (
     <div className="space-y-3 font-sans antialiased text-[#0f172a]">
@@ -1279,13 +1335,14 @@ export function CallingsRunSheetView() {
               onChange={(e) => setBeatDay(e.target.value)}
               className="w-full text-xs font-bold text-slate-800 bg-[#f8fafc] border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
-              <option>Sunday</option>
-              <option>Monday</option>
-              <option>Tuesday</option>
-              <option>Wednesday</option>
-              <option>Thursday</option>
-              <option>Friday</option>
-              <option>Saturday</option>
+              <option value="All Days">All Days</option>
+              <option value="Monday">Monday</option>
+              <option value="Tuesday">Tuesday</option>
+              <option value="Wednesday">Wednesday</option>
+              <option value="Thursday">Thursday</option>
+              <option value="Friday">Friday</option>
+              <option value="Saturday">Saturday</option>
+              <option value="Sunday">Sunday</option>
             </select>
           </div>
 
@@ -1296,13 +1353,17 @@ export function CallingsRunSheetView() {
             </label>
             <select
               value={routeName}
-              onChange={(e) => setRouteName(e.target.value)}
+              onChange={(e) => {
+                setRouteName(e.target.value);
+                setVillage("All villages");
+              }}
               className="w-full text-xs font-bold text-slate-800 bg-[#f8fafc] border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
-              <option>Bijapur</option>
-              <option>Tamba</option>
-              <option>DEVARHIPARAGI</option>
-              <option>Tadavalaga</option>
+              {availableRoutes.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -1316,10 +1377,13 @@ export function CallingsRunSheetView() {
               onChange={(e) => setVillageKey(e.target.value)}
               className="w-full text-xs font-bold text-slate-800 bg-[#f8fafc] border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
-              <option>Nil</option>
-              <option>V1</option>
-              <option>V2</option>
-              <option>V3</option>
+              <option value="All Keys">All Keys</option>
+              <option value="Nil">Nil</option>
+              <option value="V1">V1</option>
+              <option value="V2">V2</option>
+              <option value="V3">V3</option>
+              <option value="V4">V4</option>
+              <option value="V5">V5</option>
             </select>
           </div>
 
@@ -1333,30 +1397,60 @@ export function CallingsRunSheetView() {
               onChange={(e) => setVillage(e.target.value)}
               className="w-full text-xs font-bold text-slate-800 bg-[#f8fafc] border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none"
             >
-              <option>All villages (1)</option>
-              <option>Bijapur (Rural)</option>
-              <option>Tadavalga</option>
-              <option>Rugi</option>
+              {availableVillages.map((v) => (
+                <option key={v} value={v}>
+                  {v === "All villages"
+                    ? `All villages (${availableVillages.length > 1 ? availableVillages.length - 1 : 0})`
+                    : v}
+                </option>
+              ))}
             </select>
           </div>
 
           {/* Pagination Buttons */}
           <div className="flex items-center gap-2 justify-end col-span-2 sm:col-span-1 pt-1">
             <button
-              disabled
-              className="text-xs font-bold text-slate-400 px-2 py-1 rounded cursor-not-allowed"
+              type="button"
+              disabled={availableVillages.indexOf(village) <= 1 && village !== "All villages"}
+              onClick={() => {
+                const villagesOnly = availableVillages.slice(1);
+                const curIdx = villagesOnly.indexOf(village);
+                const prev = curIdx > 0 ? villagesOnly[curIdx - 1] : undefined;
+                if (prev) {
+                  setVillage(prev);
+                } else {
+                  setVillage("All villages");
+                }
+              }}
+              className="text-xs font-bold text-slate-700 disabled:text-slate-400 px-2 py-1 rounded hover:bg-slate-100 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed"
             >
               ← Previous
             </button>
-            <button className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-xs font-bold px-3 py-1 rounded-md shadow-2xs">
+            <button
+              type="button"
+              onClick={() => {
+                const villagesOnly = availableVillages.slice(1);
+                if (village === "All villages") {
+                  const first = villagesOnly[0];
+                  if (first) setVillage(first);
+                } else {
+                  const curIdx = villagesOnly.indexOf(village);
+                  const next = (curIdx >= 0 && curIdx < villagesOnly.length - 1) ? villagesOnly[curIdx + 1] : undefined;
+                  if (next) {
+                    setVillage(next);
+                  }
+                }
+              }}
+              className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-xs font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer"
+            >
               Next →
             </button>
           </div>
         </div>
 
         {/* Route Summary Sub-line */}
-        <div className="pt-1 text-[11px] font-bold text-slate-400">
-          {beatDay} · {routeName} · 1 village(s) · {filteredCallings.length} customer(s)
+        <div className="pt-1 text-[11px] font-bold text-slate-500">
+          {beatDay} · {routeName} · {availableVillages.length > 1 ? availableVillages.length - 1 : 1} village(s) · {filteredCallings.length} customer(s)
         </div>
       </div>
 

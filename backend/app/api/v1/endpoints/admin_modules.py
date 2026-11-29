@@ -4717,17 +4717,24 @@ def get_crm_callings_sheet(
     except Exception:
         pass
 
+    # Safe limit conversion
+    try:
+        lim = int(limit) if limit is not None else 5000
+    except (TypeError, ValueError):
+        lim = 5000
+
     # 2. Query real customers with eagerly loaded customer addresses
     q = (
         select(Customer)
         .options(joinedload(Customer.addresses))
         .where(Customer.organization_id == org_id)
         .order_by(Customer.display_name.asc())
-        .limit(limit)
+        .limit(lim)
     )
 
-    if search and search.strip():
-        term = f"%{search.strip()}%"
+    search_str = search.strip() if (search and isinstance(search, str)) else None
+    if search_str:
+        term = f"%{search_str}%"
         q = q.where(
             or_(
                 Customer.display_name.ilike(term),
