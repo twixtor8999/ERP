@@ -5485,11 +5485,15 @@ def get_crm_telecaller_reports(
             orders_per_cust[o.customer_id] = orders_per_cust.get(o.customer_id, 0) + 1
 
     if visited_customer_ids:
-        v_custs = db.scalars(
-            select(Customer)
-            .options(joinedload(Customer.addresses))
-            .where(Customer.id.in_(visited_customer_ids))
-        ).unique().all()
+        v_custs = (
+            db.scalars(
+                select(Customer)
+                .options(joinedload(Customer.addresses))
+                .where(Customer.id.in_(visited_customer_ids))
+            )
+            .unique()
+            .all()
+        )
         for vc in v_custs:
             full = f"{vc.first_name} {vc.last_name or ''}".strip()
             disp = vc.display_name or vc.company_name or full
@@ -5498,19 +5502,22 @@ def get_crm_telecaller_reports(
                 person = parts[1].strip()
                 if person:
                     disp = person
-            vc_addr = vc.addresses[0] if (hasattr(vc, "addresses") and vc.addresses) else None
-            vc_vil = (
-                (vc_addr.address_line1 if vc_addr and vc_addr.address_line1 else None)
+            addr = vc.addresses[0] if (hasattr(vc, "addresses") and vc.addresses) else None
+            village_name = (
+                (addr.address_line1 if addr and addr.address_line1 else None)
                 or getattr(vc, "address_line1", None)
-                or (vc_addr.city if vc_addr and vc_addr.city else None)
+                or (addr.city if addr and addr.city else None)
                 or getattr(vc, "city", None)
                 or "Bijapur"
-            )
+            ).strip()
+            if "http" in village_name.lower() or "maps" in village_name.lower():
+                village_name = "Bijapur"
+
             visited_customers.append({
                 "id": str(vc.id),
                 "name": disp.title(),
                 "shop_name": vc.company_name or "Kirani store",
-                "village": vc_vil,
+                "village": village_name,
                 "phone": vc.phone or "",
                 "orders_count": orders_per_cust.get(vc.id, 1),
             })

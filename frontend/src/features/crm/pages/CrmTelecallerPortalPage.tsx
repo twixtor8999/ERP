@@ -1595,11 +1595,21 @@ export function CrmTelecallerPortalPage() {
       }
     } catch {
       // Offline / fallback handling: Compute dynamically from authoritative CRM orders
-      setReportData(localReport);
+      // Safely preserve any already loaded orders so they never disappear on a transient failure
+      setReportData((prev) => {
+        if (prev.my_orders && prev.my_orders.length > (localReport.my_orders?.length || 0)) {
+          return prev;
+        }
+        return localReport;
+      });
 
-      if (localReport.my_orders && Array.isArray(localReport.my_orders)) {
-        setOrdersList(
-          localReport.my_orders.map((mo: any) => ({
+      const fallbackOrders = localReport.my_orders || [];
+      if (Array.isArray(fallbackOrders) && fallbackOrders.length > 0) {
+        setOrdersList((prevList) => {
+          if (prevList.length > fallbackOrders.length) {
+            return prevList;
+          }
+          return fallbackOrders.map((mo: any) => ({
             id: mo.id || `ord-${Math.random()}`,
             order_number: mo.order_number,
             order_date: mo.order_date,
@@ -1614,10 +1624,8 @@ export function CrmTelecallerPortalPage() {
             delivered: mo.delivered || "—",
             payment_method: "CASH",
             payment_status: "UNPAID",
-          }))
-        );
-      } else {
-        setOrdersList([]);
+          }));
+        });
       }
     }
   };
