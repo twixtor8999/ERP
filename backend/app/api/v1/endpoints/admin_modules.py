@@ -1684,6 +1684,7 @@ def list_admin_customers(
 ) -> list[dict[str, Any]]:
     stmt = (
         select(Customer)
+        .options(joinedload(Customer.addresses))
         .where(Customer.organization_id == current_user.organization_id)
     )
     if search and search.strip():
@@ -1693,18 +1694,35 @@ def list_admin_customers(
                 Customer.phone.ilike(s),
                 Customer.first_name.ilike(s),
                 Customer.last_name.ilike(s),
+                Customer.display_name.ilike(s),
+                Customer.company_name.ilike(s),
                 Customer.customer_code.ilike(s),
             )
         )
     stmt = stmt.order_by(Customer.created_at.desc()).limit(limit)
-    customers = db.scalars(stmt).all()
+    customers = db.scalars(stmt).unique().all()
 
     res = []
     for c in customers:
+        full_name = f"{c.first_name} {c.last_name or ''}".strip()
+        disp_name = c.display_name or c.first_name or full_name or "Customer"
+        company = c.company_name or disp_name
+        addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
+        village = (addr.address_line1 if addr and addr.address_line1 else "Bijapur").strip()
+        if "http" in village or "maps" in village:
+            village = "Bijapur"
+        route = (addr.city if addr and addr.city else "Bijapur").strip()
+
         res.append({
             "id": c.id,
             "customer_code": c.customer_code,
-            "full_name": f"{c.first_name} {c.last_name or ''}".strip(),
+            "name": disp_name,
+            "display_name": disp_name,
+            "full_name": full_name,
+            "company_name": company,
+            "shop_name": company,
+            "village": village,
+            "route": route,
             "phone": c.phone,
             "email": c.email,
             "credit_limit": float(c.credit_limit),

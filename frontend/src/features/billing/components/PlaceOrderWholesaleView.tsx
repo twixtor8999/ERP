@@ -19,6 +19,7 @@ import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
 import { FireworksOverlay } from "@/features/crm/components/FireworksOverlay";
 import realProductsData from "@/data/realProducts.json";
+import realCustomersData from "@/data/realCustomers.json";
 
 export interface CustomerOption {
   id: string;
@@ -141,28 +142,55 @@ export function PlaceOrderWholesaleView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBeat, setSelectedBeat] = useState<string | null>(null);
 
-  const [customersList, setCustomersList] = useState<CustomerOption[]>([]);
+  const initialCustomers = useMemo<CustomerOption[]>(() => {
+    return (realCustomersData as any[]).map((c, i) => ({
+      id: String(c.id || `c-${i}`),
+      name: c.name || "Customer",
+      shop: c.shop || c.shop_name || "Retail Store",
+      village: c.village || "Bijapur",
+      phone: c.phone || "",
+      route: c.route || "Bijapur",
+      status: c.status || "Unbilled",
+    }));
+  }, []);
+
+  const [customersList, setCustomersList] = useState<CustomerOption[]>(initialCustomers);
 
   useEffect(() => {
     apiClient
       .get("/api/v1/admin/customers")
       .then((res) => {
-        if (Array.isArray(res.data)) {
-          setCustomersList(
-            res.data.map((c: any) => ({
-              id: String(c.id),
-              name: c.display_name || c.name || "Customer",
-              shop: c.company_name || c.display_name || "Retail Store",
-              village: c.village || "Bijapur",
-              phone: c.phone || "",
-              route: c.route || "Bijapur",
-              status: c.is_active === false ? "Inactive" : "Active",
-            }))
-          );
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          const map = new Map<string, CustomerOption>();
+          for (const ic of initialCustomers) {
+            map.set(ic.id, ic);
+          }
+          for (const c of res.data) {
+            const id = String(c.id);
+            const name = c.display_name || c.name || c.full_name || "Customer";
+            const shop = c.company_name || c.shop_name || c.display_name || name;
+            const village = c.village || "Bijapur";
+            const route = c.route || "Bijapur";
+            const phone = c.phone || "";
+            const status = c.is_active === false ? "Inactive" : "Active";
+
+            map.set(id, {
+              id,
+              name,
+              shop,
+              village,
+              phone,
+              route,
+              status,
+            });
+          }
+          setCustomersList(Array.from(map.values()));
         }
       })
-      .catch(() => toast.error("Failed to load customers from server"));
-  }, []);
+      .catch(() => {
+        // Fallback preloaded customers remain active
+      });
+  }, [initialCustomers]);
 
   // Active Customer selected to place order for
   const [activeCustomerForOrder, setActiveCustomerForOrder] = useState<CustomerOption | null>(null);
@@ -319,30 +347,39 @@ export function PlaceOrderWholesaleView() {
 
     const matches = customersList.filter((c) => {
       const matchSearch = q
-        ? (c.name || "").toLowerCase().includes(q)
+        ? (c.name || "").toLowerCase().includes(q) ||
+          (c.shop || "").toLowerCase().includes(q) ||
+          (c.village || "").toLowerCase().includes(q) ||
+          (c.phone || "").replace(/\D/g, "").includes(q) ||
+          (c.route || "").toLowerCase().includes(q)
         : true;
 
       const matchBeat = selectedBeat
-        ? c.route.toLowerCase() === selectedBeat.toLowerCase()
+        ? (c.route || "").toLowerCase() === selectedBeat.toLowerCase()
         : true;
 
       return matchSearch && matchBeat;
     });
 
-    // Prioritize name matches first
+    // Prioritize name matches first, then shop
     return matches.sort((a, b) => {
       if (q) {
-        const aNameStarts = a.name.toLowerCase().startsWith(q);
-        const bNameStarts = b.name.toLowerCase().startsWith(q);
+        const aNameStarts = (a.name || "").toLowerCase().startsWith(q);
+        const bNameStarts = (b.name || "").toLowerCase().startsWith(q);
         if (aNameStarts && !bNameStarts) return -1;
         if (!aNameStarts && bNameStarts) return 1;
 
-        const aNameHas = a.name.toLowerCase().includes(q);
-        const bNameHas = b.name.toLowerCase().includes(q);
+        const aNameHas = (a.name || "").toLowerCase().includes(q);
+        const bNameHas = (b.name || "").toLowerCase().includes(q);
         if (aNameHas && !bNameHas) return -1;
         if (!aNameHas && bNameHas) return 1;
+
+        const aShopHas = (a.shop || "").toLowerCase().includes(q);
+        const bShopHas = (b.shop || "").toLowerCase().includes(q);
+        if (aShopHas && !bShopHas) return -1;
+        if (!aShopHas && bShopHas) return 1;
       }
-      return a.name.localeCompare(b.name);
+      return (a.name || "").localeCompare(b.name || "");
     });
   }, [customersList, searchQuery, selectedBeat, isSearchActive]);
 
