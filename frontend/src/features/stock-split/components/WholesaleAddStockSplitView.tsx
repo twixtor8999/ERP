@@ -23,12 +23,16 @@ interface SplitItemRow {
 
 // Legacy AISB v5 NXSZ unit pattern to extract base family name (e.g. "Fried Gram Fine 30Kg Bag" -> "fried gram fine")
 const NXSZ_REGEX = /\(?\b\d+(?:[.\/]\d+)?\s*(?:kgs?|kilo(?:gram)?s?|gms?|grams?|g|gr|ltrs?|litres?|liters?|l|ml|pcs?|pkts?|nos?)\b\)?|\(?\b(?:half|quarter)\s*kg\b\)?/gi;
+const CONTAINER_REGEX = /\b(?:boxes|box|bags?|packets?|pkts?|pouches|pouch|tins?|bottles?|cans?|drums?|cartons?|cases?|tubs?|jars?)\b/gi;
+const PRICE_REGEX = /\b\d+(?:\.\d+)?\s*(?:rs|inr|rupees?)\b/gi;
 
 export function getProductBaseFamily(name: string): string {
   if (!name) return '';
   return String(name)
     .toLowerCase()
     .replace(NXSZ_REGEX, ' ')
+    .replace(CONTAINER_REGEX, ' ')
+    .replace(PRICE_REGEX, ' ')
     .replace(/\b(?:x|\*)\s*\d+\b/g, ' ')
     .replace(/[^a-z0-9\u0C80-\u0CFF\u0900-\u097F]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -272,11 +276,37 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
 
   const handleSelectParent = (sku: SplitSkuOption) => {
     setSelectedParentId(String(sku.id));
-    setOutQtyInput('');
-    setSplitRows([createSplitRow(0)]);
+    setOutQtyInput('1');
     setShrinkageItemId('');
     setShrinkagePrice('');
     setShrinkageQtyInput('');
+
+    // Pre-calculate matching sister variations
+    const parentBaseFamily = getProductBaseFamily(sku.name);
+    const pPack = parsePackSize(sku.name);
+    const variations = skuOptions.filter((s) => {
+      if (String(s.id) === String(sku.id)) return false;
+      const childBase = getProductBaseFamily(s.name);
+      return Boolean(
+        parentBaseFamily &&
+        childBase &&
+        (childBase === parentBaseFamily || childBase.includes(parentBaseFamily) || parentBaseFamily.includes(childBase))
+      );
+    });
+
+    const initialRow = createSplitRow(0);
+    // Auto-select child if variations exist
+    const firstChild = variations[0];
+    if (firstChild) {
+      initialRow.childId = String(firstChild.id);
+      initialRow.sellingPrice = firstChild.price > 0 ? String(firstChild.price) : '';
+      const cPack = parsePackSize(firstChild.name);
+      if (cPack.unit === pPack.unit && cPack.baseQty > 0) {
+        const calc = Math.round((pPack.baseQty / cPack.baseQty) * 1000) / 1000;
+        if (calc > 0) initialRow.inQty = String(calc);
+      }
+    }
+    setSplitRows([initialRow]);
   };
 
   const handleRowChange = (uid: string, patch: Partial<SplitItemRow>) => {
@@ -529,16 +559,20 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                       ? ((outQtyNum * parentSku.cost) / totalInQty).toFixed(2)
                       : 'auto';
 
-                  // Variation Matching: Filter only sister items sharing the same parent product family
+                  // Strict Variation Matching: Filter only sister items sharing the same parent product family
                   const parentBaseFamily = getProductBaseFamily(parentSku.name);
                   const matchingVariations = skuOptions.filter((s) => {
                     if (String(s.id) === String(parentSku.id)) return false;
                     const childBase = getProductBaseFamily(s.name);
-                    return Boolean(parentBaseFamily && childBase && (childBase === parentBaseFamily || childBase.includes(parentBaseFamily) || parentBaseFamily.includes(childBase)));
+                    return Boolean(
+                      parentBaseFamily &&
+                      childBase &&
+                      (childBase === parentBaseFamily || childBase.includes(parentBaseFamily) || parentBaseFamily.includes(childBase))
+                    );
                   });
 
-                  // If matching variations exist, restrict to them; otherwise fall back to remaining items
-                  const selectableChildOptions = matchingVariations.length > 0 ? matchingVariations : skuOptions.filter((s) => String(s.id) !== String(parentSku.id));
+                  // STRICT ENFORCEMENT: Only display true product family variations (children)
+                  const selectableChildOptions = matchingVariations;
                   return (
                     <div
                       key={row.uid}
