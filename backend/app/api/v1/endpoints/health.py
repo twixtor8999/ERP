@@ -23,7 +23,7 @@ _process_start_time = time.time()
     summary="Application Health Probe",
     description="Returns high-level application status, version, and uptime while keeping database connection warm.",
 )
-async def check_app_health(db: Session = Depends(get_db)) -> dict[str, Any]:
+def check_app_health(db: Session = Depends(get_db)) -> dict[str, Any]:
     uptime = int(time.time() - _process_start_time)
     # Low-overhead ping to ensure connection pool fairy is active and ready
     try:
@@ -47,7 +47,7 @@ async def check_app_health(db: Session = Depends(get_db)) -> dict[str, Any]:
     summary="Database Connectivity Probe",
     description="Tests active connection to PostgreSQL and measures query round-trip latency.",
 )
-async def check_database_health(db: Session = Depends(get_db)) -> Response | dict[str, Any]:
+def check_database_health(db: Session = Depends(get_db)) -> Response | dict[str, Any]:
     start_time = time.perf_counter()
     try:
         # Execute low-overhead ping query

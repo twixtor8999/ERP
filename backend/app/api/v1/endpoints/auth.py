@@ -192,7 +192,7 @@ def _normalize_login_candidates(identifier: str) -> list[str]:
 
 @router.post("/login", response_model=LoginSuccessResponse)
 @limiter.limit("15/minute")
-async def login(
+def login(
     credentials: LoginRequest,
     response: Response,
     request: Request,
@@ -449,7 +449,7 @@ async def login(
 
 
 @router.post("/refresh", response_model=TokenRefreshResponse)
-async def refresh_access_token(
+def refresh_access_token(
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
@@ -541,7 +541,7 @@ async def refresh_access_token(
 
 
 @router.post("/logout")
-async def logout(
+def logout(
     request: Request,
     response: Response,
     current_user: AuthContext = Depends(get_current_user),
@@ -572,7 +572,7 @@ async def logout(
 
 
 @router.get("/me", response_model=UserProfileResponse)
-async def get_me(
+def get_me(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> UserProfileResponse:
