@@ -5742,64 +5742,59 @@ def get_crm_orders_status(
     )
 
     orders = db.scalars(stmt).all()
+    if not orders:
+        return []
 
-    # Backfill restock once for any order marked RETURNED today (2026-11-27 IST+) before restock wiring deployed
-    today_restock_cutoff = datetime(2026, 11, 26, 18, 30, tzinfo=UTC)
-    did_backfill = False
-    for o in orders:
-        if o.status == "RETURNED" and o.delivered_at:
-            d_utc = o.delivered_at if o.delivered_at.tzinfo else o.delivered_at.replace(tzinfo=UTC)
-            if d_utc >= today_restock_cutoff:
-                restocked = _restock_order_items_on_return_or_cancel(
-                    db=db,
-                    org_id=org_id,
-                    order=o,
-                    returned_items=None,
-                    restock_all=True,
-                    reference_type="ORDER_RETURN",
-                    default_reason=o.delivery_failure_reason or "Full return at delivery",
-                    actor_id=current_user.user_id,
-                )
-                if restocked > 0:
-                    did_backfill = True
-    if did_backfill:
-        db.commit()
-
-    cust_ids = [o.customer_id for o in orders if o.customer_id]
-    custs = (
-        {
-            c.id: c
-            for c in db.scalars(
-                select(Customer)
-                .options(joinedload(Customer.addresses))
-                .where(Customer.id.in_(cust_ids))
-            )
-            .unique()
-            .all()
-        }
-        if cust_ids
-        else {}
-    )
+    cust_ids = list({o.customer_id for o in orders if o.customer_id})
+    cust_rows: dict[str, tuple[str | None, str | None, str | None]] = {}
+    addr_by_cust: dict[str, tuple[str | None, str | None]] = {}
+    if cust_ids:
+        for cid, dname, cname, cphone in db.execute(
+            select(
+                Customer.id,
+                Customer.display_name,
+                Customer.company_name,
+                Customer.phone,
+            ).where(Customer.id.in_(cust_ids))
+        ).all():
+            cust_rows[cid] = (dname, cname, cphone)
+        for cid, line1, acity in db.execute(
+            select(
+                CustomerAddress.customer_id,
+                CustomerAddress.address_line1,
+                CustomerAddress.city,
+            ).where(CustomerAddress.customer_id.in_(cust_ids))
+        ).all():
+            if cid not in addr_by_cust:
+                addr_by_cust[cid] = (line1, acity)
 
     order_ids = [o.id for o in orders]
     inv_by_order: dict[str, str] = {}
-    if order_ids:
-        for oid, inv_no in db.execute(
-            select(Invoice.order_id, Invoice.invoice_number).where(Invoice.order_id.in_(order_ids))
-        ).all():
-            if oid and inv_no:
-                inv_by_order[oid] = inv_no
+    for oid, inv_no in db.execute(
+        select(Invoice.order_id, Invoice.invoice_number).where(Invoice.order_id.in_(order_ids))
+    ).all():
+        if oid and inv_no:
+            inv_by_order[oid] = inv_no
 
-    all_items = db.scalars(select(OrderItem).where(OrderItem.order_id.in_(order_ids))).all() if order_ids else []
     items_by_order: dict[str, list[dict[str, Any]]] = {}
-    for it in all_items:
-        items_by_order.setdefault(it.order_id, []).append({
-            "id": it.id,
-            "product_name": it.product_name or "Item",
-            "sku": it.sku or "SKU",
-            "quantity": float(it.quantity or 0),
-            "unit_price": float(it.unit_price or 0),
-            "total_amount": float(it.total_amount or 0),
+    for oid, it_id, p_name, sku, qty, u_price, t_amt in db.execute(
+        select(
+            OrderItem.order_id,
+            OrderItem.id,
+            OrderItem.product_name,
+            OrderItem.sku,
+            OrderItem.quantity,
+            OrderItem.unit_price,
+            OrderItem.total_amount,
+        ).where(OrderItem.order_id.in_(order_ids))
+    ).all():
+        items_by_order.setdefault(oid, []).append({
+            "id": it_id,
+            "product_name": p_name or "Item",
+            "sku": sku or "SKU",
+            "quantity": float(qty or 0),
+            "unit_price": float(u_price or 0),
+            "total_amount": float(t_amt or 0),
         })
 
     results = []
@@ -5817,13 +5812,14 @@ def get_crm_orders_status(
                 users_name_map[u.id] = u.full_name.strip()
 
     for o in orders:
-        c = custs.get(o.customer_id)
-        if c and c.display_name and " - " in c.display_name:
-            contact_person = c.display_name.split(" - ")[-1].strip()
-        elif c and c.company_name:
-            contact_person = c.company_name.strip()
-        elif c and c.display_name:
-            contact_person = c.display_name.strip()
+        c_row = cust_rows.get(o.customer_id) if o.customer_id else None
+        c_dname, c_cname, c_phone = c_row if c_row else (None, None, None)
+        if c_dname and " - " in c_dname:
+            contact_person = c_dname.split(" - ")[-1].strip()
+        elif c_cname:
+            contact_person = c_cname.strip()
+        elif c_dname:
+            contact_person = c_dname.strip()
         else:
             contact_person = o.shipping_recipient_name or "Retail Store"
 
@@ -5880,10 +5876,9 @@ def get_crm_orders_status(
             elif raw_uid and "-" not in raw_uid and len(raw_uid) < 40:
                 created_by_name = raw_uid.split("[")[0].strip()
 
-        addr = c.addresses[0] if (c and hasattr(c, "addresses") and c.addresses) else None
+        addr_line1, addr_city = addr_by_cust.get(o.customer_id, (None, None)) if o.customer_id else (None, None)
         raw_vil = (
-            (addr.address_line1 if addr and addr.address_line1 else None)
-            or getattr(c, "city", None)
+            addr_line1
             or o.shipping_address_line1
             or "Bijapur"
         ).strip()
@@ -5893,8 +5888,7 @@ def get_crm_orders_status(
             else:
                 raw_vil = raw_vil.split(",")[0].strip()
         raw_route = (
-            (addr.city if addr and addr.city else None)
-            or getattr(c, "state", None)
+            addr_city
             or o.shipping_city
             or "Bijapur"
         ).strip()
@@ -5934,8 +5928,8 @@ def get_crm_orders_status(
             "invoice_number": inv_by_order.get(o.id),
             "order_date": o_date_iso,
             "customer_name": contact_person,
-            "customer_phone": o.shipping_phone or (c.phone if c else "-"),
-            "shop_name": (c.company_name or c.display_name or "Retail Store") if c else "Retail Store",
+            "customer_phone": o.shipping_phone or (c_phone or "-"),
+            "shop_name": (c_cname or c_dname or "Retail Store"),
             "village": raw_vil or "Bijapur",
             "route": raw_route or "Bijapur",
             "created_by": created_by_name,

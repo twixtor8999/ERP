@@ -846,8 +846,12 @@ export function WholesaleOrdersPipelineView() {
   const [appliedToDate, setAppliedToDate] = useState(todayStr);
   const [pageSearch, setPageSearch] = useState("");
 
+  const isFetchingOrdersRef = useRef(false);
+
   // Sync real-time orders from backend API
   const fetchLiveOrders = useCallback(async (start?: string, end?: string) => {
+    if (isFetchingOrdersRef.current && !start && !end) return;
+    isFetchingOrdersRef.current = true;
     try {
       const sDate = start || appliedFromDate;
       const eDate = end || appliedToDate;
@@ -983,8 +987,10 @@ export function WholesaleOrdersPipelineView() {
       }
     } catch {
       toast.error("Failed to load orders from server");
+    } finally {
+      isFetchingOrdersRef.current = false;
     }
-  }, []);
+  }, [appliedFromDate, appliedToDate]);
 
   // Fetch on mount and poll real-time orders directly from PostgreSQL API every 15 seconds
   useEffect(() => {
