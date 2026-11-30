@@ -23,11 +23,14 @@ from app.modules.inventory.service import (
     broadcast_inventory_updates_sync,
     execute_stock_split,
     finalize_order_reservations_to_sales,
+    get_cached_crm_orders,
     get_cached_stock_movements,
+    invalidate_crm_orders_cache,
     reconcile_organization_inventory,
     record_stock_movement,
     release_order_reservations_on_cancel,
     reserve_order_item_stock,
+    set_cached_crm_orders,
     set_cached_stock_movements,
 )
 from app.database.session import get_db
@@ -5129,6 +5132,12 @@ def place_crm_quick_order(
             actor_id=current_user.user_id,
             extra_data={"order_id": order.id, "order_number": order.order_number, "merged": True},
         )
+        _broadcast_order_event_sync(
+            order=order,
+            event_type="ORDER_MERGED",
+            summary=f"Order {order.order_number} merged",
+            actor_id=current_user.user_id,
+        )
         return {
             "success": True,
             "merged": True,
@@ -5363,6 +5372,12 @@ def place_crm_quick_order(
         actor_id=current_user.user_id,
         extra_data={"order_id": order.id, "order_number": order_no},
     )
+    _broadcast_order_event_sync(
+        order=order,
+        event_type="ORDER_CREATED",
+        summary=f"New CRM order {order_no} placed",
+        actor_id=current_user.user_id,
+    )
 
     return {
         "success": True,
@@ -5416,7 +5431,12 @@ def get_crm_telecaller_reports(
         Order.organization_id == org_id,
         func.upper(func.coalesce(Order.status, "")) != "CANCELLED",
     ]
-    order_date_expr = func.coalesce(Order.order_date, func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date))
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    order_date_expr = (
+        func.coalesce(Order.order_date, func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date))
+        if is_pg
+        else func.coalesce(Order.order_date, func.date(Order.created_at))
+    )
     if s_date:
         order_conditions.append(order_date_expr >= s_date)
     if e_date:
@@ -5761,20 +5781,81 @@ def get_crm_team_reports(
     }
 
 
+def _broadcast_order_event_sync(
+    order: Order,
+    event_type: str,
+    summary: str,
+    actor_id: str | None = None,
+) -> None:
+    """Invalidate order cache and publish minimal branch-scoped order event after db.commit()."""
+    invalidate_crm_orders_cache(order.organization_id)
+    try:
+        ws_manager.broadcast_event_sync(
+            event_type=event_type,
+            organization_id=order.organization_id,
+            branch_id=order.branch_id or "",
+            summary=summary,
+            data={
+                "order_id": order.id,
+                "order_number": (order.order_number or "").replace("-B", ""),
+                "order_status": order.status,
+                "branch_id": order.branch_id,
+                "organization_id": order.organization_id,
+                "total_amount": float(order.total_amount or 0),
+                "created_at": order.created_at.isoformat() if order.created_at else None,
+                "updated_at": order.updated_at.isoformat() if order.updated_at else None,
+            },
+            source_user_id=actor_id,
+        )
+    except Exception:
+        pass
+
+
 @router.get("/crm/orders")
 def get_crm_orders_status(
     limit: int = 100,
+    offset: int = 0,
     search: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    stage: str | None = None,
+    branch_id: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, branch_id, x_branch_id)
     ist = ZoneInfo("Asia/Kolkata")
-    
-    conditions = [Order.organization_id == org_id]
-    order_date_expr = func.coalesce(Order.order_date, func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date))
+
+    q_clean = (search or "").strip().lower()
+    stage_clean = (stage or "").strip().lower()
+    cache_key = (
+        org_id,
+        eff_branch_id or ("_".join(sorted(allowed_branches)) if allowed_branches else "all"),
+        (start_date or "").strip(),
+        (end_date or "").strip(),
+        stage_clean,
+        q_clean,
+        limit,
+        offset,
+    )
+    cached = get_cached_crm_orders(cache_key)
+    if cached is not None:
+        return cached
+
+    conditions: list[Any] = [Order.organization_id == org_id]
+    if eff_branch_id:
+        conditions.append(Order.branch_id == eff_branch_id)
+    elif allowed_branches:
+        conditions.append(Order.branch_id.in_(allowed_branches))
+
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    order_date_expr = (
+        func.coalesce(Order.order_date, func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date))
+        if is_pg
+        else func.coalesce(Order.order_date, func.date(Order.created_at))
+    )
     if start_date:
         try:
             s_d = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
@@ -5788,21 +5869,48 @@ def get_crm_orders_status(
         except ValueError:
             pass
 
+    if stage_clean and stage_clean != "all":
+        stage_status_map = {
+            "packing": ("PLACED", "CONFIRMED", "PROCESSING", "PACKING"),
+            "invoice": ("INVOICED", "INVOICE", "PACKED"),
+            "dispatch": ("DISPATCHED",),
+            "delivery": ("OUT_FOR_DELIVERY",),
+            "completed": ("DELIVERED", "COMPLETED"),
+            "return": ("RETURNED", "RETURN"),
+            "cancelled": ("CANCELLED",),
+        }
+        if stage_clean in stage_status_map:
+            conditions.append(func.upper(Order.status).in_(stage_status_map[stage_clean]))
+
     placed_ts_expr = func.coalesce(Order.placed_at, Order.created_at)
+    stmt = select(Order)
+    if q_clean:
+        like_pat = f"%{q_clean}%"
+        stmt = stmt.outerjoin(Customer, Order.customer_id == Customer.id)
+        conditions.append(
+            or_(
+                Order.order_number.ilike(like_pat),
+                Order.shipping_recipient_name.ilike(like_pat),
+                Order.shipping_phone.ilike(like_pat),
+                Customer.display_name.ilike(like_pat),
+                Customer.company_name.ilike(like_pat),
+            )
+        )
     stmt = (
-        select(Order)
-        .where(*conditions)
+        stmt.where(*conditions)
         .order_by(
             order_date_expr.desc(),
             placed_ts_expr.desc(),
             Order.created_at.desc(),
             Order.id.desc(),
         )
+        .offset(offset)
         .limit(limit)
     )
 
     orders = db.scalars(stmt).all()
     if not orders:
+        set_cached_crm_orders(cache_key, [])
         return []
 
     cust_ids = list({o.customer_id for o in orders if o.customer_id})
@@ -5984,9 +6092,12 @@ def get_crm_orders_status(
 
         results.append({
             "id": o.id,
+            "branch_id": o.branch_id,
             "order_number": disp_order_no,
             "invoice_number": inv_by_order.get(o.id),
             "order_date": o_date_iso,
+            "created_at": o.created_at.isoformat() if o.created_at else None,
+            "updated_at": o.updated_at.isoformat() if o.updated_at else None,
             "customer_name": contact_person,
             "customer_phone": o.shipping_phone or (c_phone or "-"),
             "shop_name": (c_cname or c_dname or "Retail Store"),
@@ -6011,6 +6122,7 @@ def get_crm_orders_status(
             "delivery_notes": o.delivery_notes,
             "items": items_by_order.get(o.id, []),
         })
+    set_cached_crm_orders(cache_key, results)
     return results
 
 
@@ -6348,6 +6460,12 @@ def update_crm_order_stage(
             actor_id=current_user.user_id,
             extra_data={"order_id": order.id, "order_number": order.order_number, "stage": stage},
         )
+        _broadcast_order_event_sync(
+            order=order,
+            event_type="ORDER_CANCELLED" if stage == "cancelled" else "ORDER_STAGE_CHANGED",
+            summary=f"Order {order.order_number} moved to {stage}",
+            actor_id=current_user.user_id,
+        )
         return {"status": "success", "order_id": order.id, "stage": stage, "db_status": order.status, "restocked_qty": restocked_qty}
 
     return {"status": "cached", "order_id": order_id, "stage": stage}
@@ -6403,6 +6521,12 @@ def update_crm_order_item_qty(
         summary=f"Order {order.order_number} item {payload.product_name} quantity adjusted",
         actor_id=current_user.user_id,
         extra_data={"order_id": order.id, "order_number": order.order_number},
+    )
+    _broadcast_order_event_sync(
+        order=order,
+        event_type="ORDER_UPDATED",
+        summary=f"Order {order.order_number} item quantity updated",
+        actor_id=current_user.user_id,
     )
     return {"status": "success", "order_id": order.id, **res}
 

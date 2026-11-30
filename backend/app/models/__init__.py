@@ -5,6 +5,7 @@ system tables for Alembic migrations, database reflection, and testing.
 """
 
 from app.database.base import Base
+from app.core.realtime_models import RealtimeEventRecord
 
 # 11. Accounting, Chart of Accounts & Banking
 from app.modules.accounts.models import (

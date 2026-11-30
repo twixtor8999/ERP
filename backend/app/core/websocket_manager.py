@@ -1,13 +1,17 @@
 """Real-Time WebSocket Connection Manager and Event Bus for Multi-Branch Command Center."""
 
 import asyncio
+from collections.abc import Callable
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket
 from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
+from app.core.realtime_models import RealtimeEventRecord
 from app.core.security import decode_token
 
 
@@ -23,19 +27,165 @@ class RealtimeEvent(BaseModel):
     source_user_id: str | None = None
     source_user_name: str | None = None
     summary: str
+    event_version: int = 1
     data: dict[str, Any] = {}
 
 
 class ConnectionManager:
-    """Centralized in-memory WebSocket manager with tenant and branch-scoped broadcasting."""
+    """Centralized WebSocket manager with PostgreSQL-backed cross-worker event bus."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_factory: Callable[[], Session] | None = None) -> None:
         # Map of connection -> metadata dict (user_id, organization_id, subscribed_branch_id, role)
         self.active_connections: dict[WebSocket, dict[str, Any]] = {}
-        # Ring buffer for event replay / missed-event recovery
+        # Ring buffer for in-process fallback
         self.event_history: list[RealtimeEvent] = []
+        self._org_versions: dict[str, int] = {}
+        self._delivered_event_ids: set[str] = set()
+        self._last_relayed_seq: int | None = None
+        self._relay_task: asyncio.Task[None] | None = None
+        self._session_factory = session_factory
         self._max_history = 300
         self._lock = asyncio.Lock()
+
+    def _open_session(self) -> Session:
+        if self._session_factory is not None:
+            return self._session_factory()
+        from app.database.session import SessionLocal
+
+        return SessionLocal()
+
+    def _mark_delivered(self, event_id: str) -> None:
+        self._delivered_event_ids.add(event_id)
+        if len(self._delivered_event_ids) > 1000:
+            oldest = next(iter(self._delivered_event_ids))
+            self._delivered_event_ids.discard(oldest)
+
+    def _persist_event_sync(self, evt: RealtimeEvent) -> int | None:
+        db: Session | None = None
+        try:
+            db = self._open_session()
+            rec = RealtimeEventRecord(
+                event_id=evt.event_id,
+                event_type=evt.event_type,
+                organization_id=evt.organization_id,
+                branch_id=evt.branch_id,
+                branch_name=evt.branch_name,
+                source_user_id=evt.source_user_id,
+                source_user_name=evt.source_user_name,
+                summary=evt.summary,
+                event_version=evt.event_version,
+                data=evt.data,
+                timestamp=evt.timestamp,
+            )
+            db.add(rec)
+            db.commit()
+            db.refresh(rec)
+            return int(rec.seq)
+        except Exception:
+            if db is not None:
+                db.rollback()
+            return None
+        finally:
+            if db is not None:
+                db.close()
+
+    async def _deliver_to_local_sockets(self, evt: RealtimeEvent) -> None:
+        payload = evt.model_dump()
+        dead_sockets: list[WebSocket] = []
+
+        for ws, meta in list(self.active_connections.items()):
+            if meta.get("organization_id") != evt.organization_id:
+                continue
+            sub_branch = meta.get("subscribed_branch_id", "all")
+            if sub_branch != "all" and sub_branch != evt.branch_id:
+                continue
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead_sockets.append(ws)
+
+        for dead in dead_sockets:
+            self.disconnect(dead)
+
+    async def relay_once(self) -> int:
+        """Poll shared DB event log for events published by other workers and deliver locally."""
+        def _fetch() -> list[tuple[int, RealtimeEvent]]:
+            db: Session | None = None
+            try:
+                db = self._open_session()
+                if self._last_relayed_seq is None:
+                    max_seq = db.scalar(select(func.max(RealtimeEventRecord.seq)))
+                    self._last_relayed_seq = int(max_seq or 0)
+                    return []
+                rows = db.scalars(
+                    select(RealtimeEventRecord)
+                    .where(RealtimeEventRecord.seq > self._last_relayed_seq)
+                    .order_by(RealtimeEventRecord.seq.asc())
+                    .limit(100)
+                ).all()
+                out: list[tuple[int, RealtimeEvent]] = []
+                for r in rows:
+                    self._last_relayed_seq = max(self._last_relayed_seq, int(r.seq))
+                    out.append(
+                        (
+                            int(r.seq),
+                            RealtimeEvent(
+                                event_id=r.event_id,
+                                event_type=r.event_type,
+                                organization_id=r.organization_id,
+                                branch_id=r.branch_id,
+                                branch_name=r.branch_name,
+                                timestamp=r.timestamp,
+                                source_user_id=r.source_user_id,
+                                source_user_name=r.source_user_name,
+                                summary=r.summary,
+                                event_version=r.event_version,
+                                data=r.data or {},
+                            ),
+                        )
+                    )
+                return out
+            except Exception:
+                return []
+            finally:
+                if db is not None:
+                    db.close()
+
+        new_items = await asyncio.to_thread(_fetch)
+        relayed = 0
+        for _seq, evt in new_items:
+            if evt.event_id in self._delivered_event_ids:
+                continue
+            self._mark_delivered(evt.event_id)
+            await self._deliver_to_local_sockets(evt)
+            relayed += 1
+        return relayed
+
+    def start_relay_loop(self) -> None:
+        """Start background cross-worker relay loop on the active Uvicorn event loop."""
+        if self._relay_task is not None and not self._relay_task.done():
+            return
+
+        async def _runner() -> None:
+            while True:
+                try:
+                    await self.relay_once()
+                except asyncio.CancelledError:
+                    break
+                except Exception:
+                    pass
+                await asyncio.sleep(0.5)
+
+        self._relay_task = asyncio.create_task(_runner())
+
+    async def stop_relay_loop(self) -> None:
+        if self._relay_task is not None:
+            self._relay_task.cancel()
+            try:
+                await self._relay_task
+            except asyncio.CancelledError:
+                pass
+            self._relay_task = None
 
     async def connect(
         self,
@@ -75,6 +225,8 @@ class ConnectionManager:
         CRITICAL: All broadcast events originate from committed database operations.
         """
         now_iso = datetime.now(UTC).isoformat()
+        next_ver = self._org_versions.get(organization_id, 0) + 1
+        self._org_versions[organization_id] = next_ver
         evt = RealtimeEvent(
             event_id=str(uuid.uuid4()),
             event_type=event_type,
@@ -85,6 +237,7 @@ class ConnectionManager:
             source_user_id=source_user_id,
             source_user_name=source_user_name,
             summary=summary,
+            event_version=next_ver,
             data=data or {},
         )
 
@@ -94,29 +247,9 @@ class ConnectionManager:
             if len(self.event_history) > self._max_history:
                 self.event_history = self.event_history[-self._max_history:]
 
-        # Broadcast to active sockets
-        payload = evt.model_dump()
-        dead_sockets: list[WebSocket] = []
-
-        for ws, meta in list(self.active_connections.items()):
-            # Enforce tenant isolation
-            if meta.get("organization_id") != organization_id:
-                continue
-
-            # Branch isolation check:
-            # - Super Admin / Owner can listen to "all" or specific branch
-            # - Branch employees only receive events matching their subscribed/authorized branch
-            sub_branch = meta.get("subscribed_branch_id", "all")
-            if sub_branch != "all" and sub_branch != branch_id:
-                continue
-
-            try:
-                await ws.send_json(payload)
-            except Exception:
-                dead_sockets.append(ws)
-
-        for dead in dead_sockets:
-            self.disconnect(dead)
+        self._mark_delivered(evt.event_id)
+        await asyncio.to_thread(self._persist_event_sync, evt)
+        await self._deliver_to_local_sockets(evt)
 
         return evt
 
@@ -143,7 +276,41 @@ class ConnectionManager:
         limit: int = 50,
         since_iso: str | None = None,
     ) -> list[RealtimeEvent]:
-        """Query recent events for catch-up and polling fallback."""
+        """Query recent events from shared PostgreSQL event store (cross-worker catch-up) with in-memory fallback."""
+        db: Session | None = None
+        try:
+            db = self._open_session()
+            stmt = select(RealtimeEventRecord).where(
+                RealtimeEventRecord.organization_id == organization_id
+            )
+            if branch_id and branch_id != "all":
+                stmt = stmt.where(RealtimeEventRecord.branch_id == branch_id)
+            if since_iso:
+                stmt = stmt.where(RealtimeEventRecord.timestamp > since_iso)
+            rows = db.scalars(stmt.order_by(RealtimeEventRecord.seq.desc()).limit(limit)).all()
+            if rows:
+                return [
+                    RealtimeEvent(
+                        event_id=r.event_id,
+                        event_type=r.event_type,
+                        organization_id=r.organization_id,
+                        branch_id=r.branch_id,
+                        branch_name=r.branch_name,
+                        timestamp=r.timestamp,
+                        source_user_id=r.source_user_id,
+                        source_user_name=r.source_user_name,
+                        summary=r.summary,
+                        event_version=r.event_version,
+                        data=r.data or {},
+                    )
+                    for r in reversed(rows)
+                ]
+        except Exception:
+            pass
+        finally:
+            if db is not None:
+                db.close()
+
         matched: list[RealtimeEvent] = []
         for evt in reversed(self.event_history):
             if evt.organization_id != organization_id:

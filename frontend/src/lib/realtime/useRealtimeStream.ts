@@ -42,6 +42,7 @@ export function useRealtimeStream({
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const lastEventIdRef = useRef<string | null>(null);
   const lastEventTimestampRef = useRef<string | null>(null);
+  const seenEventIdsRef = useRef<Set<string>>(new Set());
   const reconnectAttemptsRef = useRef(0);
   const hasOpenedOnceRef = useRef(false);
   const isUnmountedRef = useRef(false);
@@ -51,6 +52,17 @@ export function useRealtimeStream({
   onReconnectRef.current = onReconnect;
 
   const addEvent = useCallback((rawEv: any) => {
+    const evId = rawEv?.event_id ? String(rawEv.event_id) : "";
+    if (evId && seenEventIdsRef.current.has(evId)) {
+      return;
+    }
+    if (evId) {
+      seenEventIdsRef.current.add(evId);
+      if (seenEventIdsRef.current.size > 300) {
+        const oldest = seenEventIdsRef.current.values().next().value;
+        if (oldest) seenEventIdsRef.current.delete(oldest);
+      }
+    }
     const normalized: RealtimeActivityEvent = {
       ...rawEv,
       type: rawEv.type || rawEv.event_type || "",
@@ -170,8 +182,12 @@ export function useRealtimeStream({
         setStatus("connected");
         reconnectAttemptsRef.current = 0;
         stopPolling();
-        if (isReconnect && onReconnectRef.current) {
-          onReconnectRef.current();
+        if (isReconnect) {
+          // Recover any missed events during disconnect via catch-up endpoint
+          void pollActivityStream();
+          if (onReconnectRef.current) {
+            onReconnectRef.current();
+          }
         }
 
         // Start ping heartbeat every 30s

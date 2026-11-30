@@ -64,6 +64,45 @@ def invalidate_inventory_caches(org_id: str | None = None) -> None:
             _STOCK_MOVEMENT_CACHE.pop(k, None)
 
 
+_CRM_ORDERS_CACHE_LOCK = threading.Lock()
+_CRM_ORDERS_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
+_CRM_ORDERS_CACHE_TTL_SEC = 10.0
+
+
+def get_cached_crm_orders(cache_key: tuple[Any, ...]) -> list[dict[str, Any]] | None:
+    """Return cached CRM order list if fresh."""
+    now = time.monotonic()
+    with _CRM_ORDERS_CACHE_LOCK:
+        entry = _CRM_ORDERS_CACHE.get(cache_key)
+        if not entry:
+            return None
+        expires_at, rows = entry
+        if now > expires_at:
+            _CRM_ORDERS_CACHE.pop(cache_key, None)
+            return None
+        return rows
+
+
+def set_cached_crm_orders(cache_key: tuple[Any, ...], rows: list[dict[str, Any]]) -> None:
+    """Store CRM order list with short TTL."""
+    expires_at = time.monotonic() + _CRM_ORDERS_CACHE_TTL_SEC
+    with _CRM_ORDERS_CACHE_LOCK:
+        if len(_CRM_ORDERS_CACHE) > 200:
+            _CRM_ORDERS_CACHE.clear()
+        _CRM_ORDERS_CACHE[cache_key] = (expires_at, rows)
+
+
+def invalidate_crm_orders_cache(org_id: str | None = None) -> None:
+    """Immediately invalidate short-lived CRM orders cache after committed order mutations."""
+    with _CRM_ORDERS_CACHE_LOCK:
+        if not org_id:
+            _CRM_ORDERS_CACHE.clear()
+            return
+        stale_keys = [k for k in _CRM_ORDERS_CACHE if k and k[0] == org_id]
+        for k in stale_keys:
+            _CRM_ORDERS_CACHE.pop(k, None)
+
+
 def _recompute_available(sb: StockBalance) -> None:
     on_hand = Decimal(str(sb.quantity_on_hand or 0))
     reserved = Decimal(str(sb.quantity_reserved or 0))

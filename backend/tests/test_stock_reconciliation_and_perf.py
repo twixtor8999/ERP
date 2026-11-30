@@ -43,7 +43,7 @@ def _make_admin(org_id: str, branch_id: str) -> AuthContext:
     )
 
 
-def _seed_multi_branch_data(db: Session):
+def _seed_multi_branch_data(db: Session) -> dict[str, str]:
     org_id = str(uuid.uuid4())
     b1_id = str(uuid.uuid4())
     b2_id = str(uuid.uuid4())
@@ -138,7 +138,7 @@ def _seed_multi_branch_data(db: Session):
     }
 
 
-def test_stock_movement_reconciles_with_realtime_inventory_all_tx_types(db_session: Session):
+def test_stock_movement_reconciles_with_realtime_inventory_all_tx_types(db_session: Session) -> None:
     invalidate_inventory_caches()
     ids = _seed_multi_branch_data(db_session)
     admin = _make_admin(ids["org_id"], ids["b1_id"])
@@ -285,11 +285,12 @@ def test_stock_movement_reconciles_with_realtime_inventory_all_tx_types(db_sessi
     assert rt_b2_row["available"] == sm_b2_row["available"] == 15.0
 
 
-def test_stock_movement_first_page_performance(db_session: Session):
+def test_stock_movement_first_page_performance(db_session: Session) -> None:
     invalidate_inventory_caches()
     ids = _seed_multi_branch_data(db_session)
     admin = _make_admin(ids["org_id"], ids["b1_id"])
     uom = db_session.query(UnitOfMeasure).first()
+    assert uom is not None
 
     # Seed 250 SKUs with StockBalance & movements
     for i in range(250):

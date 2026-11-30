@@ -29,7 +29,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     try:
         from sqlalchemy import text
+        from app.core.realtime_models import RealtimeEventRecord
+        from app.core.websocket_manager import ws_manager
+        from app.database.base import Base
         from app.database.session import engine
+
+        Base.metadata.create_all(bind=engine, tables=[RealtimeEventRecord.__table__], checkfirst=True)
         with engine.begin() as conn:
             dialect = conn.dialect.name
             if dialect == "postgresql":
@@ -43,8 +48,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     conn.execute(text("ALTER TABLE stock_movements ADD COLUMN closing_quantity NUMERIC(14, 4)"))
     except Exception as exc:
         logger.warning(f"Startup schema column check skipped: {exc}")
+    try:
+        from app.core.websocket_manager import ws_manager
+
+        ws_manager.start_relay_loop()
+    except Exception as exc:
+        logger.warning(f"Cross-worker WebSocket relay loop skipped: {exc}")
     yield
     # Shutdown
+    try:
+        from app.core.websocket_manager import ws_manager
+
+        await ws_manager.stop_relay_loop()
+    except Exception:
+        pass
     logger.info(f"Shutting down {settings.APP_NAME} cleanly")
 
 

@@ -855,7 +855,7 @@ export function WholesaleOrdersPipelineView() {
     try {
       const sDate = start || appliedFromDate;
       const eDate = end || appliedToDate;
-      const queryParams = new URLSearchParams({ limit: "1000" });
+      const queryParams = new URLSearchParams({ limit: "250" });
       if (sDate) queryParams.set("start_date", sDate);
       if (eDate) queryParams.set("end_date", eDate);
       const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);
@@ -994,7 +994,7 @@ export function WholesaleOrdersPipelineView() {
     }
   }, [appliedFromDate, appliedToDate]);
 
-  // Fetch on mount and poll real-time orders directly from PostgreSQL API every 15 seconds
+  // Fetch on mount and react immediately to WebSocket order events (with 60s visibility-guarded fallback)
   useEffect(() => {
     fetchLiveOrders();
 
@@ -1003,11 +1003,12 @@ export function WholesaleOrdersPipelineView() {
     };
 
     window.addEventListener("crm_order_placed", handleCustomCrmOrder);
+    window.addEventListener("orders_updated", handleCustomCrmOrder);
     const interval = setInterval(() => {
       if (!document.hidden) {
         fetchLiveOrders();
       }
-    }, 15000);
+    }, 60000);
     const onVis = () => {
       if (!document.hidden) {
         fetchLiveOrders();
@@ -1017,6 +1018,7 @@ export function WholesaleOrdersPipelineView() {
 
     return () => {
       window.removeEventListener("crm_order_placed", handleCustomCrmOrder);
+      window.removeEventListener("orders_updated", handleCustomCrmOrder);
       document.removeEventListener("visibilitychange", onVis);
       clearInterval(interval);
     };

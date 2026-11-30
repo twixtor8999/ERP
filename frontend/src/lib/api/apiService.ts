@@ -630,9 +630,30 @@ export interface ApiCrmOrder {
   }>;
 }
 
-export async function fetchCrmOrders(limit = 500): Promise<ApiCrmOrder[]> {
-  const res = await apiClient.get<ApiCrmOrder[]>(`/api/v1/admin/crm/orders?limit=${limit}`);
-  return Array.isArray(res.data) ? res.data : [];
+let cachedCrmOrders: ApiCrmOrder[] | null = null;
+let crmOrdersInFlight: Promise<ApiCrmOrder[]> | null = null;
+
+export function getCachedCrmOrders(): ApiCrmOrder[] | null {
+  return cachedCrmOrders;
+}
+
+export function invalidateCrmOrdersCache(): void {
+  cachedCrmOrders = null;
+}
+
+export async function fetchCrmOrders(limit = 250): Promise<ApiCrmOrder[]> {
+  if (crmOrdersInFlight) {
+    return crmOrdersInFlight;
+  }
+  crmOrdersInFlight = retryIdempotentGet(async () => {
+    const res = await apiClient.get<ApiCrmOrder[]>(`/api/v1/admin/crm/orders?limit=${limit}`);
+    const rows = Array.isArray(res.data) ? res.data : [];
+    cachedCrmOrders = rows;
+    return rows;
+  }).finally(() => {
+    crmOrdersInFlight = null;
+  });
+  return crmOrdersInFlight;
 }
 
 export async function updateCrmOrderStage(

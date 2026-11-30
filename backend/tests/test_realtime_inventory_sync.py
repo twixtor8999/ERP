@@ -1,10 +1,11 @@
 """End-to-end verification tests for Real-Time Admin <-> CRM Inventory Synchronization."""
 
 from decimal import Decimal
+from typing import Any, cast
 import uuid
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, WebSocket
 from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.admin_modules import (
@@ -29,7 +30,7 @@ from app.models import (
 )
 
 
-def _seed_org_two_branches(db: Session):
+def _seed_org_two_branches(db: Session) -> dict[str, str]:
     org_id = str(uuid.uuid4())
     b1_id = str(uuid.uuid4())
     b2_id = str(uuid.uuid4())
@@ -146,7 +147,7 @@ def _make_user(org_id: str, branch_id: str, is_org_admin: bool = True) -> AuthCo
     )
 
 
-def test_list_admin_products_branch_isolation(db_session: Session):
+def test_list_admin_products_branch_isolation(db_session: Session) -> None:
     ids = _seed_org_two_branches(db_session)
     admin = _make_user(ids["org_id"], ids["b1_id"], is_org_admin=True)
 
@@ -165,13 +166,16 @@ def test_list_admin_products_branch_isolation(db_session: Session):
     assert exc.value.status_code == 403
 
 
-def test_crm_order_reserve_cancel_and_oversell_guard(db_session: Session, monkeypatch):
+def test_crm_order_reserve_cancel_and_oversell_guard(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ids = _seed_org_two_branches(db_session)
     admin = _make_user(ids["org_id"], ids["b1_id"], is_org_admin=True)
 
-    published: list[dict] = []
+    published: list[dict[str, Any]] = []
 
-    def fake_broadcast(**kwargs):
+    def fake_broadcast(**kwargs: Any) -> None:
         published.append(kwargs)
         return None
 
@@ -197,10 +201,11 @@ def test_crm_order_reserve_cancel_and_oversell_guard(db_session: Session, monkey
         db=db_session,
     )
     assert res["success"] is True
-    assert len(published) == 1
-    assert published[0]["event_type"] == "INVENTORY_RESERVED"
-    assert published[0]["branch_id"] == ids["b1_id"]
-    item_snap = published[0]["data"]["items"][0]
+    inv_events = [e for e in published if e["event_type"] == "INVENTORY_RESERVED"]
+    assert len(inv_events) == 1
+    assert any(e["event_type"] == "ORDER_CREATED" for e in published)
+    assert inv_events[0]["branch_id"] == ids["b1_id"]
+    item_snap = inv_events[0]["data"]["items"][0]
     assert item_snap["closing_stock"] == 29.0
     assert item_snap["reserved_stock"] == 1.0
     assert item_snap["available_stock"] == 28.0
@@ -236,32 +241,33 @@ def test_crm_order_reserve_cancel_and_oversell_guard(db_session: Session, monkey
         current_user=admin,
         db=db_session,
     )
-    assert len(published) == 1
-    assert published[0]["event_type"] == "INVENTORY_UPDATED"
-    item_snap = published[0]["data"]["items"][0]
+    inv_updates = [e for e in published if e["event_type"] == "INVENTORY_UPDATED"]
+    assert len(inv_updates) == 1
+    assert any(e["event_type"] == "ORDER_CANCELLED" for e in published)
+    item_snap = inv_updates[0]["data"]["items"][0]
     assert item_snap["closing_stock"] == 29.0
     assert item_snap["reserved_stock"] == 0.0
     assert item_snap["available_stock"] == 29.0
 
 
 @pytest.mark.asyncio
-async def test_websocket_manager_branch_isolation():
+async def test_websocket_manager_branch_isolation() -> None:
     mgr = ConnectionManager()
-    sent_b1: list[dict] = []
-    sent_b2: list[dict] = []
+    sent_b1: list[dict[str, Any]] = []
+    sent_b2: list[dict[str, Any]] = []
 
     class DummyWS:
-        def __init__(self, sink: list[dict]):
+        def __init__(self, sink: list[dict[str, Any]]) -> None:
             self.sink = sink
 
-        async def accept(self):
+        async def accept(self) -> None:
             return None
 
-        async def send_json(self, payload: dict):
+        async def send_json(self, payload: dict[str, Any]) -> None:
             self.sink.append(payload)
 
-    ws1 = DummyWS(sent_b1)
-    ws2 = DummyWS(sent_b2)
+    ws1 = cast(WebSocket, DummyWS(sent_b1))
+    ws2 = cast(WebSocket, DummyWS(sent_b2))
     await mgr.connect(ws1, {"user_id": "u1", "organization_id": "org-1", "role": "Telecaller"}, "branch-1")
     await mgr.connect(ws2, {"user_id": "u2", "organization_id": "org-1", "role": "Telecaller"}, "branch-2")
 
