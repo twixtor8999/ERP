@@ -23,10 +23,12 @@ from app.modules.inventory.service import (
     broadcast_inventory_updates_sync,
     execute_stock_split,
     finalize_order_reservations_to_sales,
+    get_cached_stock_movements,
     reconcile_organization_inventory,
     record_stock_movement,
     release_order_reservations_on_cancel,
     reserve_order_item_stock,
+    set_cached_stock_movements,
 )
 from app.database.session import get_db
 from app.models import (
@@ -6956,18 +6958,32 @@ def save_vehicle_denomination(
 # ---------------------------------------------------------------------------
 
 
+def _resolve_inventory_branch_scope(
+    current_user: AuthContext,
+    branch_id: str | None = None,
+    x_branch_id: str | None = None,
+) -> tuple[str | None, list[str] | None]:
+    """Validate and resolve requested branch_id / X-Branch-ID against AuthContext."""
+    raw = (branch_id or x_branch_id or "").strip()
+    if raw and raw.lower() != "all":
+        if not current_user.can_access_branch(raw):
+            raise HTTPException(status_code=403, detail="Access denied to requested branch")
+        return raw, None
+    if not current_user.is_org_admin and current_user.allowed_branch_ids:
+        return None, list(current_user.allowed_branch_ids)
+    return None, None
+
+
 def _aggregate_daily_order_and_movement_maps(
     db: Session,
     org_id: str,
     start_date: date | None = None,
     end_date: date | None = None,
+    branch_id: str | None = None,
+    allowed_branch_ids: list[str] | None = None,
+    variant_id: str | None = None,
 ) -> dict[str, Any]:
-    """Aggregate daily sales, returns, pending punch orders, cancellations, purchases, and splits from Railway DB."""
-    # Order statuses:
-    # - pending: PLACED, CONFIRMED, PROCESSING, INVOICED, PACKING
-    # - sold: DISPATCHED, OUT_FOR_DELIVERY, DELIVERED, COMPLETED
-    # - returned: RETURNED (counts in both sales & salesReturn, or return restock)
-    # - cancelled: CANCELLED
+    """Aggregate daily sales, returns, pending punch orders, cancellations, purchases, transfers, and splits."""
     stmt = (
         select(
             Order.order_date,
@@ -6978,6 +6994,12 @@ def _aggregate_daily_order_and_movement_maps(
         .join(OrderItem, OrderItem.order_id == Order.id)
         .where(Order.organization_id == org_id)
     )
+    if branch_id:
+        stmt = stmt.where(Order.branch_id == branch_id)
+    elif allowed_branch_ids:
+        stmt = stmt.where(Order.branch_id.in_(allowed_branch_ids))
+    if variant_id and variant_id != "all":
+        stmt = stmt.where(OrderItem.product_variant_id == variant_id)
     if start_date:
         stmt = stmt.where(Order.order_date >= start_date)
     if end_date:
@@ -6985,7 +7007,8 @@ def _aggregate_daily_order_and_movement_maps(
     stmt = stmt.group_by(Order.order_date, Order.status, OrderItem.product_variant_id)
 
     sales: dict[tuple[str, str], float] = {}
-    sales_return: dict[tuple[str, str], float] = {}
+    order_returned_fallback: dict[tuple[str, str], float] = {}
+    mv_sales_return: dict[tuple[str, str], float] = {}
     punch_pending: dict[tuple[str, str], float] = {}
     order_cancel: dict[tuple[str, str], float] = {}
     dates_with_activity: set[str] = set()
@@ -7003,14 +7026,13 @@ def _aggregate_daily_order_and_movement_maps(
             order_cancel[key] = order_cancel.get(key, 0.0) + q_val
         elif st in ("returned", "return"):
             sales[key] = sales.get(key, 0.0) + q_val
-            # If no StockMovement record exists yet for this returned order, count it as sales_return
-            sales_return[key] = sales_return.get(key, 0.0) + q_val
+            order_returned_fallback[key] = order_returned_fallback.get(key, 0.0) + q_val
         elif st in ("dispatched", "out_for_delivery", "out for delivery", "delivered", "completed"):
             sales[key] = sales.get(key, 0.0) + q_val
         else:
             punch_pending[key] = punch_pending.get(key, 0.0) + q_val
 
-    # StockMovement records (IN / PURCHASE, PURCHASE_RETURN, ADJUSTMENT, SPLIT, RETURN, etc.)
+    # StockMovement records (IN / PURCHASE, PURCHASE_RETURN, ADJUSTMENT, SPLIT, TRANSFER_IN/OUT, RETURN, etc.)
     ist_tz = ZoneInfo("Asia/Kolkata")
     mv_stmt = select(
         StockMovement.created_at,
@@ -7019,6 +7041,12 @@ def _aggregate_daily_order_and_movement_maps(
         StockMovement.reference_type,
         StockMovement.quantity,
     ).where(StockMovement.organization_id == org_id)
+    if branch_id:
+        mv_stmt = mv_stmt.where(StockMovement.branch_id == branch_id)
+    elif allowed_branch_ids:
+        mv_stmt = mv_stmt.where(StockMovement.branch_id.in_(allowed_branch_ids))
+    if variant_id and variant_id != "all":
+        mv_stmt = mv_stmt.where(StockMovement.product_variant_id == variant_id)
     if start_date:
         start_utc = datetime(start_date.year, start_date.month, start_date.day, tzinfo=ist_tz).astimezone(UTC)
         mv_stmt = mv_stmt.where(StockMovement.created_at >= start_utc)
@@ -7030,6 +7058,8 @@ def _aggregate_daily_order_and_movement_maps(
     purchase_return: dict[tuple[str, str], float] = {}
     split_in: dict[tuple[str, str], float] = {}
     split_out: dict[tuple[str, str], float] = {}
+    transfer_in: dict[tuple[str, str], float] = {}
+    transfer_out: dict[tuple[str, str], float] = {}
     adjustment: dict[tuple[str, str], float] = {}
 
     is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
@@ -7044,6 +7074,12 @@ def _aggregate_daily_order_and_movement_maps(
             mv_sign_expr,
             func.coalesce(func.sum(StockMovement.quantity), 0),
         ).where(StockMovement.organization_id == org_id)
+        if branch_id:
+            agg_stmt = agg_stmt.where(StockMovement.branch_id == branch_id)
+        elif allowed_branch_ids:
+            agg_stmt = agg_stmt.where(StockMovement.branch_id.in_(allowed_branch_ids))
+        if variant_id and variant_id != "all":
+            agg_stmt = agg_stmt.where(StockMovement.product_variant_id == variant_id)
         if start_date:
             start_utc = datetime(start_date.year, start_date.month, start_date.day, tzinfo=ist_tz).astimezone(UTC)
             agg_stmt = agg_stmt.where(StockMovement.created_at >= start_utc)
@@ -7077,8 +7113,7 @@ def _aggregate_daily_order_and_movement_maps(
         m_ref = (mv_ref_type or "").upper()
 
         if (mt in ("RETURN", "SALES_RETURN") and m_ref != "ORDER_CANCEL") or m_ref == "ORDER_RETURN":
-            # Real-time ledger sales return: items restocked back into inventory from order returns
-            sales_return[key] = sales_return.get(key, 0.0) + abs(q_val)
+            mv_sales_return[key] = mv_sales_return.get(key, 0.0) + abs(q_val)
         elif mt in ("IN", "PURCHASE"):
             purchase[key] = purchase.get(key, 0.0) + abs(q_val)
         elif mt == "PURCHASE_RETURN":
@@ -7088,8 +7123,19 @@ def _aggregate_daily_order_and_movement_maps(
                 split_in[key] = split_in.get(key, 0.0) + q_val
             else:
                 split_out[key] = split_out.get(key, 0.0) + abs(q_val)
+        elif mt in ("TRANSFER_IN", "TRANSFER_OUT", "TRANSFER"):
+            if mt == "TRANSFER_IN" or (mt == "TRANSFER" and q_val >= 0):
+                transfer_in[key] = transfer_in.get(key, 0.0) + abs(q_val)
+            else:
+                transfer_out[key] = transfer_out.get(key, 0.0) + abs(q_val)
         elif mt == "ADJUSTMENT":
             adjustment[key] = adjustment.get(key, 0.0) + q_val
+
+    # Avoid double-counting: prefer authoritative StockMovement sales returns; fall back to Order status only if no movement exists
+    sales_return: dict[tuple[str, str], float] = dict(mv_sales_return)
+    for k, ord_ret in order_returned_fallback.items():
+        if k not in sales_return:
+            sales_return[k] = ord_ret
 
     return {
         "sales": sales,
@@ -7100,18 +7146,60 @@ def _aggregate_daily_order_and_movement_maps(
         "purchase_return": purchase_return,
         "split_in": split_in,
         "split_out": split_out,
+        "transfer_in": transfer_in,
+        "transfer_out": transfer_out,
         "adjustment": adjustment,
         "dates": dates_with_activity,
     }
 
 
+def _load_branch_scoped_balances(
+    db: Session,
+    org_id: str,
+    branch_id: str | None,
+    allowed_branch_ids: list[str] | None,
+) -> dict[str, dict[str, float]]:
+    """Aggregate authoritative StockBalance quantities per variant_id for the resolved branch scope."""
+    stmt = select(StockBalance).where(StockBalance.organization_id == org_id)
+    if branch_id:
+        stmt = stmt.where(StockBalance.branch_id == branch_id)
+    elif allowed_branch_ids:
+        stmt = stmt.where(StockBalance.branch_id.in_(allowed_branch_ids))
+
+    agg: dict[str, dict[str, float]] = {}
+    for sb in db.scalars(stmt).all():
+        entry = agg.setdefault(sb.product_variant_id, {"on_hand": 0.0, "reserved": 0.0, "cost": 0.0})
+        entry["on_hand"] += float(sb.quantity_on_hand or 0)
+        entry["reserved"] += float(sb.quantity_reserved or 0)
+        if sb.average_unit_cost and float(sb.average_unit_cost) > 0:
+            entry["cost"] = float(sb.average_unit_cost)
+    return agg
+
+
+def _compute_day_opening(day_closing: float, maps: dict[str, Any], key: tuple[str, str]) -> float:
+    """Shared authoritative opening-stock formula matching all movement types."""
+    pur = maps["purchase"].get(key, 0.0)
+    pur_ret = maps["purchase_return"].get(key, 0.0)
+    sal = maps["sales"].get(key, 0.0)
+    sal_ret = maps["sales_return"].get(key, 0.0)
+    sp_in = maps["split_in"].get(key, 0.0)
+    sp_out = maps["split_out"].get(key, 0.0)
+    tr_in = maps["transfer_in"].get(key, 0.0)
+    tr_out = maps["transfer_out"].get(key, 0.0)
+    adj = maps["adjustment"].get(key, 0.0)
+    return max(0.0, day_closing - pur + pur_ret + sal - sal_ret - sp_in + sp_out - tr_in + tr_out - adj)
+
+
 @router.get("/inventory/realtime", dependencies=[Depends(require_admin_user)])
 def get_realtime_inventory(
+    branch_id: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """Return live inventory for every SKU directly from Railway PostgreSQL."""
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, branch_id, x_branch_id)
     today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     today_iso = today_ist.isoformat()
 
@@ -7123,18 +7211,21 @@ def get_realtime_inventory(
     ).all()
 
     categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
-    balances = {
-        sb.product_variant_id: sb
-        for sb in db.scalars(select(StockBalance).where(StockBalance.organization_id == org_id)).all()
-    }
-
-    maps = _aggregate_daily_order_and_movement_maps(db, org_id, start_date=today_ist, end_date=today_ist)
+    balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
+    maps = _aggregate_daily_order_and_movement_maps(
+        db,
+        org_id,
+        start_date=today_ist,
+        end_date=today_ist,
+        branch_id=eff_branch_id,
+        allowed_branch_ids=allowed_branches,
+    )
 
     rows = []
     for idx, (v, p) in enumerate(variant_rows, start=1):
-        sb = balances.get(v.id)
-        closing = float(sb.quantity_on_hand) if sb else 0.0
-        cost = float(sb.average_unit_cost) if sb and sb.average_unit_cost else float(v.cost_price or 0)
+        bal = balances.get(v.id)
+        closing = bal["on_hand"] if bal else 0.0
+        cost = bal["cost"] if bal and bal["cost"] > 0 else float(v.cost_price or 0)
         price = float(v.selling_price or 0)
         key = (today_iso, v.id)
 
@@ -7144,14 +7235,11 @@ def get_realtime_inventory(
         sal_ret = maps["sales_return"].get(key, 0.0)
         sp_in = maps["split_in"].get(key, 0.0)
         sp_out = maps["split_out"].get(key, 0.0)
-        adj = maps["adjustment"].get(key, 0.0)
         punch = maps["punch_pending"].get(key, 0.0)
         cancel = maps["order_cancel"].get(key, 0.0)
 
-        # Opening = Closing - today's net additions (so Opening + Purchase - PurRet - Sales + SalesRet + SplitIn - SplitOut + Adj == Closing)
-        opening = max(0.0, closing - pur + pur_ret + sal - sal_ret - sp_in + sp_out - adj)
-
-        pending_orders = float(sb.quantity_reserved) if sb and sb.quantity_reserved is not None else punch
+        opening = _compute_day_opening(closing, maps, key)
+        pending_orders = bal["reserved"] if bal else punch
         avail_val = max(0.0, closing - pending_orders)
 
         rows.append({
@@ -7187,52 +7275,79 @@ def get_stock_movements(
     to_date: str | None = None,
     variant_id: str | None = None,
     search: str | None = None,
+    branch_id: str | None = None,
+    limit: int = Query(100, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """Return date-wise stock movement rows anchored to live StockBalance in Railway PostgreSQL."""
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, branch_id, x_branch_id)
     today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     today_iso = today_ist.isoformat()
     start_iso = (from_date or today_iso)[:10]
     end_iso = (to_date or today_iso)[:10]
     if start_iso > end_iso:
         start_iso, end_iso = end_iso, start_iso
+
+    cache_key = (
+        org_id,
+        eff_branch_id or ("_".join(sorted(allowed_branches)) if allowed_branches else "all"),
+        start_iso,
+        end_iso,
+        variant_id or "all",
+        (search or "").strip().lower(),
+        limit,
+        offset,
+    )
+    cached = get_cached_stock_movements(cache_key)
+    if cached is not None:
+        return cached
+
     start_d = date.fromisoformat(start_iso)
     end_d = date.fromisoformat(end_iso)
 
-    variant_rows = db.execute(
+    var_stmt = (
         select(ProductVariant, Product)
         .join(Product, ProductVariant.product_id == Product.id)
         .where(Product.organization_id == org_id, Product.is_active == True)
         .order_by(Product.name)
-    ).all()
+    )
+    if variant_id and variant_id != "all":
+        var_stmt = var_stmt.where(ProductVariant.id == variant_id)
+    q = (search or "").strip().lower()
+    if q:
+        var_stmt = var_stmt.where(or_(Product.name.ilike(f"%{q}%"), ProductVariant.sku.ilike(f"%{q}%")))
+    variant_rows = db.execute(var_stmt).all()
+    if not variant_rows:
+        return []
 
-    balances = {
-        sb.product_variant_id: sb
-        for sb in db.scalars(select(StockBalance).where(StockBalance.organization_id == org_id)).all()
-    }
+    balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
 
     # Fetch movements from start_date up to today so we can walk backwards accurately from live StockBalance
-    maps = _aggregate_daily_order_and_movement_maps(db, org_id, start_date=start_d, end_date=today_ist)
-    # Include every calendar date in [start_d, max(end_d, today_ist)] (capped at 180 days) so selected range always shows all dates
+    maps = _aggregate_daily_order_and_movement_maps(
+        db,
+        org_id,
+        start_date=start_d,
+        end_date=today_ist,
+        branch_id=eff_branch_id,
+        allowed_branch_ids=allowed_branches,
+        variant_id=variant_id,
+    )
+    # Include every calendar date in [start_d, max(end_d, today_ist)] (capped at 180 days)
     span_end = max(end_d, today_ist)
     total_days = min(180, max(0, (span_end - start_d).days))
-    range_dates = {(start_d + timedelta(days=offset)).isoformat() for offset in range(total_days + 1)}
+    range_dates = {(start_d + timedelta(days=offset_d)).isoformat() for offset_d in range(total_days + 1)}
     calc_dates = sorted(maps["dates"] | range_dates | {today_iso, end_iso, start_iso}, reverse=True)
 
-    q = (search or "").strip().lower()
     rows: list[dict[str, Any]] = []
-
     for idx, (v, p) in enumerate(variant_rows, start=1):
-        if variant_id and variant_id != "all" and v.id != variant_id:
-            continue
-        if q and q not in p.name.lower() and q not in v.sku.lower():
-            continue
-
-        sb = balances.get(v.id)
-        running_closing = float(sb.quantity_on_hand) if sb else 0.0
-        cost = float(sb.average_unit_cost) if sb and sb.average_unit_cost else float(v.cost_price or 0)
+        bal = balances.get(v.id)
+        running_closing = bal["on_hand"] if bal else 0.0
+        live_reserved = bal["reserved"] if bal else 0.0
+        cost = bal["cost"] if bal and bal["cost"] > 0 else float(v.cost_price or 0)
 
         for d_iso in calc_dates:
             if d_iso > today_iso:
@@ -7244,20 +7359,24 @@ def get_stock_movements(
             sal_ret = maps["sales_return"].get(key, 0.0)
             sp_in = maps["split_in"].get(key, 0.0)
             sp_out = maps["split_out"].get(key, 0.0)
+            tr_in = maps["transfer_in"].get(key, 0.0)
+            tr_out = maps["transfer_out"].get(key, 0.0)
             adj = maps["adjustment"].get(key, 0.0)
             punch = maps["punch_pending"].get(key, 0.0)
             cancel = maps["order_cancel"].get(key, 0.0)
 
             day_closing = running_closing
-            day_opening = max(0.0, day_closing - pur + pur_ret + sal - sal_ret - sp_in + sp_out - adj)
+            day_opening = _compute_day_opening(day_closing, maps, key)
             running_closing = day_opening
 
             if d_iso < start_iso or d_iso > end_iso:
                 continue
 
             is_latest = d_iso == end_iso
-            has_activity = (pur + pur_ret + sal + sal_ret + sp_in + sp_out + punch + cancel) > 0
+            has_activity = (pur + pur_ret + sal + sal_ret + sp_in + sp_out + tr_in + tr_out + punch + cancel + abs(adj)) > 0
             if (variant_id and variant_id != "all") or is_latest or has_activity:
+                reserved_for_day = live_reserved if d_iso == today_iso else punch
+                avail_for_day = max(0.0, day_closing - reserved_for_day)
                 rows.append({
                     "date": d_iso,
                     "skuId": idx,
@@ -7274,14 +7393,16 @@ def get_stock_movements(
                     "closing": round(day_closing, 2),
                     "cost": round(cost, 2),
                     "stockValue": round(day_closing * cost, 2),
-                    "punchOrders": round(punch, 2),
+                    "punchOrders": round(reserved_for_day, 2),
                     "orderCancel": round(cancel, 2),
-                    "available": round(day_closing, 2),
+                    "available": round(avail_for_day, 2),
                 })
 
-    rows.sort(key=lambda r: (r["date"], r["skuName"]), reverse=False)
+    # variant_rows is already sorted by Product.name; Timsort preserves SKU order within each date
     rows.sort(key=lambda r: r["date"], reverse=True)
-    return rows
+    paged = rows[offset : offset + limit]
+    set_cached_stock_movements(cache_key, paged)
+    return paged
 
 
 @router.get("/inventory/sku-journey/{variant_id}", dependencies=[Depends(require_admin_user)])
@@ -7395,17 +7516,22 @@ class AdjustInventoryPayload(BaseModel):
 @router.post("/inventory/adjust", dependencies=[Depends(require_admin_user)])
 def adjust_inventory_stock(
     payload: AdjustInventoryPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Adjust live StockBalance in Railway PostgreSQL and record a StockMovement audit entry."""
     org_id = current_user.organization_id
-    sb = db.scalar(
-        select(StockBalance).where(
-            StockBalance.organization_id == org_id,
-            StockBalance.product_variant_id == payload.variant_id,
-        )
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    stmt = select(StockBalance).where(
+        StockBalance.organization_id == org_id,
+        StockBalance.product_variant_id == payload.variant_id,
     )
+    if eff_branch_id:
+        stmt = stmt.where(StockBalance.branch_id == eff_branch_id)
+    elif allowed_branches:
+        stmt = stmt.where(StockBalance.branch_id.in_(allowed_branches))
+    sb = db.scalar(stmt.with_for_update().limit(1))
     if not sb:
         raise HTTPException(status_code=404, detail="Stock balance record not found for SKU")
 
@@ -7413,6 +7539,7 @@ def adjust_inventory_stock(
     delta = payload.new_closing - old_qty
     sb.quantity_on_hand = payload.new_closing
     sb.quantity_available = max(Decimal("0.00"), payload.new_closing - Decimal(sb.quantity_reserved or 0))
+    sb.total_value = sb.quantity_on_hand * Decimal(sb.average_unit_cost or 0)
 
     db.add(
         StockMovement(
@@ -7430,6 +7557,16 @@ def adjust_inventory_stock(
         )
     )
     db.commit()
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=org_id,
+        branch_id=sb.branch_id,
+        event_type="INVENTORY_ADJUSTED",
+        variant_ids=[sb.product_variant_id],
+        summary=f"Manual stock adjustment ({old_qty} -> {payload.new_closing})",
+        actor_id=current_user.user_id,
+        extra_data={"delta": float(delta)},
+    )
     return {"success": True, "variant_id": payload.variant_id, "closing": float(sb.quantity_on_hand), "delta": float(delta)}
 
 

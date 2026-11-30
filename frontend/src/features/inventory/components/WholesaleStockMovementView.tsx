@@ -15,10 +15,17 @@ import {
 export function WholesaleStockMovementView() {
   const navigate = useNavigate();
   const todayIso = getIstDateString();
-  const [fromDate, setFromDate] = useState("2026-11-01");
+  const defaultFromDate = useMemo(() => {
+    const d = new Date(`${todayIso}T00:00:00+05:30`);
+    d.setDate(d.getDate() - 6);
+    return d.toISOString().slice(0, 10);
+  }, [todayIso]);
+  const [fromDate, setFromDate] = useState(defaultFromDate);
   const [toDate, setToDate] = useState(todayIso);
   const [selectedVariantId, setSelectedVariantId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
   const [movementRows, setMovementRows] = useState<ApiStockMovementRow[]>([]);
@@ -29,12 +36,15 @@ export function WholesaleStockMovementView() {
   const [journeyData, setJourneyData] = useState<ApiSkuJourney | null>(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
 
+  const PAGE_SIZE = 100;
+
   const syncMovement = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const rows = await fetchStockMovements(fromDate, toDate, selectedVariantId);
+      const rows = await fetchStockMovements(fromDate, toDate, selectedVariantId, searchQuery, PAGE_SIZE, 0);
       setMovementRows(rows);
+      setHasMore(rows.length === PAGE_SIZE);
       if (selectedVariantId === "all" && rows.length > 0) {
         const seen = new Map<string, ApiRealtimeSku>();
         for (const r of rows) {
@@ -74,7 +84,28 @@ export function WholesaleStockMovementView() {
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate, selectedVariantId]);
+  }, [fromDate, toDate, selectedVariantId, searchQuery]);
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextRows = await fetchStockMovements(
+        fromDate,
+        toDate,
+        selectedVariantId,
+        searchQuery,
+        PAGE_SIZE,
+        movementRows.length
+      );
+      setMovementRows((prev) => [...prev, ...nextRows]);
+      setHasMore(nextRows.length === PAGE_SIZE);
+    } catch {
+      toast.error("Failed to load more stock movement rows");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     if (skus.length === 0 && selectedVariantId !== "all") {
@@ -84,14 +115,22 @@ export function WholesaleStockMovementView() {
 
   useEffect(() => {
     const onRefresh = () => void syncMovement();
+    const onVisibility = () => {
+      if (!document.hidden) void syncMovement();
+    };
     window.addEventListener("crm_order_placed", onRefresh);
     window.addEventListener("settlements_updated", onRefresh);
     window.addEventListener("inventory_updated", onRefresh);
-    void syncMovement();
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = setTimeout(() => {
+      void syncMovement();
+    }, 150);
     return () => {
+      clearTimeout(timer);
       window.removeEventListener("crm_order_placed", onRefresh);
       window.removeEventListener("settlements_updated", onRefresh);
       window.removeEventListener("inventory_updated", onRefresh);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [syncMovement]);
 
@@ -455,10 +494,23 @@ export function WholesaleStockMovementView() {
         </div>
       </div>
 
+      {hasMore && (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => void handleLoadMore()}
+            disabled={loadingMore}
+            className="px-4 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-50"
+          >
+            {loadingMore ? "Loading more..." : "Load More Entries"}
+          </button>
+        </div>
+      )}
+
       {/* Explanatory disclaimer footnote */}
       <p className="text-[11px] sm:text-xs text-slate-500 bg-slate-50 border border-slate-200 p-2.5 rounded">
         Click any product row to view its full Purchase → Sales → Return journey from Railway PostgreSQL.
-        Available = Closing stock for that day. Order Cancel = qty cancelled on that day.
+        Available = Closing stock minus Reserved (Punch Orders) for that day. Order Cancel = qty cancelled on that day.
       </p>
 
       {/* Product Journey Modal */}

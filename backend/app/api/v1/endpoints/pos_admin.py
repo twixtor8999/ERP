@@ -978,14 +978,19 @@ def process_pos_checkout(
     cashier = db.scalar(select(User).where(User.id == current_user.user_id))
     cashier_name = cashier.full_name if cashier else current_user.email
 
-    # Broadcast real-time event to owner and branch manager
-    ws_manager.broadcast_event_sync(
-        event_type="POS_SALE_COMPLETED",
-        organization_id=invoice.organization_id,
+    # Broadcast real-time event with updated stock snapshot to owner, branch manager & inventory screens
+    from app.modules.inventory.service import broadcast_inventory_updates_sync
+
+    pos_variant_ids = [it.product_variant_id for it in invoice_lines if getattr(it, "product_variant_id", None)]
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=invoice.organization_id,
         branch_id=invoice.branch_id,
-        branch_name=branch_name,
+        event_type="POS_SALE_COMPLETED",
+        variant_ids=pos_variant_ids,
         summary=f"POS bill {invoice.invoice_number} (₹{invoice.total_amount}) by {cashier_name} at {branch_name}",
-        data={
+        actor_id=current_user.user_id,
+        extra_data={
             "invoice_id": invoice.id,
             "invoice_number": invoice.invoice_number,
             "total_amount": str(invoice.total_amount),
@@ -995,8 +1000,6 @@ def process_pos_checkout(
             "branch_id": invoice.branch_id,
             "branch_name": branch_name,
         },
-        source_user_id=current_user.user_id,
-        source_user_name=cashier_name,
     )
 
     items_resp = [

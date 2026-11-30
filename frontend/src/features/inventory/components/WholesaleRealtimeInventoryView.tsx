@@ -46,15 +46,51 @@ export function WholesaleRealtimeInventoryView() {
   }, [skus.length]);
 
   useEffect(() => {
-    const onRefresh = () => void syncRealtime();
+    const onRefresh = (ev?: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      const items = detail?.data?.items || detail?.metadata?.items;
+      if (Array.isArray(items) && items.length > 0 && !detail?.reconnected) {
+        const byVariant = new Map<string, any>();
+        const bySku = new Map<string, any>();
+        for (const it of items) {
+          if (it.product_variant_id) byVariant.set(String(it.product_variant_id), it);
+          if (it.sku) bySku.set(String(it.sku).toLowerCase(), it);
+        }
+        setSkus((prev) =>
+          prev.map((row) => {
+            const match = byVariant.get(row.variantId) || bySku.get((row.code || "").toLowerCase());
+            if (!match) return row;
+            const closing = Number(match.closing_stock ?? row.closing);
+            const reserved = Number(match.reserved_stock ?? row.punchOrders);
+            const available = Math.max(0, Number(match.available_stock ?? closing - reserved));
+            return {
+              ...row,
+              closing,
+              baseClosing: closing,
+              punchOrders: reserved,
+              available,
+              stockValue: Math.round(closing * row.cost * 100) / 100,
+            };
+          })
+        );
+        setLastRefreshed(getIstTimeString());
+        return;
+      }
+      void syncRealtime();
+    };
+    const onVisibility = () => {
+      if (!document.hidden) void syncRealtime();
+    };
     window.addEventListener("crm_order_placed", onRefresh);
     window.addEventListener("settlements_updated", onRefresh);
     window.addEventListener("inventory_updated", onRefresh);
+    document.addEventListener("visibilitychange", onVisibility);
     void syncRealtime();
     return () => {
       window.removeEventListener("crm_order_placed", onRefresh);
       window.removeEventListener("settlements_updated", onRefresh);
       window.removeEventListener("inventory_updated", onRefresh);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [syncRealtime]);
 

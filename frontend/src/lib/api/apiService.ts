@@ -487,6 +487,49 @@ export function getCachedRealtimeInventory(): ApiRealtimeSku[] | null {
   return cachedRealtimeInventory;
 }
 
+export function invalidateRealtimeInventoryCache(): void {
+  cachedRealtimeInventory = null;
+}
+
+export function patchRealtimeInventoryCache(
+  items: Array<{
+    product_variant_id?: string;
+    product_id?: string;
+    sku?: string;
+    closing_stock?: number;
+    reserved_stock?: number;
+    available_stock?: number;
+  }>
+): boolean {
+  if (!cachedRealtimeInventory || !Array.isArray(items) || items.length === 0) {
+    return false;
+  }
+  const byVariant = new Map<string, any>();
+  const bySku = new Map<string, any>();
+  for (const it of items) {
+    if (it.product_variant_id) byVariant.set(String(it.product_variant_id), it);
+    if (it.sku) bySku.set(String(it.sku).toLowerCase(), it);
+  }
+  let changed = false;
+  cachedRealtimeInventory = cachedRealtimeInventory.map((row) => {
+    const match = byVariant.get(row.variantId) || bySku.get((row.code || "").toLowerCase());
+    if (!match) return row;
+    changed = true;
+    const closing = Number(match.closing_stock ?? row.closing);
+    const reserved = Number(match.reserved_stock ?? row.punchOrders);
+    const available = Math.max(0, Number(match.available_stock ?? closing - reserved));
+    return {
+      ...row,
+      closing,
+      baseClosing: closing,
+      punchOrders: reserved,
+      available,
+      stockValue: Math.round(closing * row.cost * 100) / 100,
+    };
+  });
+  return changed;
+}
+
 export async function fetchRealtimeInventory(): Promise<ApiRealtimeSku[]> {
   if (realtimeInventoryInFlight) {
     return realtimeInventoryInFlight;
@@ -508,13 +551,17 @@ export async function fetchStockMovements(
   fromDate: string,
   toDate: string,
   variantId?: string,
-  search?: string
+  search?: string,
+  limit = 100,
+  offset = 0
 ): Promise<ApiStockMovementRow[]> {
   const params = new URLSearchParams();
   if (fromDate) params.set("from_date", fromDate);
   if (toDate) params.set("to_date", toDate);
   if (variantId && variantId !== "all") params.set("variant_id", variantId);
   if (search && search.trim()) params.set("search", search.trim());
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
   return retryIdempotentGet(async () => {
     const res = await apiClient.get<ApiStockMovementRow[]>(`/api/v1/admin/inventory/stock-movements?${params}`);
     return Array.isArray(res.data) ? res.data : [];

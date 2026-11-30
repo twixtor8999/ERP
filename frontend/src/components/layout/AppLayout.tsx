@@ -1,8 +1,10 @@
 import { Outlet } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
+import { useGlobalInventorySync } from "@/lib/realtime/useGlobalInventorySync";
 
 export function AppLayout() {
+  useGlobalInventorySync();
   return (
     <div className="flex h-[100dvh] min-h-screen w-full max-w-full overflow-hidden bg-background">
       {/* Persistent Collapsible Sidebar for Desktop */}

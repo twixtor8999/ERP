@@ -414,13 +414,18 @@ def dispatch_stock_transfer(
     db.commit()
     db.refresh(transfer)
 
-    ws_manager.broadcast_event_sync(
-        event_type="STOCK_TRANSFER_DISPATCHED",
-        organization_id=transfer.organization_id,
+    from app.modules.inventory.service import broadcast_inventory_updates_sync
+
+    transfer_vids = [it.product_variant_id for it in transfer.items if getattr(it, "product_variant_id", None)]
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=transfer.organization_id,
         branch_id=transfer.source_branch_id,
+        event_type="STOCK_TRANSFER_DISPATCHED",
+        variant_ids=transfer_vids,
         summary=f"Transfer {transfer.transfer_number} dispatched into transit to {transfer.destination_branch_id}",
-        data={"transfer_id": transfer.id, "transfer_number": transfer.transfer_number},
-        source_user_id=current_user.user_id,
+        actor_id=current_user.user_id,
+        extra_data={"transfer_id": transfer.id, "transfer_number": transfer.transfer_number},
     )
 
     return _build_transfer_response(transfer, db)
@@ -562,13 +567,18 @@ def receive_stock_transfer(
     db.commit()
     db.refresh(transfer)
 
-    ws_manager.broadcast_event_sync(
-        event_type="STOCK_TRANSFER_COMPLETED",
-        organization_id=transfer.organization_id,
+    from app.modules.inventory.service import broadcast_inventory_updates_sync
+
+    transfer_vids = [it.product_variant_id for it in transfer.items if getattr(it, "product_variant_id", None)]
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=transfer.organization_id,
         branch_id=transfer.destination_branch_id,
+        event_type="STOCK_TRANSFER_COMPLETED",
+        variant_ids=transfer_vids,
         summary=f"Transfer {transfer.transfer_number} verified and received into {transfer.destination_branch_id}",
-        data={"transfer_id": transfer.id, "transfer_number": transfer.transfer_number},
-        source_user_id=current_user.user_id,
+        actor_id=current_user.user_id,
+        extra_data={"transfer_id": transfer.id, "transfer_number": transfer.transfer_number},
     )
 
     return _build_transfer_response(transfer, db)

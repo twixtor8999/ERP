@@ -2,6 +2,8 @@
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+import threading
+import time
 from typing import Any
 import uuid
 from zoneinfo import ZoneInfo
@@ -21,6 +23,45 @@ from app.modules.inventory.models import (
 )
 from app.modules.orders.models import Order, OrderItem
 from app.modules.products.models import Product, ProductVariant
+
+
+_STOCK_MOVEMENT_CACHE_LOCK = threading.Lock()
+_STOCK_MOVEMENT_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
+_STOCK_MOVEMENT_CACHE_TTL_SEC = 15.0
+
+
+def get_cached_stock_movements(cache_key: tuple[Any, ...]) -> list[dict[str, Any]] | None:
+    """Return cached stock movement rows if fresh."""
+    now = time.monotonic()
+    with _STOCK_MOVEMENT_CACHE_LOCK:
+        entry = _STOCK_MOVEMENT_CACHE.get(cache_key)
+        if not entry:
+            return None
+        expires_at, rows = entry
+        if now > expires_at:
+            _STOCK_MOVEMENT_CACHE.pop(cache_key, None)
+            return None
+        return rows
+
+
+def set_cached_stock_movements(cache_key: tuple[Any, ...], rows: list[dict[str, Any]]) -> None:
+    """Store stock movement rows with short TTL."""
+    expires_at = time.monotonic() + _STOCK_MOVEMENT_CACHE_TTL_SEC
+    with _STOCK_MOVEMENT_CACHE_LOCK:
+        if len(_STOCK_MOVEMENT_CACHE) > 200:
+            _STOCK_MOVEMENT_CACHE.clear()
+        _STOCK_MOVEMENT_CACHE[cache_key] = (expires_at, rows)
+
+
+def invalidate_inventory_caches(org_id: str | None = None) -> None:
+    """Immediately invalidate short-lived stock movement caches after committed stock mutations."""
+    with _STOCK_MOVEMENT_CACHE_LOCK:
+        if not org_id:
+            _STOCK_MOVEMENT_CACHE.clear()
+            return
+        stale_keys = [k for k in _STOCK_MOVEMENT_CACHE if k and k[0] == org_id]
+        for k in stale_keys:
+            _STOCK_MOVEMENT_CACHE.pop(k, None)
 
 
 def _recompute_available(sb: StockBalance) -> None:
@@ -708,7 +749,8 @@ def broadcast_inventory_updates_sync(
     actor_id: str | None = None,
     extra_data: dict[str, Any] | None = None,
 ) -> None:
-    """Query committed StockBalance snapshots for variants and broadcast over WebSocket."""
+    """Invalidate inventory caches, query committed StockBalance snapshots, and broadcast over WebSocket."""
+    invalidate_inventory_caches(org_id)
     vids = [v for v in set(variant_ids) if v]
     if not vids:
         return
