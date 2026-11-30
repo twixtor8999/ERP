@@ -1002,11 +1002,20 @@ export function WholesaleOrdersPipelineView() {
 
     window.addEventListener("crm_order_placed", handleCustomCrmOrder);
     const interval = setInterval(() => {
-      fetchLiveOrders();
+      if (!document.hidden) {
+        fetchLiveOrders();
+      }
     }, 15000);
+    const onVis = () => {
+      if (!document.hidden) {
+        fetchLiveOrders();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
 
     return () => {
       window.removeEventListener("crm_order_placed", handleCustomCrmOrder);
+      document.removeEventListener("visibilitychange", onVis);
       clearInterval(interval);
     };
   }, [fetchLiveOrders]);

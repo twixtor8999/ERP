@@ -120,6 +120,22 @@ class ConnectionManager:
 
         return evt
 
+    def broadcast_event_sync(self, **kwargs: Any) -> RealtimeEvent | None:
+        """Thread-safe sync wrapper to broadcast an event from a sync FastAPI threadpool route."""
+        import anyio
+
+        try:
+            return anyio.from_thread.run(lambda: self.broadcast_event(**kwargs))
+        except RuntimeError:
+            import asyncio
+
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self.broadcast_event(**kwargs))
+                return None
+            except RuntimeError:
+                return asyncio.run(self.broadcast_event(**kwargs))
+
     def get_events(
         self,
         organization_id: str,

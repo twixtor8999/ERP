@@ -190,7 +190,7 @@ class POSCheckoutResponse(BaseModel):
     response_model=ShiftResponse,
     summary="Open a new cashier shift with opening cash float",
 )
-async def open_cashier_shift(
+def open_cashier_shift(
     req: OpenShiftRequest,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -262,7 +262,7 @@ async def open_cashier_shift(
     cashier_name = cashier.full_name if cashier else current_user.email
 
     # Broadcast real-time event
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="CASHIER_SHIFT_OPENED",
         organization_id=shift.organization_id,
         branch_id=shift.branch_id,
@@ -314,7 +314,7 @@ def get_current_shift(
     response_model=ShiftResponse,
     summary="Close active cashier shift, tally drawer cash, and report discrepancy",
 )
-async def close_cashier_shift(
+def close_cashier_shift(
     req: CloseShiftRequest,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -374,7 +374,7 @@ async def close_cashier_shift(
         f"{'Discrepancy: ₹' + str(discrepancy) if discrepancy != Decimal('0.00') else 'Exact tally (no discrepancy).'}"
     )
 
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="CASHIER_SHIFT_CLOSED",
         organization_id=shift.organization_id,
         branch_id=shift.branch_id,
@@ -568,7 +568,7 @@ def lookup_pos_customers(
     response_model=POSCheckoutResponse,
     summary="Process POS counter sale, deduct inventory, update cashier shift, and issue invoice",
 )
-async def process_pos_checkout(
+def process_pos_checkout(
     req: POSCheckoutRequest,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -979,7 +979,7 @@ async def process_pos_checkout(
     cashier_name = cashier.full_name if cashier else current_user.email
 
     # Broadcast real-time event to owner and branch manager
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="POS_SALE_COMPLETED",
         organization_id=invoice.organization_id,
         branch_id=invoice.branch_id,

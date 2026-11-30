@@ -28,15 +28,20 @@ export function NotificationBell() {
     user?.role?.toLowerCase().includes("owner") ||
     user?.permissions?.includes("*");
 
+  const isFetchingRef = useRef(false);
+
   const loadRequests = async () => {
-    if (!isStaffAdmin) return;
+    if (!isStaffAdmin || isFetchingRef.current) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    isFetchingRef.current = true;
     try {
       setLoading(true);
       const res = await apiClient.get<PendingRequest[]>("/api/v1/admin/access-requests");
       setRequests(res.data);
     } catch {
-      setRequests([]);
+      // Preserve existing requests on transient poll error
     } finally {
+      isFetchingRef.current = false;
       setLoading(false);
     }
   };
@@ -45,7 +50,14 @@ export function NotificationBell() {
     if (isStaffAdmin) {
       loadRequests();
       const interval = setInterval(loadRequests, 30000); // 30s polling
-      return () => clearInterval(interval);
+      const onVis = () => {
+        if (!document.hidden) void loadRequests();
+      };
+      document.addEventListener("visibilitychange", onVis);
+      return () => {
+        clearInterval(interval);
+        document.removeEventListener("visibilitychange", onVis);
+      };
     }
   }, [isStaffAdmin]);
 

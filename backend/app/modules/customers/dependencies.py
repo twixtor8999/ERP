@@ -49,7 +49,7 @@ def _extract_token(
     return None
 
 
-async def get_current_customer(
+def get_current_customer(
     request: Request,
     bearer: HTTPAuthorizationCredentials | None = Depends(security_bearer),
     customer_session_token: Annotated[str | None, Cookie()] = None,
@@ -147,7 +147,7 @@ async def get_current_customer(
     )
 
 
-async def get_optional_customer(
+def get_optional_customer(
     request: Request,
     bearer: HTTPAuthorizationCredentials | None = Depends(security_bearer),
     customer_session_token: Annotated[str | None, Cookie()] = None,
@@ -155,6 +155,6 @@ async def get_optional_customer(
 ) -> CustomerAuthContext | None:
     """Optional customer authentication for public storefront browsing."""
     try:
-        return await get_current_customer(request, bearer, customer_session_token, db)
+        return get_current_customer(request, bearer, customer_session_token, db)
     except HTTPException:
         return None

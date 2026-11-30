@@ -55,11 +55,25 @@ def check_database_health(db: Session = Depends(get_db)) -> Response | dict[str,
         latency_ms = (time.perf_counter() - start_time) * 1000.0
 
         if result == 1:
+            pool_stats: dict[str, Any] = {}
+            try:
+                from app.database.session import engine
+                pool = engine.pool
+                if hasattr(pool, "size"):
+                    pool_stats = {
+                        "poolSize": pool.size(),
+                        "checkedIn": pool.checkedin(),
+                        "checkedOut": pool.checkedout(),
+                        "overflow": pool.overflow(),
+                    }
+            except Exception:
+                pass
             return {
                 "status": "ok",
                 "database": "connected",
                 "engine": "postgresql",
                 "responseTimeMs": round(latency_ms, 2),
+                "pool": pool_stats,
                 "timestamp": datetime.now(UTC).isoformat(),
             }
         else:

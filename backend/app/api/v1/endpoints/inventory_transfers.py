@@ -130,7 +130,7 @@ class StockBalanceItem(BaseModel):
     response_model=TransferResponse,
     summary="Step 1: Source branch requests an inter-branch stock transfer",
 )
-async def request_stock_transfer(
+def request_stock_transfer(
     req: CreateTransferRequest,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -221,7 +221,7 @@ async def request_stock_transfer(
     db.refresh(transfer)
 
     # Broadcast event
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="STOCK_TRANSFER_REQUESTED",
         organization_id=transfer.organization_id,
         branch_id=source_branch_id,
@@ -248,7 +248,7 @@ async def request_stock_transfer(
     response_model=TransferResponse,
     summary="Step 2: Authorized manager approves the stock transfer request",
 )
-async def approve_stock_transfer(
+def approve_stock_transfer(
     transfer_id: str,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -300,7 +300,7 @@ async def approve_stock_transfer(
     db.commit()
     db.refresh(transfer)
 
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="STOCK_TRANSFER_APPROVED",
         organization_id=transfer.organization_id,
         branch_id=transfer.source_branch_id,
@@ -317,7 +317,7 @@ async def approve_stock_transfer(
     response_model=TransferResponse,
     summary="Step 3: Source branch dispatches items and deducts source stock atomically",
 )
-async def dispatch_stock_transfer(
+def dispatch_stock_transfer(
     transfer_id: str,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -414,7 +414,7 @@ async def dispatch_stock_transfer(
     db.commit()
     db.refresh(transfer)
 
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="STOCK_TRANSFER_DISPATCHED",
         organization_id=transfer.organization_id,
         branch_id=transfer.source_branch_id,
@@ -431,7 +431,7 @@ async def dispatch_stock_transfer(
     response_model=TransferResponse,
     summary="Step 4: Destination branch verifies received quantities and increments destination stock",
 )
-async def receive_stock_transfer(
+def receive_stock_transfer(
     transfer_id: str,
     req: ReceiveTransferRequest,
     current_user: AuthContext = Depends(get_current_user),
@@ -562,7 +562,7 @@ async def receive_stock_transfer(
     db.commit()
     db.refresh(transfer)
 
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="STOCK_TRANSFER_COMPLETED",
         organization_id=transfer.organization_id,
         branch_id=transfer.destination_branch_id,
@@ -624,7 +624,7 @@ def list_stock_transfers(
     "/inventory/adjust",
     summary="Record manual stock adjustment (damage, expiry, theft, physical count discrepancy)",
 )
-async def record_stock_adjustment(
+def record_stock_adjustment(
     req: StockAdjustmentRequest,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -721,7 +721,7 @@ async def record_stock_adjustment(
     db.commit()
     db.refresh(bal)
 
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="STOCK_ADJUSTED",
         organization_id=bal.organization_id,
         branch_id=bal.branch_id,

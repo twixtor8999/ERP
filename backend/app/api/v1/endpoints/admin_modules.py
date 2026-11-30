@@ -1845,7 +1845,7 @@ class ReceivePaymentPayload(BaseModel):
 
 
 @router.post("/customers/{customer_id}/receive-payment", dependencies=[Depends(require_admin_user)])
-async def receive_customer_payment(
+def receive_customer_payment(
     customer_id: str,
     payload: ReceivePaymentPayload,
     current_user: AuthContext = Depends(get_current_user),
@@ -1965,7 +1965,7 @@ async def receive_customer_payment(
     db.refresh(customer)
 
     # Broadcast event
-    await ws_manager.broadcast_event(
+    ws_manager.broadcast_event_sync(
         event_type="KHATA_PAYMENT_RECEIVED",
         organization_id=customer.organization_id,
         branch_id=branch_id or "",
@@ -6957,14 +6957,47 @@ def _aggregate_daily_order_and_movement_maps(
     split_out: dict[tuple[str, str], float] = {}
     adjustment: dict[tuple[str, str], float] = {}
 
-    for mv_created_at, mv_variant_id, mv_type, mv_ref_type, mv_qty in db.execute(mv_stmt).all():
-        dt = mv_created_at
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        d_iso = dt.astimezone(ist_tz).date().isoformat()
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    if is_pg:
+        mv_date_expr = func.cast(func.timezone("Asia/Kolkata", StockMovement.created_at), Date)
+        mv_sign_expr = StockMovement.quantity >= 0
+        agg_stmt = select(
+            mv_date_expr,
+            StockMovement.product_variant_id,
+            StockMovement.movement_type,
+            StockMovement.reference_type,
+            mv_sign_expr,
+            func.coalesce(func.sum(StockMovement.quantity), 0),
+        ).where(StockMovement.organization_id == org_id)
+        if start_date:
+            start_utc = datetime(start_date.year, start_date.month, start_date.day, tzinfo=ist_tz).astimezone(UTC)
+            agg_stmt = agg_stmt.where(StockMovement.created_at >= start_utc)
+        if end_date:
+            end_utc = datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, 999999, tzinfo=ist_tz).astimezone(UTC)
+            agg_stmt = agg_stmt.where(StockMovement.created_at <= end_utc)
+        agg_stmt = agg_stmt.group_by(
+            mv_date_expr,
+            StockMovement.product_variant_id,
+            StockMovement.movement_type,
+            StockMovement.reference_type,
+            mv_sign_expr,
+        )
+        mv_rows = [
+            (d_val.isoformat() if hasattr(d_val, "isoformat") else str(d_val), vid, mtype, rtype, float(qsum or 0))
+            for d_val, vid, mtype, rtype, _is_pos, qsum in db.execute(agg_stmt).all()
+            if d_val is not None
+        ]
+    else:
+        mv_rows = []
+        for mv_created_at, mv_variant_id, mv_type, mv_ref_type, mv_qty in db.execute(mv_stmt).all():
+            dt = mv_created_at
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            mv_rows.append((dt.astimezone(ist_tz).date().isoformat(), mv_variant_id, mv_type, mv_ref_type, float(mv_qty or 0)))
+
+    for d_iso, mv_variant_id, mv_type, mv_ref_type, q_val in mv_rows:
         dates_with_activity.add(d_iso)
         key = (d_iso, mv_variant_id)
-        q_val = float(mv_qty or 0)
         mt = (mv_type or "").upper()
         m_ref = (mv_ref_type or "").upper()
 

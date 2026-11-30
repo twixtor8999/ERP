@@ -54,8 +54,13 @@ export function useRealtimeStream({
     [onEvent]
   );
 
+  const isPollingInFlightRef = useRef(false);
+
   // Fallback Polling via HTTP
   const pollActivityStream = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    if (isPollingInFlightRef.current) return;
+    isPollingInFlightRef.current = true;
     try {
       const params: Record<string, string> = { limit: "20" };
       if (branchId) params.branch_id = branchId;
@@ -70,6 +75,8 @@ export function useRealtimeStream({
       }
     } catch {
       // Silently swallow polling errors
+    } finally {
+      isPollingInFlightRef.current = false;
     }
   }, [branchId, addEvent]);
 
@@ -79,6 +86,16 @@ export function useRealtimeStream({
     pollActivityStream();
     pollingIntervalRef.current = setInterval(pollActivityStream, 10000);
   }, [pollActivityStream]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (!document.hidden && status === "polling") {
+        void pollActivityStream();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [pollActivityStream, status]);
 
   const stopPolling = useCallback(() => {
     if (pollingIntervalRef.current) {

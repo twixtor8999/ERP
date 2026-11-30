@@ -120,38 +120,47 @@ def get_current_user(
         if not session_id or not isinstance(session_id, str) or not session_id.strip():
             raise AuthenticationError("Authentication token is missing required session identifier")
 
-        # Live verification against DB session, user state, and role assignment status
+        # Live verification against DB session, user state, and role assignment status in a single roundtrip
         if db is not None:
             from app.models import AuthSession, User, UserRoleAssignment
 
-            session_obj = db.scalar(select(AuthSession).where(AuthSession.id == session_id))
-            if not session_obj:
+            row = db.execute(
+                select(
+                    AuthSession.is_revoked,
+                    AuthSession.status,
+                    AuthSession.expires_at,
+                    AuthSession.user_id,
+                    User.is_active,
+                    User.approval_status,
+                )
+                .join(User, User.id == AuthSession.user_id)
+                .where(AuthSession.id == session_id)
+            ).first()
+
+            if not row:
                 raise AuthenticationError("Session does not exist or has expired")
-            if session_obj.is_revoked or session_obj.status != "ACTIVE":
+            sess_revoked, sess_status, sess_expires, sess_uid, user_active, user_approval = row
+
+            if sess_revoked or sess_status != "ACTIVE":
                 raise AuthenticationError("Session has been terminated or revoked")
-            if session_obj.expires_at:
+            if sess_expires:
                 now = datetime.now(UTC)
-                session_expires = session_obj.expires_at
-                if session_expires.tzinfo is None:
-                    session_expires = session_expires.replace(tzinfo=UTC)
-                if session_expires < now:
+                if sess_expires.tzinfo is None:
+                    sess_expires = sess_expires.replace(tzinfo=UTC)
+                if sess_expires < now:
                     raise AuthenticationError("Session has expired")
 
-            # Validate that session matches authenticated user identity
-            if session_obj.user_id != user_id:
+            if sess_uid != user_id:
                 raise AuthenticationError("Session does not match authenticated user identity")
-
-            # Validate the user account status
-            user_obj = db.scalar(select(User).where(User.id == user_id))
-            if not user_obj or not user_obj.is_active:
+            if not user_active:
                 raise AuthenticationError("User account is inactive or deleted")
-            if getattr(user_obj, "approval_status", "APPROVED") == "REJECTED":
+            if (user_approval or "APPROVED") == "REJECTED":
                 raise AuthenticationError("User account registration has been rejected")
 
             # Verify that active role assignment is still active and valid in DB
             if role_id:
-                assignment = db.scalar(
-                    select(UserRoleAssignment).where(
+                assignment_id = db.scalar(
+                    select(UserRoleAssignment.id).where(
                         UserRoleAssignment.user_id == user_id,
                         UserRoleAssignment.role_id == role_id,
                         UserRoleAssignment.organization_id == org_id,
@@ -160,7 +169,7 @@ def get_current_user(
                         UserRoleAssignment.revoked_at.is_(None),
                     )
                 )
-                if not assignment:
+                if not assignment_id:
                     raise PermissionDeniedError("Active role assignment has been revoked or is no longer valid")
 
         return AuthContext(

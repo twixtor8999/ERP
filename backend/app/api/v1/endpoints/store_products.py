@@ -6,7 +6,7 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database.session import get_db
 from app.models import (
@@ -103,16 +103,45 @@ def list_store_products(
     # Count total
     total_count = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
 
-    # Paginate
+    # Paginate with eager-loaded category & brand
     offset = (page - 1) * page_size
-    products = db.scalars(stmt.offset(offset).limit(page_size)).all()
+    products = (
+        db.scalars(
+            stmt.options(joinedload(Product.category), joinedload(Product.brand))
+            .offset(offset)
+            .limit(page_size)
+        )
+        .unique()
+        .all()
+    )
+
+    product_ids = [p.id for p in products]
+    variants_by_product: dict[str, list[ProductVariant]] = {}
+    variant_ids: list[str] = []
+    if product_ids:
+        for v in db.scalars(
+            select(ProductVariant).where(
+                ProductVariant.product_id.in_(product_ids),
+                ProductVariant.is_active.is_(True),
+            )
+        ).all():
+            variants_by_product.setdefault(v.product_id, []).append(v)
+            variant_ids.append(v.id)
+
+    stock_by_variant: dict[str, Decimal] = {}
+    if variant_ids:
+        stock_stmt = select(
+            StockBalance.product_variant_id,
+            func.coalesce(func.sum(StockBalance.quantity_available), 0),
+        ).where(StockBalance.product_variant_id.in_(variant_ids))
+        if branch_id:
+            stock_stmt = stock_stmt.where(StockBalance.branch_id == branch_id)
+        for vid, qty in db.execute(stock_stmt.group_by(StockBalance.product_variant_id)).all():
+            stock_by_variant[vid] = Decimal(str(qty or 0))
 
     cards: list[ProductCard] = []
     for p in products:
-        variants = db.scalars(
-            select(ProductVariant)
-            .where(ProductVariant.product_id == p.id, ProductVariant.is_active.is_(True))
-        ).all()
+        variants = variants_by_product.get(p.id, [])
 
         variant_cards: list[ProductVariantCard] = []
         has_any_stock = False
@@ -120,13 +149,7 @@ def list_store_products(
         min_mrp = Decimal("999999999.00")
 
         for v in variants:
-            # Query stock balance for variant
-            stock_stmt = select(func.coalesce(func.sum(StockBalance.quantity_available), 0)).where(
-                StockBalance.product_variant_id == v.id
-            )
-            if branch_id:
-                stock_stmt = stock_stmt.where(StockBalance.branch_id == branch_id)
-            stock_qty = Decimal(str(db.scalar(stock_stmt) or 0))
+            stock_qty = stock_by_variant.get(v.id, Decimal("0"))
 
             # Stock is available if stock balance > 0 (or no stock balance row exists yet in mock mode)
             is_avail = stock_qty > Decimal("0")
