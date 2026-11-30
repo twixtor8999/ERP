@@ -295,11 +295,11 @@ export function WholesaleRealtimeInventoryView() {
 
       {/* Main Realtime Table */}
       <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-auto max-h-[460px]">
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="bg-[#1e40af] text-white uppercase text-[11px] tracking-wider font-semibold">
+            <thead className="bg-[#1e40af] text-white uppercase text-[11px] tracking-wider font-semibold sticky top-0 z-20">
               <tr>
-                <th className="py-2.5 px-3 border-r border-blue-700/50 min-w-[200px]">SKU</th>
+                <th className="py-2.5 px-3 border-r border-blue-700/50 min-w-[200px] sticky left-0 z-30 bg-[#1e40af]">SKU</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Opening</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Purchase</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Pur Return</th>
@@ -357,10 +357,10 @@ export function WholesaleRealtimeInventoryView() {
                   const isLow = !isShort && s.closing <= s.minStock;
 
                   return (
-                    <tr key={s.id} className="hover:bg-blue-50/40 transition">
-                      <td className="py-2 px-3 border-r border-slate-100 font-medium text-slate-900">
+                    <tr key={s.id} className="group hover:bg-blue-50/40 transition">
+                      <td className="py-1.5 px-3 border-r border-slate-100 font-medium text-slate-900 sticky left-0 z-10 bg-white group-hover:bg-blue-50/40 leading-tight">
                         {s.name}
-                        <span className="block text-[10px] text-slate-400 font-normal">{s.category}</span>
+                        <span className="block text-[10px] text-slate-400 font-normal truncate max-w-[210px]">{s.category}</span>
                       </td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right">{s.opening}</td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right text-emerald-700 font-medium">
@@ -432,9 +432,9 @@ export function WholesaleRealtimeInventoryView() {
               )}
             </tbody>
             {filteredSkus.length > 0 && (
-              <tfoot className="bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300">
+              <tfoot className="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300 sticky bottom-0 z-20">
                 <tr>
-                  <td className="py-2.5 px-3 border-r border-slate-200">Total</td>
+                  <td className="py-2.5 px-3 border-r border-slate-200 sticky left-0 z-30 bg-slate-100">Total</td>
                   <td className="py-2.5 px-2 border-r border-slate-200 text-right">{totals.opening}</td>
                   <td className="py-2.5 px-2 border-r border-slate-200 text-right text-emerald-700">
                     {totals.purchase}
