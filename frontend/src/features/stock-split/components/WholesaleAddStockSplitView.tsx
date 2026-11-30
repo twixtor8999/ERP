@@ -375,16 +375,13 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
       if (String(s.id) === parentIdStr) return false;
       if (linkedSet.has(String(s.id))) return false;
       if (!q) {
-        // When opening "+ Add split item" without typing a search query:
-        // Show matching brand/variations of this product OR items in the same category (e.g. Diapers, Rice).
-        // Unrelated items like Water or Biscuits will NEVER show when splitting Rice or Diapers!
+        // When opening without typing a search query:
+        // Show only matching brand/variations of this product (e.g. 10Kg, 5Kg, 50Kg of Gajaraj Kesar Sooji).
+        // Other unrelated items in the same category (like Atta) are hidden unless explicitly searched.
         const sBase = getProductBaseFamily(s.name);
         const isFamilyMatch = sBase === parentBaseFamily;
         const isBrandMatch = isBrandPrefixMatch(parentSku.name, s.name);
-        const isCategoryMatch = Boolean(
-          parentCategory && (s.category || '').toLowerCase().trim() === parentCategory
-        );
-        return isFamilyMatch || isBrandMatch || isCategoryMatch;
+        return isFamilyMatch || isBrandMatch;
       }
       return (
         s.name.toLowerCase().includes(q) ||
@@ -422,12 +419,9 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
       >
         {/* Header matching AISB v4.55 */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
-          <div>
-            <div className="flex items-center gap-2">
-              <Package className="w-5 h-5 text-blue-600" />
-              <h3 className="text-base font-bold text-slate-900">＋ Add split item</h3>
-            </div>
-            <p className="text-xs text-slate-600 mt-0.5">
+          <div className="flex items-center gap-2.5">
+            <Package className="w-5 h-5 text-blue-600 shrink-0" />
+            <p className="text-sm text-slate-700 font-medium">
               Items that <b className="text-slate-900">{parentSku.name}</b> can be split into.
             </p>
           </div>
