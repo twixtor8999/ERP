@@ -11,9 +11,10 @@ from app.core.logging import logger
 # Initialize SQLAlchemy 2.x engine with pooling
 engine = create_engine(
     settings.DATABASE_URL,
-    pool_size=settings.DB_POOL_SIZE,
-    max_overflow=settings.DB_MAX_OVERFLOW,
-    pool_timeout=settings.DB_POOL_TIMEOUT,
+    pool_size=20,
+    max_overflow=40,
+    pool_timeout=15,
+    pool_recycle=300,
     echo=settings.DB_ECHO,
     pool_pre_ping=True,  # Proactively test connection liveliness
 )
