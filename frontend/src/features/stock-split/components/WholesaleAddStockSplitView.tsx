@@ -42,21 +42,55 @@ export function getProductBaseFamily(name: string): string {
 }
 
 /**
- * Strictly match sister variations sharing the exact same normalized product family
- * across all SKUs (never substring-matching generic terms like "sooji" or cross-matching "soap" vs "powder").
+ * Checks whether a candidate SKU shares the primary brand / leading first words with the parent.
+ * e.g. "BUMTUM BABY DIAPER 12RS..." matches "BUMTUM BABY DIAPER 10 RS...", "14 RS...", etc.
+ * e.g. "Bullet Rice 26Kg Bag" matches "Bullet Rice 10Kg Bag", "Bullet Rice 5Kg Bag"
+ * Never matches completely different brands or cross-category items!
  */
-function getMatchingChildVariations(
-  parent: SplitSkuOption,
-  allSkus: SplitSkuOption[]
-): SplitSkuOption[] {
-  const parentBaseFamily = getProductBaseFamily(parent.name);
-  if (!parentBaseFamily) return [];
-  return allSkus.filter((s) => {
-    if (String(s.id) === String(parent.id)) return false;
-    return getProductBaseFamily(s.name) === parentBaseFamily;
-  });
-}
+export function isBrandPrefixMatch(parentName: string, candidateName: string): boolean {
+  if (!parentName || !candidateName) return false;
 
+  const cleanTokens = (str: string): string[] => {
+    return str
+      .replace(/[\(\)\[\]\{\}\-\/,:]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+      .split(' ')
+      .filter((w) => {
+        if (!w) return false;
+        if (/^\d+(?:[.\/]\d+)?$/.test(w)) return false;
+        if (/^\d+(?:rs|inr|kg|kgs|gm|gms|g|l|ltr|ltrs|ml|pcs|pc|pkt|pkts|nos)$/i.test(w)) return false;
+        if (/^(?:rs|inr|kg|kgs|gm|gms|g|l|ltr|ltrs|ml|pcs|pc|pkt|pkts|nos)$/i.test(w)) return false;
+        return true;
+      });
+  };
+
+  const pTokens = cleanTokens(parentName);
+  const cTokens = cleanTokens(candidateName);
+
+  if (pTokens.length === 0 || cTokens.length === 0) return false;
+  // First word / brand must match
+  if (pTokens[0] !== cTokens[0]) return false;
+
+  let matchCount = 0;
+  const maxCheck = Math.min(pTokens.length, cTokens.length, 3);
+  for (let i = 0; i < maxCheck; i++) {
+    if (pTokens[i] === cTokens[i]) {
+      matchCount++;
+    } else {
+      break;
+    }
+  }
+
+  // If parent has 2+ descriptive tokens, match first 2 or single distinctive brand name (>=5 chars)
+  const firstP = pTokens[0] || '';
+  const firstC = cTokens[0] || '';
+  if (pTokens.length >= 2) {
+    return matchCount >= 2 || (matchCount >= 1 && firstP === firstC && firstP.length >= 5);
+  }
+  return matchCount >= 1;
+}
 
 const SPLIT_LINKS_KEY = 'erp_stock_split_links';
 
@@ -75,9 +109,25 @@ export function saveStoredSplitLinks(links: Record<string, string[]>) {
   } catch {}
 }
 
+export function getMatchingChildVariations(
+  parent: SplitSkuOption,
+  allSkus: SplitSkuOption[]
+): SplitSkuOption[] {
+  const parentBaseFamily = getProductBaseFamily(parent.name);
+  return allSkus.filter((s) => {
+    if (String(s.id) === String(parent.id)) return false;
+    if (parentBaseFamily && getProductBaseFamily(s.name) === parentBaseFamily) {
+      return true;
+    }
+    return isBrandPrefixMatch(parent.name, s.name);
+  });
+}
+
 /**
- * Filter converted items strictly to matching product lines and variations of the selected parent SKU,
- * PLUS any items explicitly linked by Admin/Owner via "+ Add split item" (matching AISB v4.55 D.spLink).
+ * Filter converted items strictly to:
+ * 1. Explicitly linked items via "+ Add split item" (Admin manual link)
+ * 2. Sister pack variations sharing the exact same product family or leading brand words (e.g. Bumtum Baby Diaper variations)
+ * NEVER dumps unrelated random products!
  */
 export function getRelatedChildOptions(
   parent: SplitSkuOption,
@@ -93,16 +143,18 @@ export function getRelatedChildOptions(
   const linkedSet = new Set((linkedChildIds || []).map(String));
   const linkedItems = candidates.filter((s) => linkedSet.has(String(s.id)));
 
-  // 2. Exact sister pack variations sharing the exact same product family
-  // (e.g. "Bullet Rice 26Kg Bag" -> ONLY "Bullet Rice 10Kg Bag", "Bullet Rice 5Kg Bag", "Bullet Rice 1Kg Pkt")
-  // (e.g. "Daawat Rice 26Kg Bag" -> ONLY "Daawat Rice 10Kg Bag", "Daawat Rice 5Kg Bag", "Daawat Rice 1Kg Pkt")
-  // NEVER matching other brands or generic commodity items!
-  const exactFamilyVariations = candidates.filter(
-    (s) => getProductBaseFamily(s.name) === parentBaseFamily
-  );
-  const familyIds = new Set(exactFamilyVariations.map((s) => String(s.id)));
+  // 2. Sister pack variations sharing the exact same product family OR leading brand words
+  // (e.g. "BUMTUM BABY DIAPER 12RS..." -> auto-matches "BUMTUM BABY DIAPER 10 RS", "14 RS", etc.)
+  // (e.g. "Bullet Rice 26Kg Bag" -> auto-matches "Bullet Rice 10Kg Bag", "Bullet Rice 5Kg Bag")
+  const brandAndFamilyVariations = candidates.filter((s) => {
+    if (parentBaseFamily && getProductBaseFamily(s.name) === parentBaseFamily) {
+      return true;
+    }
+    return isBrandPrefixMatch(parent.name, s.name);
+  });
+  const familyIds = new Set(brandAndFamilyVariations.map((s) => String(s.id)));
 
-  const allMatching = [...linkedItems, ...exactFamilyVariations];
+  const allMatching = [...linkedItems, ...brandAndFamilyVariations];
 
   // Deduplicate items while preserving priority order
   const seenIds = new Set<string>();
@@ -324,14 +376,15 @@ const AddSplitItemModal: React.FC<AddSplitItemModalProps> = ({
       if (linkedSet.has(String(s.id))) return false;
       if (!q) {
         // When opening "+ Add split item" without typing a search query:
-        // ONLY show matching pack variations of this product OR items in the same category (e.g. Rice).
-        // Unrelated items like Water or Biscuits will NEVER show when splitting Rice!
+        // Show matching brand/variations of this product OR items in the same category (e.g. Diapers, Rice).
+        // Unrelated items like Water or Biscuits will NEVER show when splitting Rice or Diapers!
         const sBase = getProductBaseFamily(s.name);
         const isFamilyMatch = sBase === parentBaseFamily;
+        const isBrandMatch = isBrandPrefixMatch(parentSku.name, s.name);
         const isCategoryMatch = Boolean(
           parentCategory && (s.category || '').toLowerCase().trim() === parentCategory
         );
-        return isFamilyMatch || isCategoryMatch;
+        return isFamilyMatch || isBrandMatch || isCategoryMatch;
       }
       return (
         s.name.toLowerCase().includes(q) ||
