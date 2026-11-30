@@ -122,6 +122,15 @@ export function WholesaleStockMovementView() {
     window.addEventListener("settlements_updated", onRefresh);
     window.addEventListener("inventory_updated", onRefresh);
     document.addEventListener("visibilitychange", onVisibility);
+    if (!searchQuery) {
+      void syncMovement();
+      return () => {
+        window.removeEventListener("crm_order_placed", onRefresh);
+        window.removeEventListener("settlements_updated", onRefresh);
+        window.removeEventListener("inventory_updated", onRefresh);
+        document.removeEventListener("visibilitychange", onVisibility);
+      };
+    }
     const timer = setTimeout(() => {
       void syncMovement();
     }, 150);
@@ -132,7 +141,7 @@ export function WholesaleStockMovementView() {
       window.removeEventListener("inventory_updated", onRefresh);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [syncMovement]);
+  }, [syncMovement, searchQuery]);
 
   const handleOpenJourney = async (variantId: string) => {
     setJourneyLoading(true);

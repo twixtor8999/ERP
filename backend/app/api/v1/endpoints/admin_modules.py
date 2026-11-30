@@ -2848,7 +2848,7 @@ def create_admin_vehicle(
         existing.make = payload.make.strip()
         existing.model = payload.model.strip()
         existing.vehicle_type = payload.vehicle_type.strip()
-        existing.capacity = payload.capacity
+        existing.capacity = str(payload.capacity) if payload.capacity is not None else None
         existing.status = payload.status.strip()
         existing.is_active = True
         db.commit()
@@ -2867,7 +2867,7 @@ def create_admin_vehicle(
         make=payload.make.strip(),
         model=payload.model.strip(),
         vehicle_type=payload.vehicle_type.strip(),
-        capacity=payload.capacity,
+        capacity=str(payload.capacity) if payload.capacity is not None else None,
         status=payload.status.strip(),
         is_active=True,
     )
@@ -2892,7 +2892,7 @@ def update_admin_vehicle(
     v.make = payload.make.strip()
     v.model = payload.model.strip()
     v.vehicle_type = payload.vehicle_type.strip()
-    v.capacity = payload.capacity
+    v.capacity = str(payload.capacity) if payload.capacity is not None else None
     v.status = payload.status.strip()
     db.commit()
     return {"id": v.id, "vehicle_number": v.vehicle_number, "message": "Vehicle updated"}
@@ -4223,16 +4223,6 @@ class GenerateSalarySlipsPayload(BaseModel):
     working_days: int = 30
 
 
-@router.get("/attendance", dependencies=[Depends(require_admin_user)])
-def get_admin_attendance(
-    month: int | None = None,
-    year: int | None = None,
-    branch_id: str | None = None,
-    current_user: AuthContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> list[dict[str, Any]]:
-    org_id = current_user.organization_id
-    now = datetime.now(UTC)
 @router.get("/attendance", dependencies=[Depends(require_admin_user)])
 def get_admin_attendance(
     branch_id: str | None = None,
@@ -5726,7 +5716,7 @@ def get_crm_team_reports(
         return "Direct / Other"
 
     # Aggregate: name -> {count, total}
-    telecaller_sales: dict[str, dict] = {}
+    telecaller_sales: dict[str, dict[str, Any]] = {}
     for o in crm_orders:
         name = _resolve_telecaller(o)
         if name not in telecaller_sales:
@@ -5735,9 +5725,9 @@ def get_crm_team_reports(
         telecaller_sales[name]["order_total"] += float(o.total_amount)
 
     # Seed every registered telecaller with 0 so they always appear
-    registered_names: dict[str, dict] = {}
+    registered_names: dict[str, dict[str, Any]] = {}
     for u in crm_users:
-        if u.full_name not in registered_names:
+        if u.full_name and u.full_name not in registered_names:
             registered_names[u.full_name] = {"order_count": 0, "order_total": 0.0}
     # Merge real order data on top (only include Direct / Other if it actually has orders)
     for name, stats in telecaller_sales.items():
@@ -5975,9 +5965,11 @@ def get_crm_orders_status(
                 note_user_ids.add(raw_uid)
     users_name_map: dict[str, str] = {}
     if note_user_ids:
-        for u in db.scalars(select(User).where(User.id.in_(note_user_ids))).all():
-            if u.full_name and u.full_name.strip():
-                users_name_map[u.id] = u.full_name.strip()
+        for uid, u_full_name in db.execute(
+            select(User.id, User.full_name).where(User.id.in_(note_user_ids))
+        ).all():
+            if u_full_name and u_full_name.strip():
+                users_name_map[uid] = u_full_name.strip()
 
     for o in orders:
         c_row = cust_rows.get(o.customer_id) if o.customer_id else None
@@ -5993,18 +5985,18 @@ def get_crm_orders_status(
 
         disp_order_no = (o.order_number or "").replace("-B", "")
         placed_str = "—"
-        if o.placed_at or o.created_at:
-            dt = o.placed_at or o.created_at
-            dt_ist = dt.astimezone(ist) if dt.tzinfo else dt.replace(tzinfo=UTC).astimezone(ist)
+        placed_dt = o.placed_at if o.placed_at is not None else o.created_at
+        if placed_dt is not None:
+            dt_ist = placed_dt.astimezone(ist) if placed_dt.tzinfo else placed_dt.replace(tzinfo=UTC).astimezone(ist)
             if not o.placed_at and o.order_date and dt_ist.date() != o.order_date:
                 placed_str = f"{o.order_date.strftime('%d-%m-%Y')} {dt_ist.strftime('%H:%M')}"
             else:
                 placed_str = dt_ist.strftime("%d-%m-%Y %H:%M")
 
         packed_str = "—"
-        if o.packed_at or o.confirmed_at:
-            dt = o.packed_at or o.confirmed_at
-            dt_ist = dt.astimezone(ist) if dt.tzinfo else dt.replace(tzinfo=UTC).astimezone(ist)
+        packed_dt = o.packed_at if o.packed_at is not None else o.confirmed_at
+        if packed_dt is not None:
+            dt_ist = packed_dt.astimezone(ist) if packed_dt.tzinfo else packed_dt.replace(tzinfo=UTC).astimezone(ist)
             packed_str = dt_ist.strftime("%d-%m-%Y %H:%M")
 
         dispatched_str = "—"
@@ -6433,14 +6425,15 @@ def update_crm_order_stage(
                 actor_id=current_user.user_id,
             )
         elif stage == "cancelled":
+            cancel_reason = payload.cancel_reason or "Cancelled by admin"
             order.status = "CANCELLED"
             order.cancelled_at = now_utc
-            order.cancellation_reason = payload.cancel_reason or "Cancelled by admin"
+            order.cancellation_reason = cancel_reason
             restocked_qty = release_order_reservations_on_cancel(
                 db=db,
                 org_id=org_id,
                 order=order,
-                reason=order.cancellation_reason,
+                reason=cancel_reason,
                 actor_id=current_user.user_id,
             )
         
@@ -7284,19 +7277,24 @@ def _load_branch_scoped_balances(
     allowed_branch_ids: list[str] | None,
 ) -> dict[str, dict[str, float]]:
     """Aggregate authoritative StockBalance quantities per variant_id for the resolved branch scope."""
-    stmt = select(StockBalance).where(StockBalance.organization_id == org_id)
+    stmt = select(
+        StockBalance.product_variant_id,
+        StockBalance.quantity_on_hand,
+        StockBalance.quantity_reserved,
+        StockBalance.average_unit_cost,
+    ).where(StockBalance.organization_id == org_id)
     if branch_id:
         stmt = stmt.where(StockBalance.branch_id == branch_id)
     elif allowed_branch_ids:
         stmt = stmt.where(StockBalance.branch_id.in_(allowed_branch_ids))
 
     agg: dict[str, dict[str, float]] = {}
-    for sb in db.scalars(stmt).all():
-        entry = agg.setdefault(sb.product_variant_id, {"on_hand": 0.0, "reserved": 0.0, "cost": 0.0})
-        entry["on_hand"] += float(sb.quantity_on_hand or 0)
-        entry["reserved"] += float(sb.quantity_reserved or 0)
-        if sb.average_unit_cost and float(sb.average_unit_cost) > 0:
-            entry["cost"] = float(sb.average_unit_cost)
+    for vid, qoh, qres, avg_cost in db.execute(stmt).all():
+        entry = agg.setdefault(vid, {"on_hand": 0.0, "reserved": 0.0, "cost": 0.0})
+        entry["on_hand"] += float(qoh or 0)
+        entry["reserved"] += float(qres or 0)
+        if avg_cost and float(avg_cost) > 0:
+            entry["cost"] = float(avg_cost)
     return agg
 
 
@@ -7434,7 +7432,7 @@ def get_stock_movements(
     end_d = date.fromisoformat(end_iso)
 
     var_stmt = (
-        select(ProductVariant, Product)
+        select(ProductVariant.id, ProductVariant.sku, ProductVariant.cost_price, Product.name)
         .join(Product, ProductVariant.product_id == Product.id)
         .where(Product.organization_id == org_id, Product.is_active == True)
         .order_by(Product.name)
@@ -7467,16 +7465,16 @@ def get_stock_movements(
     calc_dates = sorted(maps["dates"] | range_dates | {today_iso, end_iso, start_iso}, reverse=True)
 
     rows: list[dict[str, Any]] = []
-    for idx, (v, p) in enumerate(variant_rows, start=1):
-        bal = balances.get(v.id)
+    for idx, (v_id, v_sku, v_cost_price, p_name) in enumerate(variant_rows, start=1):
+        bal = balances.get(v_id)
         running_closing = bal["on_hand"] if bal else 0.0
         live_reserved = bal["reserved"] if bal else 0.0
-        cost = bal["cost"] if bal and bal["cost"] > 0 else float(v.cost_price or 0)
+        cost = bal["cost"] if bal and bal["cost"] > 0 else float(v_cost_price or 0)
 
         for d_iso in calc_dates:
             if d_iso > today_iso:
                 continue
-            key = (d_iso, v.id)
+            key = (d_iso, v_id)
             pur = maps["purchase"].get(key, 0.0)
             pur_ret = maps["purchase_return"].get(key, 0.0)
             sal = maps["sales"].get(key, 0.0)
@@ -7504,9 +7502,9 @@ def get_stock_movements(
                 rows.append({
                     "date": d_iso,
                     "skuId": idx,
-                    "variantId": v.id,
-                    "skuName": p.name,
-                    "skuCode": v.sku,
+                    "variantId": v_id,
+                    "skuName": p_name,
+                    "skuCode": v_sku,
                     "opening": round(day_opening, 2),
                     "purchase": round(pur, 2),
                     "purchaseReturn": round(pur_ret, 2),
@@ -7790,7 +7788,7 @@ def list_stock_splits(
 
 
 @router.post("/inventory/stock-split", dependencies=[Depends(require_admin_user)])
-def execute_stock_split(
+def execute_stock_split_endpoint(
     payload: ExecuteStockSplitPayload,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
