@@ -4,7 +4,7 @@ import { tokenStorage } from "@/lib/auth/token-storage";
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "",
   withCredentials: true,
-  timeout: 30000,
+  timeout: 60000, // 60s timeout to allow cold-start container spin-up and remote DB connection checkout
   headers: {
     "Content-Type": "application/json",
   },

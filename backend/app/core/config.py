@@ -51,8 +51,8 @@ class Settings(BaseSettings):
         description="Secret key for JWT generation and verification",
     )
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 Hours (full shift uninterrupted duration)
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30  # 30 Days persistent refresh session
     REFRESH_COOKIE_NAME: str = "ai_smart_bazar_refresh"
     COOKIE_SECURE: bool = False  # Set to True in production HTTPS
     COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
