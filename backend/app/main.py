@@ -92,3 +92,15 @@ async def root() -> dict[str, Any]:
         "docs": "/docs",
         "health": f"{settings.API_V1_PREFIX}/health",
     }
+
+
+# Outer ASGI wrapper ensuring CORSMiddleware also wraps Starlette's ServerErrorMiddleware
+# so even unhandled HTTP 500 responses include Access-Control-Allow-Origin headers.
+asgi_app = CORSMiddleware(
+    app,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-Process-Time-Ms"],
+)

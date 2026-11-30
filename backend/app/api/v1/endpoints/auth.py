@@ -334,19 +334,24 @@ def login(
         org_name = "Siddeshwar Enterprises"
         role_name = "Super Admin"
         role_slug = "super_admin"
-        dashboard_route = "/home"
+        dashboard_route = ROLE_DASHBOARD_MAP.get(role_slug, "/dashboard/admin")
         effective_permissions = ["*"]
-        branch_obj = db.scalar(select(Branch).where(Branch.organization_id == user.organization_id).limit(1))
-        active_branch_id = branch_obj.id if branch_obj else None
+        org_branches = db.scalars(
+            select(Branch).where(
+                Branch.organization_id == user.organization_id,
+                Branch.is_active.is_(True),
+            )
+        ).all()
+        active_branch_id = org_branches[0].id if org_branches else None
         authorized_branches = [
             AvailableBranchSummary(
-                branch_id=branch_obj.id,
-                branch_code=branch_obj.code,
-                branch_name=branch_obj.name,
-                city=branch_obj.city,
-                is_default=True,
+                branch_id=b.id,
+                branch_code=b.branch_code,
+                branch_name=b.branch_name,
+                is_default=(idx == 0),
             )
-        ] if branch_obj else []
+            for idx, b in enumerate(org_branches)
+        ]
         active_role_id = "0b7ddfa3-152f-4fad-9b95-1946a02412fd"
     else:
         org = db.scalar(select(Organization).where(Organization.id == user.organization_id))
