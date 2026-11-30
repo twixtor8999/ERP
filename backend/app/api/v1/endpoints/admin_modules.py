@@ -5002,24 +5002,32 @@ def place_crm_quick_order(
             order.delivery_notes = f"{order.delivery_notes or ''}; {payload.delivery_notes.strip()}".strip("; ")
 
         for it in payload.items:
-            variant = db.scalar(select(ProductVariant).where(ProductVariant.id == it.variant_id))
-            if not variant and it.variant_id:
+            variant = None
+            if it.variant_id:
                 variant = db.scalar(
                     select(ProductVariant)
-                    .join(Product, ProductVariant.product_id == Product.id)
-                    .where(
-                        Product.organization_id == org_id,
-                        or_(
-                            ProductVariant.sku == it.variant_id,
-                            ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
-                            ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
-                        ),
-                    )
+                    .options(joinedload(ProductVariant.product))
+                    .where(ProductVariant.id == it.variant_id)
                 )
+                if not variant:
+                    variant = db.scalar(
+                        select(ProductVariant)
+                        .options(joinedload(ProductVariant.product))
+                        .join(Product, ProductVariant.product_id == Product.id)
+                        .where(
+                            Product.organization_id == org_id,
+                            or_(
+                                ProductVariant.sku == it.variant_id,
+                                ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
+                                ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
+                            ),
+                        )
+                    )
             if not variant and it.product_name and it.product_name.strip():
                 pname = it.product_name.strip()
                 variant = db.scalar(
                     select(ProductVariant)
+                    .options(joinedload(ProductVariant.product))
                     .join(Product, ProductVariant.product_id == Product.id)
                     .where(
                         Product.organization_id == org_id,
@@ -5071,12 +5079,15 @@ def place_crm_quick_order(
         }
 
     # Generate collision-proof sequential order_number & invoice_number
-    # (safe even after order deletions)
-    existing_ord_nums = db.scalars(
-        select(Order.order_number).where(Order.organization_id == org_id)
+    # (Fast indexed check of recent orders rather than full table scans)
+    recent_ord_nums = db.scalars(
+        select(Order.order_number)
+        .where(Order.organization_id == org_id)
+        .order_by(Order.created_at.desc(), Order.id.desc())
+        .limit(100)
     ).all()
     max_ord = 0
-    for onum in existing_ord_nums:
+    for onum in recent_ord_nums:
         digits = "".join(ch for ch in (onum or "") if ch.isdigit())
         if digits:
             max_ord = max(max_ord, int(digits))
@@ -5090,11 +5101,14 @@ def place_crm_quick_order(
         next_ord_seq += 1
     order_no = f"ORD-{next_ord_seq:04d}"
 
-    existing_inv_nums = db.scalars(
-        select(Invoice.invoice_number).where(Invoice.organization_id == org_id)
+    recent_inv_nums = db.scalars(
+        select(Invoice.invoice_number)
+        .where(Invoice.organization_id == org_id)
+        .order_by(Invoice.created_at.desc(), Invoice.id.desc())
+        .limit(100)
     ).all()
     max_inv = 0
-    for inum in existing_inv_nums:
+    for inum in recent_inv_nums:
         digits = "".join(ch for ch in (inum or "") if ch.isdigit())
         if digits:
             max_inv = max(max_inv, int(digits))
@@ -5153,24 +5167,32 @@ def place_crm_quick_order(
     db.flush()
 
     for it in payload.items:
-        variant = db.scalar(select(ProductVariant).where(ProductVariant.id == it.variant_id))
-        if not variant and it.variant_id:
+        variant = None
+        if it.variant_id:
             variant = db.scalar(
                 select(ProductVariant)
-                .join(Product, ProductVariant.product_id == Product.id)
-                .where(
-                    Product.organization_id == org_id,
-                    or_(
-                        ProductVariant.sku == it.variant_id,
-                        ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
-                        ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
-                    ),
-                )
+                .options(joinedload(ProductVariant.product))
+                .where(ProductVariant.id == it.variant_id)
             )
+            if not variant:
+                variant = db.scalar(
+                    select(ProductVariant)
+                    .options(joinedload(ProductVariant.product))
+                    .join(Product, ProductVariant.product_id == Product.id)
+                    .where(
+                        Product.organization_id == org_id,
+                        or_(
+                            ProductVariant.sku == it.variant_id,
+                            ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
+                            ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
+                        ),
+                    )
+                )
         if not variant and it.product_name and it.product_name.strip():
             pname = it.product_name.strip()
             variant = db.scalar(
                 select(ProductVariant)
+                .options(joinedload(ProductVariant.product))
                 .join(Product, ProductVariant.product_id == Product.id)
                 .where(
                     Product.organization_id == org_id,
@@ -5180,6 +5202,7 @@ def place_crm_quick_order(
             if not variant:
                 variant = db.scalar(
                     select(ProductVariant)
+                    .options(joinedload(ProductVariant.product))
                     .join(Product, ProductVariant.product_id == Product.id)
                     .where(
                         Product.organization_id == org_id,

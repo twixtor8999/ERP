@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useLocation, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { loginSchema, type LoginFormData } from "../schemas/login.schema";
 import { authService } from "../services/auth.service";
+import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
 import { useBranchStore } from "@/stores/branch.store";
 import { tokenStorage } from "@/lib/auth/token-storage";
@@ -61,6 +62,12 @@ export function LoginPage() {
 
   const { setUser } = useAuthStore();
   const { setAvailableBranches, setActiveBranch } = useBranchStore();
+
+  // Pre-warm backend and database connection pool as soon as the user arrives on the login screen
+  useEffect(() => {
+    // Non-blocking ping to eliminate cold-start delay when user hits "Sign In"
+    apiClient.get("/health").catch(() => {});
+  }, []);
 
   // Note: We intentionally do NOT auto-redirect on page load so the login screen
   // never kicks the user into the app automatically while they are typing their details.

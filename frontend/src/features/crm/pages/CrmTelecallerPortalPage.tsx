@@ -2558,7 +2558,6 @@ export function CrmTelecallerPortalPage() {
       // Notify other open modules to refresh directly from Railway PostgreSQL (no localStorage order writes)
       window.dispatchEvent(new Event("crm_order_placed"));
       window.dispatchEvent(new Event("inventory_updated"));
-      void loadDashboardData(false);
 
       // Immediately add to ordersList in state so if they view Order Status, it's right at the top
       setOrdersList((prev) => [newOrder, ...prev.filter((o) => o.order_number !== newOrder.order_number)]);
@@ -2611,7 +2610,11 @@ export function CrmTelecallerPortalPage() {
       setOrderPaidAmount("");
       setShowCelebration(true);
       setActiveView("reports");
-      loadDashboardData(false);
+
+      // Non-blocking background sync so the UI responds instantly
+      setTimeout(() => {
+        void loadDashboardData(false);
+      }, 100);
     } catch (err: any) {
       const msg =
         err?.response?.data?.detail ||
