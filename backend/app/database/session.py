@@ -9,14 +9,16 @@ from app.core.config import settings
 from app.core.logging import logger
 
 # Initialize SQLAlchemy 2.x engine with pooling
+_connect_args = {"connect_timeout": 5} if settings.DATABASE_URL.startswith("postgresql") else {}
 engine = create_engine(
     settings.DATABASE_URL,
-    pool_size=20,
-    max_overflow=40,
-    pool_timeout=15,
-    pool_recycle=300,
+    pool_size=10,
+    max_overflow=15,
+    pool_timeout=10,
+    pool_recycle=180,
     echo=settings.DB_ECHO,
     pool_pre_ping=True,  # Proactively test connection liveliness
+    connect_args=_connect_args,
 )
 
 # Thread-safe session factory

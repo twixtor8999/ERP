@@ -91,7 +91,7 @@ class AuthContext:
         return permission in self.permissions or "*" in self.permissions
 
 
-async def get_current_user(
+def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security_bearer),
     db: Session = Depends(get_db),
 ) -> AuthContext:

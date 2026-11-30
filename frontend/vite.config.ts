@@ -16,11 +16,17 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/') || id.includes('scheduler')) {
+              return 'vendor-react';
+            }
             if (id.includes('lucide-react')) {
               return 'vendor-icons';
             }
             if (id.includes('recharts') || id.includes('d3-')) {
               return 'vendor-charts';
+            }
+            if (id.includes('@tanstack/react-table')) {
+              return 'vendor-table';
             }
             if (id.includes('@tanstack') || id.includes('axios') || id.includes('zustand') || id.includes('zod')) {
               return 'vendor-data';
@@ -28,8 +34,17 @@ export default defineConfig({
             if (id.includes('@radix-ui') || id.includes('sonner')) {
               return 'vendor-ui';
             }
+            if (id.includes('date-fns') || id.includes('react-hook-form') || id.includes('@hookform')) {
+              return 'vendor-forms';
+            }
           }
-          if (id.includes('src/data/realCustomers') || id.includes('src/data/realProducts')) {
+          if (
+            id.includes('src/data/realCustomers') ||
+            id.includes('src/data/realProducts') ||
+            id.includes('mockCustomers') ||
+            id.includes('mockPnlData') ||
+            id.includes('mockProducts')
+          ) {
             return 'data-seed';
           }
         },

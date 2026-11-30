@@ -3,7 +3,6 @@ import { createBrowserRouter, Navigate, useRouteError, useSearchParams } from "r
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProtectedRoute } from "@/components/layout/ProtectedRoute";
 import { LoginPage } from "@/features/auth/pages/LoginPage";
-import { HomePage } from "@/features/dashboard/pages/HomePage";
 import { NotFoundPage } from "@/components/feedback/NotFound";
 import { StoreLayout } from "@/features/store/components/StoreLayout";
 import { useAuthStore } from "@/stores/auth.store";
@@ -103,6 +102,11 @@ function lazyPage<K extends string, T extends Record<K, React.ComponentType<any>
     </Suspense>
   );
 }
+
+const LazyHomePage = lazyPage(
+  () => import("@/features/dashboard/pages/HomePage"),
+  "HomePage"
+);
 
 const LazyCrmTelecallerPortal = lazyPage(
   () => import("@/features/crm/pages/CrmTelecallerPortalPage"),
@@ -228,7 +232,7 @@ export const router = createBrowserRouter([
       },
       {
         path: "home",
-        element: <HomePage />,
+        element: LazyHomePage,
       },
       {
         path: "dashboard",
