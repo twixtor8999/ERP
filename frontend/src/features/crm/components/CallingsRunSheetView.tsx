@@ -1109,6 +1109,7 @@ export function CallingsRunSheetView() {
   const navigate = useNavigate();
 
   const initialCallings = useMemo<CallingRow[]>(() => {
+    const DAYS_LIST = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     return (realCustomersData as any[]).map((c, idx) => ({
       sl: idx + 1,
       id: String(c.id || `c-${idx}`),
@@ -1119,7 +1120,7 @@ export function CallingsRunSheetView() {
       mobile: c.phone || "",
       lastOrder: c.status?.toLowerCase() === "active" ? "23-11-2026" : "—",
       route: c.route || "Bijapur",
-      beatDay: c.beat_day || (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][idx % 6]),
+      beatDay: c.beat_day || DAYS_LIST[idx % 7],
       remark: "Customer remark...",
     }));
   }, []);
@@ -1138,6 +1139,7 @@ export function CallingsRunSheetView() {
       .get<{ routes?: string[]; customers?: any[] }>("/api/v1/admin/crm/callings?limit=2500")
       .then((res) => {
         if (!active || !res.data?.customers || res.data.customers.length === 0) return;
+        const DAYS_LIST = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
         const mapped: CallingRow[] = res.data.customers.map((c: any, idx: number) => ({
           sl: idx + 1,
           id: String(c.id || `c-${idx}`),
@@ -1149,7 +1151,7 @@ export function CallingsRunSheetView() {
           lastOrder: c.last_order_date || "—",
           lastOrderTimestamp: c.last_order_timestamp || "",
           route: c.route || "Bijapur",
-          beatDay: c.beat_day || (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][idx % 6]),
+          beatDay: c.beat_day || DAYS_LIST[idx % 7],
           remark: c.last_call?.last_remark || c.last_remark || c.remark || "Customer remark...",
         }));
         setCallings(mapped);
@@ -1165,10 +1167,21 @@ export function CallingsRunSheetView() {
   const availableRoutes = useMemo(() => {
     const set = new Set<string>();
     callings.forEach((c) => {
-      if (c.route) set.add(c.route);
+      const matchDay = beatDay === "All Days" || (c.beatDay || "").toLowerCase() === beatDay.toLowerCase();
+      if (matchDay && c.route) {
+        set.add(c.route);
+      }
     });
     return ["All Routes", ...Array.from(set).sort()];
-  }, [callings]);
+  }, [callings, beatDay]);
+
+  // If selected route is not valid for current beatDay, auto-reset to "All Routes"
+  useEffect(() => {
+    if (routeName !== "All Routes" && !availableRoutes.includes(routeName)) {
+      setRouteName("All Routes");
+      setVillage("All villages");
+    }
+  }, [availableRoutes, routeName]);
 
   const availableVillages = useMemo(() => {
     const vSet = new Set<string>();
@@ -1450,7 +1463,7 @@ export function CallingsRunSheetView() {
 
         {/* Route Summary Sub-line */}
         <div className="pt-1 text-[11px] font-bold text-slate-500">
-          {beatDay} · {routeName} · {availableVillages.length > 1 ? availableVillages.length - 1 : 1} village(s) · {filteredCallings.length} customer(s)
+          {beatDay} · {routeName} · {availableVillages.length > 1 ? availableVillages.length - 1 : 0} village(s) · {filteredCallings.length} customer(s)
         </div>
       </div>
 
@@ -1470,49 +1483,73 @@ export function CallingsRunSheetView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-semibold">
-              {filteredCallings.map((c) => (
-                <tr key={c.sl} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="py-3 px-3 text-slate-500 font-bold">{c.sl}</td>
-                  <td className="py-3 px-3">
-                    <div className="font-bold text-slate-900">{c.name}</div>
-                    <div className="text-[11px] text-slate-400 font-medium">{c.shop}</div>
+              {filteredCallings.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-12 text-center text-slate-500 bg-slate-50/50">
+                    <p className="text-sm font-bold text-slate-700">No customers found for this filter</p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {beatDay !== "All Days" && `Beat Day "${beatDay}" `}
+                      {routeName !== "All Routes" && `on route "${routeName}" `}
+                      has 0 customers matching your filters.
+                    </p>
+                    <button
+                      onClick={() => {
+                        setBeatDay("All Days");
+                        setRouteName("All Routes");
+                        setVillageKey("All Keys");
+                        setVillage("All villages");
+                        setPageSearch("");
+                      }}
+                      className="mt-3 px-3.5 py-1.5 bg-[#132038] hover:bg-[#1c2e4f] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer transition"
+                    >
+                      Show All Days & Routes
+                    </button>
                   </td>
-                  <td className="py-3 px-3 text-slate-700 font-medium">{c.village}</td>
-                  <td className="py-3 px-3 text-slate-500 font-medium">{c.villageKey}</td>
-                  <td className="py-3 px-3 font-mono text-slate-800">{c.mobile}</td>
-                  <td className="py-3 px-3 text-slate-600 font-medium">{c.lastOrder}</td>
-                  <td className="py-3 px-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {/* Call Now button */}
-                      <a
-                        href={`tel:+91${c.mobile}`}
-                        className="inline-flex items-center gap-1 bg-[#16a34a] hover:bg-[#15803d] text-white text-[11px] font-bold px-2.5 py-1 rounded-full shadow-2xs"
-                      >
-                        <Phone className="w-3 h-3" />
-                        <span>Call Now</span>
-                      </a>
+                </tr>
+              ) : (
+                filteredCallings.map((c) => (
+                  <tr key={c.sl} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-3 px-3 text-slate-500 font-bold">{c.sl}</td>
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900">{c.name}</div>
+                      <div className="text-[11px] text-slate-400 font-medium">{c.shop}</div>
+                    </td>
+                    <td className="py-3 px-3 text-slate-700 font-medium">{c.village}</td>
+                    <td className="py-3 px-3 text-slate-500 font-medium">{c.villageKey}</td>
+                    <td className="py-3 px-3 font-mono text-slate-800">{c.mobile}</td>
+                    <td className="py-3 px-3 text-slate-600 font-medium">{c.lastOrder}</td>
+                    <td className="py-3 px-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {/* Call Now button */}
+                        <a
+                          href={`tel:+91${c.mobile}`}
+                          className="inline-flex items-center gap-1 bg-[#16a34a] hover:bg-[#15803d] text-white text-[11px] font-bold px-2.5 py-1 rounded-full shadow-2xs"
+                        >
+                          <Phone className="w-3 h-3" />
+                          <span>Call Now</span>
+                        </a>
 
-                      {/* Copy button */}
-                      <button
-                        onClick={() => handleCopy(c.mobile)}
-                        className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
-                      >
-                        {copiedMobile === c.mobile ? (
-                          <span className="text-emerald-600 flex items-center gap-0.5">
-                            <Check className="w-3 h-3" /> Copied
-                          </span>
-                        ) : (
-                          "Copy"
-                        )}
-                      </button>
+                        {/* Copy button */}
+                        <button
+                          onClick={() => handleCopy(c.mobile)}
+                          className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
+                        >
+                          {copiedMobile === c.mobile ? (
+                            <span className="text-emerald-600 flex items-center gap-0.5">
+                              <Check className="w-3 h-3" /> Copied
+                            </span>
+                          ) : (
+                            "Copy"
+                          )}
+                        </button>
 
-                      {/* Place Order button */}
-                      <button
-                        onClick={() => navigate(`/pos?customer=${c.sl}`)}
-                        className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
-                      >
-                        Place Order
-                      </button>
+                        {/* Place Order button */}
+                        <button
+                          onClick={() => navigate(`/pos?customer=${c.id || c.mobile || c.sl}`)}
+                          className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
+                        >
+                          Place Order
+                        </button>
 
                       {/* Customer Remark Dropdown */}
                       <select
@@ -1529,7 +1566,7 @@ export function CallingsRunSheetView() {
                     </div>
                   </td>
                 </tr>
-              ))}
+              )))}
             </tbody>
           </table>
         </div>

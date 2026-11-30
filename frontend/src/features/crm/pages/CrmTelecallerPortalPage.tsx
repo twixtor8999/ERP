@@ -1293,20 +1293,29 @@ export function CrmTelecallerPortalPage() {
             setRoutes(mergedRoutes);
           }
 
-          // Preload all 2,169 real authoritative customers and merge with any backend customers
+          // Preload all 2,169 real authoritative customers and merge with backend without duplicates
           const apiCusts = callRes.data.customers || [];
           const initialCusts = getInitialCallingCustomers();
           const custMap = new Map<string, CallingCustomer>();
+          const normKey = (c: { phone?: string; name?: string; display_name?: string; village?: string; id?: string }) => {
+            const ph = (c.phone || "").replace(/\D/g, "");
+            if (ph.length >= 10) return `ph:${ph.slice(-10)}`;
+            const nm = (c.name || c.display_name || "").trim().toLowerCase();
+            const vil = (c.village || "").trim().toLowerCase();
+            return `nv:${nm}|${vil}`;
+          };
+
           for (const ic of initialCusts) {
-            custMap.set(ic.id, ic);
+            custMap.set(normKey(ic), ic);
           }
           for (const ac of apiCusts) {
             const sanitizedAc = { ...ac, village: cleanVillageName(ac.village) };
-            if (custMap.has(ac.id)) {
-              const old = custMap.get(ac.id)!;
-              custMap.set(ac.id, { ...old, ...sanitizedAc });
+            const k = normKey(sanitizedAc);
+            if (custMap.has(k)) {
+              const old = custMap.get(k)!;
+              custMap.set(k, { ...old, ...sanitizedAc });
             } else {
-              custMap.set(ac.id, sanitizedAc);
+              custMap.set(k, sanitizedAc);
             }
           }
           setCallingCustomers(Array.from(custMap.values()));

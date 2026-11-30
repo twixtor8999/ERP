@@ -162,8 +162,16 @@ export function PlaceOrderWholesaleView() {
       .then((res) => {
         if (Array.isArray(res.data) && res.data.length > 0) {
           const map = new Map<string, CustomerOption>();
+          const normKey = (c: { phone?: string; name?: string; village?: string; id?: string }) => {
+            const ph = (c.phone || "").replace(/\D/g, "");
+            if (ph.length >= 10) return `ph:${ph.slice(-10)}`;
+            const nm = (c.name || "").trim().toLowerCase();
+            const vil = (c.village || "").trim().toLowerCase();
+            return `nv:${nm}|${vil}`;
+          };
+
           for (const ic of initialCustomers) {
-            map.set(ic.id, ic);
+            map.set(normKey(ic), ic);
           }
           for (const c of res.data) {
             const id = String(c.id);
@@ -174,7 +182,7 @@ export function PlaceOrderWholesaleView() {
             const phone = c.phone || "";
             const status = c.is_active === false ? "Inactive" : "Active";
 
-            map.set(id, {
+            const opt: CustomerOption = {
               id,
               name,
               shop,
@@ -182,7 +190,8 @@ export function PlaceOrderWholesaleView() {
               phone,
               route,
               status,
-            });
+            };
+            map.set(normKey(opt), opt);
           }
           setCustomersList(Array.from(map.values()));
         }
@@ -299,7 +308,14 @@ export function PlaceOrderWholesaleView() {
   // Direct open via URL query param
   useEffect(() => {
     if (customerParam) {
-      const matched = customersList.find((c) => c.id === customerParam);
+      const paramStr = String(customerParam).trim();
+      const cleanParam = paramStr.replace(/\D/g, "");
+      const matched = customersList.find(
+        (c) =>
+          c.id === paramStr ||
+          (cleanParam.length >= 7 && (c.phone || "").replace(/\D/g, "").includes(cleanParam)) ||
+          c.name.toLowerCase() === paramStr.toLowerCase()
+      );
       if (matched) {
         setActiveCustomerForOrder(matched);
       }
