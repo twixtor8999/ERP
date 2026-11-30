@@ -1,23 +1,11 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  ArrowLeft,
-  ChevronDown,
-  Search,
-  Award,
-  Edit2,
-  PlusCircle,
-  CreditCard,
-  Receipt,
-  Megaphone,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ChevronDown, Search, Award } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { IstLiveClockText } from "@/lib/utilities/IstLiveClockText";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
-import { getStoredCustomers } from "@/features/customers/data/mockCustomers";
 import {
   getAllTelecallers,
   getStaffMetricsInDateRange,
@@ -217,16 +205,11 @@ function getStoredPipelineOrders(): any[] {
   return memDashboardPipelineOrders;
 }
 
-function getDynamicStaffList(
-  fDate?: string,
-  tDate?: string,
-  targetsMap?: Record<string, number>
-): CrmStaffMember[] {
+function getDynamicStaffList(fDate?: string, tDate?: string): CrmStaffMember[] {
   try {
     const today = getIstDateString();
     const from = fDate || today;
     const to = tDate || today;
-    const tgts = targetsMap || {};
 
     const allOrders = getAllCrmOrders();
     const telecallers = getAllTelecallers();
@@ -279,7 +262,7 @@ function getDynamicStaffList(
       }
       const obSalesK = obTotal >= 1000 ? `₹${(obTotal / 1000).toFixed(1)}k` : `₹${obTotal.toLocaleString("en-IN")}`;
 
-      // Monthly sales for Target calculation
+      // Monthly sales for Target calculation (selected month's non-cancelled sales towards ₹1.2L)
       const monthlyStaffOrders = allOrders.filter(
         (o) =>
           cleanStaffName(o.staffName).toLowerCase() === st.name.toLowerCase() &&
@@ -288,14 +271,8 @@ function getDynamicStaffList(
       );
       const monthlySales = monthlyStaffOrders.reduce((sum, o) => sum + o.total, 0);
 
-      const staffGoal = tgts[st.name] || tgts["default"] || TARGET_GOAL_AMOUNT;
-      const targetK =
-        staffGoal >= 100000
-          ? `Target ₹${(staffGoal / 100000).toFixed(1)}L`
-          : `Target ₹${(staffGoal / 1000).toFixed(0)}k`;
-
-      const isTargetMet = monthlySales >= staffGoal && monthlySales > 0;
-      const targetPercent = Math.min(100, Math.round((monthlySales / staffGoal) * 100));
+      const isTargetMet = monthlySales >= TARGET_GOAL_AMOUNT && monthlySales > 0;
+      const targetPercent = Math.min(100, Math.round((monthlySales / TARGET_GOAL_AMOUNT) * 100));
 
       const parts = st.name.trim().split(/\s+/);
       const p0 = parts[0] || "";
@@ -320,8 +297,7 @@ function getDynamicStaffList(
         salesReturnOrders: staffReturns.length,
         salesReturnDate: from === to ? `Date: ${from}` : `${from} to ${to}`,
         obSalesK,
-        targetK,
-        targetGoal: staffGoal,
+        targetK: "Target ₹1.2L",
         targetPercent,
         isTargetMet,
       };
@@ -343,168 +319,9 @@ export function BusinessDashboardView() {
   const [displaySubtitle, setDisplaySubtitle] = useState("Today");
   const [dataRevision, setDataRevision] = useState(0);
 
-  const [dashboardTargets, setDashboardTargets] = useState<Record<string, number>>({
-    "Pushpa Patil": 120000,
-    "Dhruthi A S": 120000,
-    "Mahalaxmi Hiremath": 120000,
-    default: 120000,
-  });
-
-  const [announcement, setAnnouncement] = useState<{ message: string; is_active: boolean; posted_by?: string }>({
-    message: "Special Scheme: ₹25 bonus on every Daawat & Bullet Rice 26kg bag sold this week!",
-    is_active: true,
-    posted_by: "Store Owner",
-  });
-
-  const [editingTargetStaff, setEditingTargetStaff] = useState<CrmStaffMember | null>(null);
-  const [targetInputAmount, setTargetInputAmount] = useState<string>("");
-  const [isSavingTarget, setIsSavingTarget] = useState(false);
-
-  const [showNoticeModal, setShowNoticeModal] = useState(false);
-  const [noticeInput, setNoticeInput] = useState("");
-  const [isSavingNotice, setIsSavingNotice] = useState(false);
-
-  const [showQuickPayment, setShowQuickPayment] = useState(false);
-  const [payCustId, setPayCustId] = useState("");
-  const [payAmount, setPayAmount] = useState("");
-  const [payMode, setPayMode] = useState<string>("CASH");
-  const [payRef, setPayRef] = useState("");
-  const [payNotes, setPayNotes] = useState("");
-  const [isSavingPayment, setIsSavingPayment] = useState(false);
-
-  const [showQuickExpense, setShowQuickExpense] = useState(false);
-  const [expCategory, setExpCategory] = useState("Tea & Refreshments");
-  const [expAmount, setExpAmount] = useState("");
-  const [expMode, setExpMode] = useState<string>("CASH");
-  const [expPaidTo, setExpPaidTo] = useState("");
-  const [expRemarks, setExpRemarks] = useState("");
-  const [isSavingExpense, setIsSavingExpense] = useState(false);
-
-  const allCustomersList = useMemo(() => getStoredCustomers(), []);
-
   const [staffList, setStaffList] = useState<CrmStaffMember[]>(() =>
     getDynamicStaffList(getIstDateString(), getIstDateString())
   );
-
-  const fetchDashboardConfig = useCallback(async () => {
-    try {
-      const res = await apiClient.get<any>("/api/v1/admin/dashboard/config");
-      if (res.data) {
-        if (res.data.targets && typeof res.data.targets === "object") {
-          setDashboardTargets(res.data.targets);
-        }
-        if (res.data.announcement && typeof res.data.announcement === "object") {
-          setAnnouncement(res.data.announcement);
-        }
-      }
-    } catch {
-      // fallback
-    }
-  }, []);
-
-  const handleSaveTarget = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingTargetStaff) return;
-    const val = Number(targetInputAmount);
-    if (!val || val <= 0) {
-      toast.error("Please enter a valid target amount");
-      return;
-    }
-    try {
-      setIsSavingTarget(true);
-      await apiClient.post("/api/v1/admin/dashboard/target", {
-        staff_name: editingTargetStaff.name,
-        target_amount: val,
-      });
-      setDashboardTargets((prev) => ({ ...prev, [editingTargetStaff.name]: val }));
-      toast.success(`Target for ${editingTargetStaff.name} saved to PostgreSQL (₹${val.toLocaleString("en-IN")})`);
-      setEditingTargetStaff(null);
-      setDataRevision((r) => r + 1);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Failed to save target to server");
-    } finally {
-      setIsSavingTarget(false);
-    }
-  };
-
-  const handleSaveAnnouncement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!noticeInput.trim()) {
-      toast.error("Announcement message cannot be empty");
-      return;
-    }
-    try {
-      setIsSavingNotice(true);
-      await apiClient.post("/api/v1/admin/dashboard/announcement", {
-        message: noticeInput.trim(),
-        is_active: true,
-      });
-      setAnnouncement((prev) => ({ ...prev, message: noticeInput.trim() }));
-      toast.success("Team announcement broadcasted and saved to PostgreSQL");
-      setShowNoticeModal(false);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Failed to update announcement");
-    } finally {
-      setIsSavingNotice(false);
-    }
-  };
-
-  const handleSaveQuickPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!payCustId || !payAmount || Number(payAmount) <= 0) {
-      toast.error("Please select a customer and enter valid payment amount");
-      return;
-    }
-    try {
-      setIsSavingPayment(true);
-      await apiClient.post(`/api/v1/admin/customers/${payCustId}/receive-payment`, {
-        amount: Number(payAmount),
-        payment_method: payMode,
-        reference_number: payRef || undefined,
-        notes: payNotes || "Quick collection from Dashboard",
-      });
-      toast.success(`Payment of ₹${Number(payAmount).toLocaleString("en-IN")} recorded to PostgreSQL`);
-      setShowQuickPayment(false);
-      setPayCustId("");
-      setPayAmount("");
-      setPayRef("");
-      setPayNotes("");
-      setDataRevision((r) => r + 1);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Failed to record payment");
-    } finally {
-      setIsSavingPayment(false);
-    }
-  };
-
-  const handleSaveQuickExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!expAmount || Number(expAmount) <= 0) {
-      toast.error("Please enter a valid expense amount");
-      return;
-    }
-    try {
-      setIsSavingExpense(true);
-      await apiClient.post("/api/v1/admin/expenses", {
-        date: getIstDateString(),
-        category: expCategory || "Daily Shop Expenses",
-        amount: Number(expAmount),
-        payment_type: expMode,
-        paid_to: expPaidTo || "General",
-        remarks: expRemarks || "Quick expense logged from Dashboard",
-      });
-      toast.success(`Expense of ₹${Number(expAmount).toLocaleString("en-IN")} logged to PostgreSQL`);
-      setShowQuickExpense(false);
-      setExpAmount("");
-      setExpPaidTo("");
-      setExpRemarks("");
-      setDataRevision((r) => r + 1);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Failed to log expense");
-    } finally {
-      setIsSavingExpense(false);
-    }
-  };
 
   // Sync real-time orders directly from backend database into pipeline storage so Dashboard never stays stuck on stale/demo data
   const syncLiveBackendOrders = useCallback(async () => {
@@ -587,7 +404,7 @@ export function BusinessDashboardView() {
   useEffect(() => {
     let lastFocusRefresh = 0;
     const refreshFromStorage = () => {
-      setStaffList(getDynamicStaffList(appliedFromDate, appliedToDate, dashboardTargets));
+      setStaffList(getDynamicStaffList(appliedFromDate, appliedToDate));
       setDataRevision((v) => v + 1);
     };
     const refreshOnFocus = () => {
@@ -601,7 +418,6 @@ export function BusinessDashboardView() {
       syncLiveBackendOrders();
       refreshFromStorage();
     };
-    fetchDashboardConfig();
     refreshFromStorage();
     window.addEventListener("storage", refreshFromStorage);
     window.addEventListener("crm_order_placed", onOrderPlaced);
@@ -613,7 +429,7 @@ export function BusinessDashboardView() {
       window.removeEventListener("settlements_updated", refreshFromStorage);
       window.removeEventListener("focus", refreshOnFocus);
     };
-  }, [appliedFromDate, appliedToDate, syncLiveBackendOrders, fetchDashboardConfig, dashboardTargets]);
+  }, [appliedFromDate, appliedToDate, syncLiveBackendOrders]);
 
   const handleDateFilterSubmit = () => {
     if (fromDate && toDate && fromDate > toDate) {
@@ -631,7 +447,7 @@ export function BusinessDashboardView() {
     } else {
       setDisplaySubtitle(`${fromDate} to ${toDate}`);
     }
-    setStaffList(getDynamicStaffList(fromDate, toDate, dashboardTargets));
+    setStaffList(getDynamicStaffList(fromDate, toDate));
     syncLiveBackendOrders();
     setDataRevision((v) => v + 1);
     toast.success("Dashboard Filter Applied", {
@@ -1634,73 +1450,6 @@ export function BusinessDashboardView() {
           </div>
         </div>
 
-        {/* 0a. Daily Team Announcement Banner with Live Persistence */}
-        <div className="bg-gradient-to-r from-blue-50 via-indigo-50 to-amber-50 border border-blue-200/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-          <div className="flex items-start gap-2.5 max-w-2xl">
-            <div className="p-1.5 bg-blue-600 text-white rounded-lg shrink-0 mt-0.5 shadow-xs">
-              <Megaphone className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-blue-900 uppercase tracking-wider">
-                  Store Notice / Team Announcement
-                </span>
-                <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded font-semibold">
-                  Live
-                </span>
-              </div>
-              <p className="text-xs text-slate-700 mt-0.5 font-medium leading-relaxed">
-                {announcement.message || "Special Scheme: ₹25 bonus on every Daawat & Bullet Rice 26kg bag sold this week!"}
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => {
-              setNoticeInput(announcement.message);
-              setShowNoticeModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 text-blue-900 border border-blue-300 rounded-lg text-xs font-bold shadow-2xs transition shrink-0 cursor-pointer"
-          >
-            <Edit2 className="w-3 h-3 text-blue-600" />
-            <span>Edit Notice</span>
-          </button>
-        </div>
-
-        {/* 0b. Quick Actions Bar for Immediate Database Writes */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/90 border border-slate-200 rounded-xl p-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0">
-              ⚡ Quick Actions:
-            </span>
-            <button
-              onClick={() => navigate("/pos")}
-              className="inline-flex items-center gap-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-xs transition cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5 text-blue-300" />
-              <span>+ New Bill</span>
-            </button>
-            <button
-              onClick={() => setShowQuickPayment(true)}
-              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-xs transition cursor-pointer"
-            >
-              <CreditCard className="w-3.5 h-3.5 text-emerald-200" />
-              <span>+ Record Payment</span>
-            </button>
-            <button
-              onClick={() => setShowQuickExpense(true)}
-              className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shadow-xs transition cursor-pointer"
-            >
-              <Receipt className="w-3.5 h-3.5 text-amber-200" />
-              <span>+ Log Expense</span>
-            </button>
-          </div>
-
-          <div className="text-[11px] font-medium text-slate-500 hidden sm:block">
-            Direct PostgreSQL Writes • Live System Sync
-          </div>
-        </div>
-
         {/* 1. Horizontal Scrolling CRM Staff Performance Deck */}
         <div className="flex flex-nowrap overflow-x-auto gap-4 pb-4 pt-1 scrollbar-thin scrollbar-thumb-slate-300">
           {staffList.map((staff) => (
@@ -1874,31 +1623,17 @@ export function BusinessDashboardView() {
                 <div className="font-black text-sm text-slate-900 mt-0.5">{staff.obSalesK}</div>
               </div>
 
-              {/* Target Progress Bar with Direct PostgreSQL Target Editing */}
+              {/* Target Progress Bar (Visible Only on Admin Panel, Tracks toward ₹1.2 Lakh Target) */}
               <div className="space-y-1.5 pt-0.5">
                 <div className="flex items-center justify-between text-[11px] font-extrabold">
-                  <span className="text-slate-600 flex items-center gap-1.5">
-                    <span>{staff.targetK}</span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditingTargetStaff(staff);
-                        setTargetInputAmount(String(staff.targetGoal || 120000));
-                      }}
-                      title="Edit monthly sales target for this telecaller"
-                      className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                    </button>
-                  </span>
+                  <span className="text-slate-600 font-extrabold">{staff.targetK}</span>
                   {staff.isTargetMet ? (
                     <span className="text-emerald-600 font-black flex items-center gap-1">
                       <Award className="w-3.5 h-3.5 text-amber-500" />
                       <span>100% Target Met 🏆</span>
                     </span>
                   ) : (
-                    <span className="text-emerald-600 font-bold">{staff.targetPercent}%</span>
+                    <span className="text-slate-400 font-extrabold">{staff.targetPercent}%</span>
                   )}
                 </div>
                 <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/50">
@@ -2277,383 +2012,6 @@ export function BusinessDashboardView() {
           </div>
         );
       })()}
-
-      {/* ------------------------------------------------------------- */}
-      {/* MODAL 1: Edit Staff Target (Direct PostgreSQL Write)           */}
-      {/* ------------------------------------------------------------- */}
-      {editingTargetStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-2xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm">
-                  🎯
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900">Set Monthly Sales Target</h3>
-                  <p className="text-xs text-slate-500">Telecaller: {editingTargetStaff.name}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingTargetStaff(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveTarget} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Monthly Target Goal (₹ INR)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-2.5 text-slate-400 font-bold text-sm">₹</span>
-                  <input
-                    type="number"
-                    min="1000"
-                    step="1000"
-                    value={targetInputAmount}
-                    onChange={(e) => setTargetInputAmount(e.target.value)}
-                    placeholder="e.g. 150000"
-                    className="w-full pl-8 pr-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                    required
-                  />
-                </div>
-              </div>
-
-              {/* Quick Preset Buttons */}
-              <div className="flex flex-wrap gap-1.5">
-                {[100000, 120000, 150000, 200000, 250000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setTargetInputAmount(String(amt))}
-                    className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition ${
-                      targetInputAmount === String(amt)
-                        ? "bg-blue-50 text-blue-700 border-blue-300"
-                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                    }`}
-                  >
-                    ₹{(amt / 100000).toFixed(amt % 100000 === 0 ? 1 : 2)}L
-                  </button>
-                ))}
-              </div>
-
-              <p className="text-[11px] text-slate-500">
-                This target is saved directly to PostgreSQL. The telecaller&apos;s achievement bar will update in real time based on their monthly sales.
-              </p>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setEditingTargetStaff(null)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingTarget}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-xs transition"
-                >
-                  {isSavingTarget ? "Saving..." : "Save to Database"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ------------------------------------------------------------- */}
-      {/* MODAL 2: Edit Broadcast Notice / Team Announcement             */}
-      {/* ------------------------------------------------------------- */}
-      {showNoticeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-2xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm">
-                  <Megaphone className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900">Broadcast Team Announcement</h3>
-                  <p className="text-xs text-slate-500">Displays at the top of the Dashboard &amp; CRM screens</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNoticeModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveAnnouncement} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Announcement Message
-                </label>
-                <textarea
-                  rows={3}
-                  value={noticeInput}
-                  onChange={(e) => setNoticeInput(e.target.value)}
-                  placeholder="e.g. Focus on B2B rice bulk orders today. Target: minimum 25 bags per call!"
-                  className="w-full p-3 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                  required
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowNoticeModal(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingNotice}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-xs transition"
-                >
-                  {isSavingNotice ? "Broadcasting..." : "Broadcast Notice"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ------------------------------------------------------------- */}
-      {/* MODAL 3: Quick Record Payment (Direct PostgreSQL Write)        */}
-      {/* ------------------------------------------------------------- */}
-      {showQuickPayment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-2xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-sm">
-                  <CreditCard className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900">Record Quick Collection</h3>
-                  <p className="text-xs text-slate-500">Collect payment directly from Dashboard</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowQuickPayment(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveQuickPayment} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Select Customer</label>
-                <select
-                  value={payCustId}
-                  onChange={(e) => setPayCustId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-                  required
-                >
-                  <option value="">-- Choose Customer --</option>
-                  {allCustomersList.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.village || "Unknown Village"})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Amount (₹)</label>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                  placeholder="e.g. 5000"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Payment Mode</label>
-                  <select
-                    value={payMode}
-                    onChange={(e) => setPayMode(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="UPI">UPI</option>
-                    <option value="CHEQUE">Cheque</option>
-                    <option value="BANK_TRANSFER">Bank Transfer</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Ref / UTR # (Optional)</label>
-                  <input
-                    type="text"
-                    value={payRef}
-                    onChange={(e) => setPayRef(e.target.value)}
-                    placeholder="e.g. UPI-9842"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Notes / Remarks</label>
-                <input
-                  type="text"
-                  value={payNotes}
-                  onChange={(e) => setPayNotes(e.target.value)}
-                  placeholder="e.g. Cleared bill partial balance"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowQuickPayment(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingPayment}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-xs transition"
-                >
-                  {isSavingPayment ? "Recording..." : "Record Payment"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ------------------------------------------------------------- */}
-      {/* MODAL 4: Quick Log Expense (Direct PostgreSQL Write)           */}
-      {/* ------------------------------------------------------------- */}
-      {showQuickExpense && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-2xs p-4 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold text-sm">
-                  <Receipt className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900">Log Quick Expense</h3>
-                  <p className="text-xs text-slate-500">Saves directly to PostgreSQL expenses table</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowQuickExpense(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveQuickExpense} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Expense Category</label>
-                <select
-                  value={expCategory}
-                  onChange={(e) => setExpCategory(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                >
-                  <option value="Daily Shop Expenses">Daily Shop Expenses</option>
-                  <option value="Tea / Refreshments">Tea / Refreshments</option>
-                  <option value="Fuel & Logistics">Fuel & Logistics</option>
-                  <option value="Shop Maintenance">Shop Maintenance</option>
-                  <option value="Labour / Wages">Labour / Hamali Wages</option>
-                  <option value="Stationery / Printing">Stationery / Printing</option>
-                  <option value="Miscellaneous">Miscellaneous</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Amount (₹)</label>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={expAmount}
-                  onChange={(e) => setExpAmount(e.target.value)}
-                  placeholder="e.g. 250"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Payment Type</label>
-                  <select
-                    value={expMode}
-                    onChange={(e) => setExpMode(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="UPI">UPI</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Paid To (Vendor/Person)</label>
-                  <input
-                    type="text"
-                    value={expPaidTo}
-                    onChange={(e) => setExpPaidTo(e.target.value)}
-                    placeholder="e.g. Tea Stall / Driver"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Remarks</label>
-                <input
-                  type="text"
-                  value={expRemarks}
-                  onChange={(e) => setExpRemarks(e.target.value)}
-                  placeholder="e.g. Morning staff tea & snacks"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowQuickExpense(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingExpense}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-xs transition"
-                >
-                  {isSavingExpense ? "Saving..." : "Log Expense"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
