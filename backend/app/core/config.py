@@ -54,8 +54,11 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 Hours (full shift uninterrupted duration)
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30  # 30 Days persistent refresh session
     REFRESH_COOKIE_NAME: str = "ai_smart_bazar_refresh"
-    COOKIE_SECURE: bool = False  # Set to True in production HTTPS
-    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    # Production (Railway HTTPS + Cloudflare Pages) requires Secure=True + SameSite=None
+    # so the browser honours the cross-origin HttpOnly cookie for token refresh.
+    # Override via env var COOKIE_SECURE=false / COOKIE_SAMESITE=lax for local HTTP dev.
+    COOKIE_SECURE: bool = True
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "none"
 
     # CORS
     CORS_ORIGINS: list[str] | str = [
