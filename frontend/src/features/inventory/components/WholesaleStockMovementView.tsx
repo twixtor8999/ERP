@@ -23,6 +23,7 @@ export function WholesaleStockMovementView() {
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
   const [movementRows, setMovementRows] = useState<ApiStockMovementRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Product Journey Modal State (when user clicks a product row)
   const [journeyData, setJourneyData] = useState<ApiSkuJourney | null>(null);
@@ -30,6 +31,7 @@ export function WholesaleStockMovementView() {
 
   const syncMovement = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const rows = await fetchStockMovements(fromDate, toDate, selectedVariantId);
       setMovementRows(rows);
@@ -65,8 +67,10 @@ export function WholesaleStockMovementView() {
         }
         setSkus(Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name)));
       }
-    } catch {
-      toast.error("Failed to load stock movement from Railway database");
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || err?.message || "Failed to load stock movement from Railway database";
+      setLoadError(detail);
+      toast.error("Failed to load stock movement", { description: detail });
     } finally {
       setLoading(false);
     }
@@ -210,6 +214,18 @@ export function WholesaleStockMovementView() {
 
   return (
     <div className="space-y-4 pb-12">
+      {loadError && (
+        <div className="flex items-center justify-between gap-3 bg-rose-50 border border-rose-200 text-rose-800 px-4 py-2.5 rounded-lg text-xs">
+          <span><b>Error loading stock movement:</b> {loadError}</span>
+          <button
+            type="button"
+            onClick={() => void syncMovement()}
+            className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded transition cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* Top Bar with Back, Date Filters & Export */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200 shadow-sm">
         <div className="flex flex-wrap items-center gap-3">

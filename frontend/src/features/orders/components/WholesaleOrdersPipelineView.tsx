@@ -985,8 +985,10 @@ export function WholesaleOrdersPipelineView() {
           return finalOrders;
         });
       }
-    } catch {
-      toast.error("Failed to load orders from server");
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail || err?.message || "Failed to load orders from server";
+      setDispatchError(detail);
+      toast.error("Failed to load orders from server", { description: detail });
     } finally {
       isFetchingOrdersRef.current = false;
     }

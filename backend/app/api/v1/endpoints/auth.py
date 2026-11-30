@@ -352,7 +352,15 @@ def login(
             )
             for idx, b in enumerate(org_branches)
         ]
-        active_role_id = "0b7ddfa3-152f-4fad-9b95-1946a02412fd"
+        active_role_id = db.scalar(
+            select(UserRoleAssignment.role_id).where(
+                UserRoleAssignment.user_id == user.id,
+                UserRoleAssignment.organization_id == user.organization_id,
+                UserRoleAssignment.status == "ACTIVE",
+                UserRoleAssignment.is_active.is_(True),
+                UserRoleAssignment.revoked_at.is_(None),
+            )
+        )
     else:
         org = db.scalar(select(Organization).where(Organization.id == user.organization_id))
         org_name = org.name if org else "Siddeshwar Enterprises"
