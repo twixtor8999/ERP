@@ -136,11 +136,16 @@ export function LoginPage() {
         navigate(resolveSmartRoute(response.user.role, response.user.dashboardRoute), { replace: true });
       }
     } catch (err: unknown) {
-      const errorMsg =
-        err && typeof err === "object" && "response" in err
-          ? // @ts-expect-error - typed axios response error
-            err.response?.data?.detail || "Invalid mobile number or password."
-          : "Could not connect to authentication service";
+      let errorMsg = "Could not connect to authentication service";
+      if (err && typeof err === "object") {
+        if ("response" in err && (err as any).response?.data?.detail) {
+          errorMsg = (err as any).response.data.detail;
+        } else if ("code" in err && ((err as any).code === "ECONNABORTED" || String((err as any).message).includes("timeout"))) {
+          errorMsg = "Server took too long to respond. The cloud service may have been waking up — please tap Sign In again.";
+        } else if ("message" in err && (err as any).message) {
+          errorMsg = (err as any).message;
+        }
+      }
       toast.error("Authentication Failed", {
         description: errorMsg,
       });
