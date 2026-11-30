@@ -373,8 +373,36 @@ const cleanVillageName = (raw?: string): string => {
   return v;
 };
 
+function isValidCustomerRecord(name?: string, mobile?: string): boolean {
+  if (!name || !name.trim()) return false;
+  const lower = name.toLowerCase();
+  for (const tag of [
+    "pcs bag",
+    "pcs box",
+    "pcs pkt",
+    "gm box",
+    "gm pkt",
+    "12pcs",
+    "120pcs",
+    "168pcs",
+    "144pcs",
+    "224pcs",
+    "336pcs",
+    "960pcs",
+    "288pcs",
+    "detergent powder",
+    "glucose biscuit",
+  ]) {
+    if (lower.includes(tag)) return false;
+  }
+  if (mobile && (mobile.startsWith("900000") || mobile.startsWith("+91 900000"))) return false;
+  return true;
+}
+
 const getInitialCallingCustomers = (): CallingCustomer[] => {
-  return (realCustomersData as any[]).map((c, i) => {
+  return (realCustomersData as any[])
+    .filter((c) => isValidCustomerRecord(c.name, c.phone))
+    .map((c, i) => {
     const name = c.name || "";
     const shop = c.shop || c.shop_name || "Kirana Store";
     const isArunDevargudi = name.toLowerCase() === "arun devargudi";
@@ -1309,6 +1337,7 @@ export function CrmTelecallerPortalPage() {
             custMap.set(normKey(ic), ic);
           }
           for (const ac of apiCusts) {
+            if (!isValidCustomerRecord(ac.name || ac.display_name, ac.phone)) continue;
             const sanitizedAc = { ...ac, village: cleanVillageName(ac.village) };
             const k = normKey(sanitizedAc);
             if (custMap.has(k)) {

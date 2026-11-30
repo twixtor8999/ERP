@@ -21,6 +21,32 @@ interface CallingRow {
   beatDay?: string;
 }
 
+function isValidCustomerRecord(name?: string, mobile?: string): boolean {
+  if (!name || !name.trim()) return false;
+  const lower = name.toLowerCase();
+  for (const tag of [
+    "pcs bag",
+    "pcs box",
+    "pcs pkt",
+    "gm box",
+    "gm pkt",
+    "12pcs",
+    "120pcs",
+    "168pcs",
+    "144pcs",
+    "224pcs",
+    "336pcs",
+    "960pcs",
+    "288pcs",
+    "detergent powder",
+    "glucose biscuit",
+  ]) {
+    if (lower.includes(tag)) return false;
+  }
+  if (mobile && (mobile.startsWith("900000") || mobile.startsWith("+91 900000"))) return false;
+  return true;
+}
+
 export const DEFAULT_CALLINGS: CallingRow[] = [
   {
     "sl": 1,
@@ -1110,19 +1136,21 @@ export function CallingsRunSheetView() {
 
   const initialCallings = useMemo<CallingRow[]>(() => {
     const DAYS_LIST = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    return (realCustomersData as any[]).map((c, idx) => ({
-      sl: idx + 1,
-      id: String(c.id || `c-${idx}`),
-      name: c.name || "Customer",
-      shop: c.shop || c.shop_name || "Shop",
-      village: c.village || "Bijapur",
-      villageKey: c.village_key || "Nil",
-      mobile: c.phone || "",
-      lastOrder: c.status?.toLowerCase() === "active" ? "23-11-2026" : "—",
-      route: c.route || "Bijapur",
-      beatDay: c.beat_day || DAYS_LIST[idx % 7],
-      remark: "Customer remark...",
-    }));
+    return (realCustomersData as any[])
+      .filter((c) => isValidCustomerRecord(c.name, c.phone))
+      .map((c, idx) => ({
+        sl: idx + 1,
+        id: String(c.id || `c-${idx}`),
+        name: c.name || "Customer",
+        shop: c.shop || c.shop_name || "Shop",
+        village: c.village || "Bijapur",
+        villageKey: c.village_key || "Nil",
+        mobile: c.phone || "",
+        lastOrder: c.status?.toLowerCase() === "active" ? "23-11-2026" : "—",
+        route: c.route || "Bijapur",
+        beatDay: c.beat_day || DAYS_LIST[idx % 7],
+        remark: "Customer remark...",
+      }));
   }, []);
 
   const [callings, setCallings] = useState<CallingRow[]>(initialCallings);
@@ -1140,20 +1168,22 @@ export function CallingsRunSheetView() {
       .then((res) => {
         if (!active || !res.data?.customers || res.data.customers.length === 0) return;
         const DAYS_LIST = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-        const mapped: CallingRow[] = res.data.customers.map((c: any, idx: number) => ({
-          sl: idx + 1,
-          id: String(c.id || `c-${idx}`),
-          name: c.name || c.full_name || "Customer",
-          shop: c.shop_name || c.shop || c.name || "Shop",
-          village: c.village || c.route || "Bijapur",
-          villageKey: c.village_key || "Nil",
-          mobile: c.phone || c.mobile || "",
-          lastOrder: c.last_order_date || "—",
-          lastOrderTimestamp: c.last_order_timestamp || "",
-          route: c.route || "Bijapur",
-          beatDay: c.beat_day || DAYS_LIST[idx % 7],
-          remark: c.last_call?.last_remark || c.last_remark || c.remark || "Customer remark...",
-        }));
+        const mapped: CallingRow[] = res.data.customers
+          .filter((c: any) => isValidCustomerRecord(c.name || c.full_name || c.display_name, c.phone || c.mobile))
+          .map((c: any, idx: number) => ({
+            sl: idx + 1,
+            id: String(c.id || `c-${idx}`),
+            name: c.name || c.full_name || "Customer",
+            shop: c.shop_name || c.shop || c.name || "Shop",
+            village: c.village || c.route || "Bijapur",
+            villageKey: c.village_key || "Nil",
+            mobile: c.phone || c.mobile || "",
+            lastOrder: c.last_order_date || "—",
+            lastOrderTimestamp: c.last_order_timestamp || "",
+            route: c.route || "Bijapur",
+            beatDay: c.beat_day || DAYS_LIST[idx % 7],
+            remark: c.last_call?.last_remark || c.last_remark || c.remark || "Customer remark...",
+          }));
         setCallings(mapped);
       })
       .catch(() => {

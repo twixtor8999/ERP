@@ -1675,6 +1675,19 @@ class CreateCustomerPayload(BaseModel):
     credit_limit: Decimal = Decimal("50000.00")
 
 
+def is_valid_real_customer(name: str | None, phone: str | None) -> bool:
+    """Filter out accidental SKU product entries from customer lists."""
+    if not name or not name.strip():
+        return False
+    lower = name.lower()
+    for tag in ("pcs bag", "pcs box", "pcs pkt", "gm box", "gm pkt", "12pcs", "120pcs", "168pcs", "144pcs", "224pcs", "336pcs", "960pcs", "288pcs"):
+        if tag in lower:
+            return False
+    if phone and (phone.startswith("900000") or phone.startswith("+91 900000") or phone.startswith("+91900000")):
+        return False
+    return True
+
+
 @router.get("/customers")
 def list_admin_customers(
     search: str | None = None,
@@ -1706,6 +1719,8 @@ def list_admin_customers(
     for c in customers:
         full_name = f"{c.first_name} {c.last_name or ''}".strip()
         disp_name = c.display_name or c.first_name or full_name or "Customer"
+        if not is_valid_real_customer(disp_name, c.phone):
+            continue
         company = c.company_name or disp_name
         addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
         village = (addr.address_line1 if addr and addr.address_line1 else "Bijapur").strip()
@@ -4770,6 +4785,10 @@ def get_crm_callings_sheet(
     customers_out = []
 
     for c in customers_raw:
+        c_name = c.display_name or c.first_name or ""
+        if not is_valid_real_customer(c_name, c.phone):
+            continue
+
         addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
 
         # Route (normalized from city)

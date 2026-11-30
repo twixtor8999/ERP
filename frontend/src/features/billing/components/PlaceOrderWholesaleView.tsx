@@ -133,6 +133,32 @@ function getKannadaName(name: string, knFromData?: string): string {
   return kn !== name ? kn : "";
 }
 
+function isValidCustomerRecord(name?: string, mobile?: string): boolean {
+  if (!name || !name.trim()) return false;
+  const lower = name.toLowerCase();
+  for (const tag of [
+    "pcs bag",
+    "pcs box",
+    "pcs pkt",
+    "gm box",
+    "gm pkt",
+    "12pcs",
+    "120pcs",
+    "168pcs",
+    "144pcs",
+    "224pcs",
+    "336pcs",
+    "960pcs",
+    "288pcs",
+    "detergent powder",
+    "glucose biscuit",
+  ]) {
+    if (lower.includes(tag)) return false;
+  }
+  if (mobile && (mobile.startsWith("900000") || mobile.startsWith("+91 900000"))) return false;
+  return true;
+}
+
 export function PlaceOrderWholesaleView() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -143,15 +169,17 @@ export function PlaceOrderWholesaleView() {
   const [selectedBeat, setSelectedBeat] = useState<string | null>(null);
 
   const initialCustomers = useMemo<CustomerOption[]>(() => {
-    return (realCustomersData as any[]).map((c, i) => ({
-      id: String(c.id || `c-${i}`),
-      name: c.name || "Customer",
-      shop: c.shop || c.shop_name || "Retail Store",
-      village: c.village || "Bijapur",
-      phone: c.phone || "",
-      route: c.route || "Bijapur",
-      status: c.status || "Unbilled",
-    }));
+    return (realCustomersData as any[])
+      .filter((c) => isValidCustomerRecord(c.name, c.phone))
+      .map((c, i) => ({
+        id: String(c.id || `c-${i}`),
+        name: c.name || "Customer",
+        shop: c.shop || c.shop_name || "Retail Store",
+        village: c.village || "Bijapur",
+        phone: c.phone || "",
+        route: c.route || "Bijapur",
+        status: c.status || "Unbilled",
+      }));
   }, []);
 
   const [customersList, setCustomersList] = useState<CustomerOption[]>(initialCustomers);
@@ -174,8 +202,10 @@ export function PlaceOrderWholesaleView() {
             map.set(normKey(ic), ic);
           }
           for (const c of res.data) {
-            const id = String(c.id);
             const name = c.display_name || c.name || c.full_name || "Customer";
+            if (!isValidCustomerRecord(name, c.phone)) continue;
+
+            const id = String(c.id);
             const shop = c.company_name || c.shop_name || c.display_name || name;
             const village = c.village || "Bijapur";
             const route = c.route || "Bijapur";
