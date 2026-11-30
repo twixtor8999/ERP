@@ -1,6 +1,15 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Search, Check, Phone } from "lucide-react";
+import {
+  ArrowLeft,
+  Search,
+  Check,
+  Phone,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+} from "lucide-react";
 import { toast } from "sonner";
 import { getAllCrmOrders, type CrmOrderRecord } from "@/features/crm/data/mockCrmReports";
 import { apiClient } from "@/lib/api/client";
@@ -1160,6 +1169,8 @@ export function CallingsRunSheetView() {
   const [village, setVillage] = useState("All villages");
   const [pageSearch, setPageSearch] = useState("");
   const [copiedMobile, setCopiedMobile] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState(50);
+  const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
     let active = true;
@@ -1335,6 +1346,23 @@ export function CallingsRunSheetView() {
     });
   }, [mergedCallings, routeName, beatDay, villageKey, village, pageSearch]);
 
+  // Reset pagination to page 1 whenever filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [routeName, beatDay, villageKey, village, pageSearch, pageSize]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredCallings.length / (pageSize === -1 ? filteredCallings.length || 1 : pageSize))
+  );
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+
+  const paginatedCallings = useMemo(() => {
+    if (pageSize === -1) return filteredCallings;
+    const start = (safePage - 1) * pageSize;
+    return filteredCallings.slice(start, start + pageSize);
+  }, [filteredCallings, safePage, pageSize]);
+
   return (
     <div className="space-y-3 font-sans antialiased text-[#0f172a]">
       {/* Top Bar: Back button matching Reference App */}
@@ -1494,6 +1522,7 @@ export function CallingsRunSheetView() {
         {/* Route Summary Sub-line */}
         <div className="pt-1 text-[11px] font-bold text-slate-500">
           {beatDay} · {routeName} · {availableVillages.length > 1 ? availableVillages.length - 1 : 0} village(s) · {filteredCallings.length} customer(s)
+          {filteredCallings.length > 0 && pageSize !== -1 && ` · Page ${safePage} of ${totalPages}`}
         </div>
       </div>
 
@@ -1513,7 +1542,7 @@ export function CallingsRunSheetView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-semibold">
-              {filteredCallings.length === 0 ? (
+              {paginatedCallings.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-slate-500 bg-slate-50/50">
                     <p className="text-sm font-bold text-slate-700">No customers found for this filter</p>
@@ -1537,8 +1566,8 @@ export function CallingsRunSheetView() {
                   </td>
                 </tr>
               ) : (
-                filteredCallings.map((c) => (
-                  <tr key={c.sl} className="hover:bg-slate-50/80 transition-colors">
+                paginatedCallings.map((c) => (
+                  <tr key={c.id || c.sl} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-3 text-slate-500 font-bold">{c.sl}</td>
                     <td className="py-3 px-3">
                       <div className="font-bold text-slate-900">{c.name}</div>
@@ -1581,25 +1610,105 @@ export function CallingsRunSheetView() {
                           Place Order
                         </button>
 
-                      {/* Customer Remark Dropdown */}
-                      <select
-                        value={c.remark || ""}
-                        onChange={(e) => handleRemarkChange(c.sl, e.target.value)}
-                        className="text-[11px] font-medium bg-[#f8fafc] border border-slate-200 rounded-md px-2 py-1 text-slate-700 focus:outline-none max-w-[170px]"
-                      >
-                        {REMARKS_LIST.map((r, i) => (
-                          <option key={i} value={i === 0 ? "" : r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </td>
-                </tr>
-              )))}
+                        {/* Customer Remark Dropdown */}
+                        <select
+                          value={c.remark || ""}
+                          onChange={(e) => handleRemarkChange(c.sl, e.target.value)}
+                          className="text-[11px] font-medium bg-[#f8fafc] border border-slate-200 rounded-md px-2 py-1 text-slate-700 focus:outline-none max-w-[170px]"
+                        >
+                          {REMARKS_LIST.map((r, i) => (
+                            <option key={i} value={i === 0 ? "" : r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
+
+        {/* Bottom Pagination Bar */}
+        {filteredCallings.length > 0 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-slate-50/80 border-t border-slate-200 text-xs text-slate-600 font-medium">
+            <div className="flex items-center gap-2">
+              <span>
+                Showing{" "}
+                <strong className="text-slate-900 font-bold">
+                  {filteredCallings.length === 0 ? 0 : (safePage - 1) * (pageSize === -1 ? filteredCallings.length : pageSize) + 1}
+                </strong>{" "}
+                to{" "}
+                <strong className="text-slate-900 font-bold">
+                  {pageSize === -1 ? filteredCallings.length : Math.min(safePage * pageSize, filteredCallings.length)}
+                </strong>{" "}
+                of <strong className="text-slate-900 font-bold">{filteredCallings.length}</strong> customers
+              </span>
+              <div className="flex items-center gap-1.5 ml-3">
+                <span className="text-slate-400">Rows:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="bg-white border border-slate-200 rounded px-2 py-0.5 text-xs font-semibold text-slate-700 focus:outline-none shadow-2xs"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={200}>200</option>
+                  <option value={-1}>All ({filteredCallings.length})</option>
+                </select>
+              </div>
+            </div>
+
+            {pageSize !== -1 && totalPages > 1 && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage(1)}
+                  className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed text-slate-600"
+                  title="First Page"
+                >
+                  <ChevronsLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded bg-white border border-slate-200 text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-white cursor-pointer disabled:cursor-not-allowed text-xs flex items-center gap-1 shadow-2xs"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prev</span>
+                </button>
+
+                <div className="px-3 py-1 text-xs font-bold text-slate-800 bg-white border border-slate-200 rounded-md shadow-2xs">
+                  Page <span className="text-blue-600">{safePage}</span> of {totalPages}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1 rounded bg-white border border-slate-200 text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-white cursor-pointer disabled:cursor-not-allowed text-xs flex items-center gap-1 shadow-2xs"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage(totalPages)}
+                  className="p-1 rounded hover:bg-slate-200 disabled:opacity-30 disabled:hover:bg-transparent cursor-pointer disabled:cursor-not-allowed text-slate-600"
+                  title="Last Page"
+                >
+                  <ChevronsRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
