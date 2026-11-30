@@ -35,6 +35,8 @@ from app.modules.users.schemas import (
 class ContextService:
     """Service orchestrating session context resolution and switching."""
 
+    _role_perms_cache: dict[str, set[str]] = {}
+
     @staticmethod
     def calculate_effective_permissions(
         db: Session,
@@ -47,13 +49,17 @@ class ContextService:
         Formula: Active Role Permissions + Explicit Grants - Explicit Denials.
         Does NOT combine permissions across other assigned roles.
         """
-        # 1. Fetch active role permissions
-        role_perm_stmt = (
-            select(Permission.code)
-            .join(RolePermission, RolePermission.permission_id == Permission.id)
-            .where(RolePermission.role_id == active_role_id)
-        )
-        base_permissions: set[str] = set(db.scalars(role_perm_stmt).all())
+        # 1. Fetch active role permissions (cached in memory for speed)
+        if active_role_id in ContextService._role_perms_cache:
+            base_permissions = set(ContextService._role_perms_cache[active_role_id])
+        else:
+            role_perm_stmt = (
+                select(Permission.code)
+                .join(RolePermission, RolePermission.permission_id == Permission.id)
+                .where(RolePermission.role_id == active_role_id)
+            )
+            base_permissions = set(db.scalars(role_perm_stmt).all())
+            ContextService._role_perms_cache[active_role_id] = set(base_permissions)
 
         # Check if the active role itself has wildcard super-admin grant
         has_wildcard = "*" in base_permissions
