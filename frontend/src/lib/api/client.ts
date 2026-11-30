@@ -1,4 +1,4 @@
-import axios, { type InternalAxiosRequestConfig } from "axios";
+import axios, { type InternalAxiosRequestConfig, type AxiosError } from "axios";
 import { tokenStorage } from "@/lib/auth/token-storage";
 
 export const apiClient = axios.create({
@@ -26,3 +26,60 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
   return config;
 });
+
+// Mutex / promise to deduplicate simultaneous refresh requests
+let refreshPromise: Promise<string | null> | null = null;
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+
+    // If 401 Unauthorized occurs on an authenticated route (not login/refresh itself)
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !originalRequest.url?.includes("/auth/login") &&
+      !originalRequest.url?.includes("/auth/refresh")
+    ) {
+      originalRequest._retry = true;
+
+      try {
+        if (!refreshPromise) {
+          refreshPromise = (async () => {
+            try {
+              // Call refresh endpoint using raw axios to avoid interceptor recursion
+              const res = await axios.post<{ access_token: string }>(
+                `${import.meta.env.VITE_API_BASE_URL || ""}/api/v1/auth/refresh`,
+                {},
+                { withCredentials: true }
+              );
+              const newToken = res.data?.access_token;
+              if (newToken) {
+                tokenStorage.setAccessToken(newToken);
+                return newToken;
+              }
+              return null;
+            } catch {
+              tokenStorage.clear();
+              return null;
+            } finally {
+              refreshPromise = null;
+            }
+          })();
+        }
+
+        const newToken = await refreshPromise;
+        if (newToken && originalRequest.headers) {
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+          return apiClient(originalRequest);
+        }
+      } catch {
+        // Refresh failed, continue with rejection
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
