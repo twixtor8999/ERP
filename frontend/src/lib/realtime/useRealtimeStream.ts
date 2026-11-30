@@ -5,12 +5,15 @@ import { apiClient } from "@/lib/api/client";
 export interface RealtimeActivityEvent {
   event_id: string;
   type: string;
+  event_type?: string;
   title: string;
+  summary?: string;
   message: string;
   severity: "INFO" | "WARNING" | "CRITICAL";
   branch_id?: string | null;
   branch_name?: string | null;
   timestamp: string;
+  data?: Record<string, any>;
   metadata?: Record<string, any>;
 }
 
@@ -20,12 +23,14 @@ export interface UseRealtimeStreamOptions {
   branchId?: string | null;
   enabled?: boolean;
   onEvent?: (event: RealtimeActivityEvent) => void;
+  onReconnect?: () => void;
 }
 
 export function useRealtimeStream({
   branchId = null,
   enabled = true,
   onEvent,
+  onReconnect,
 }: UseRealtimeStreamOptions = {}) {
   const [events, setEvents] = useState<RealtimeActivityEvent[]>([]);
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
@@ -36,23 +41,40 @@ export function useRealtimeStream({
   const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const lastEventIdRef = useRef<string | null>(null);
+  const lastEventTimestampRef = useRef<string | null>(null);
   const reconnectAttemptsRef = useRef(0);
+  const hasOpenedOnceRef = useRef(false);
   const isUnmountedRef = useRef(false);
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+  const onReconnectRef = useRef(onReconnect);
+  onReconnectRef.current = onReconnect;
 
-  const addEvent = useCallback(
-    (ev: RealtimeActivityEvent) => {
-      lastEventIdRef.current = ev.event_id;
-      setLastEvent(ev);
-      setEvents((prev) => {
-        if (prev.some((e) => e.event_id === ev.event_id)) return prev;
-        return [ev, ...prev].slice(0, 100);
-      });
-      if (onEvent) {
-        onEvent(ev);
-      }
-    },
-    [onEvent]
-  );
+  const addEvent = useCallback((rawEv: any) => {
+    const normalized: RealtimeActivityEvent = {
+      ...rawEv,
+      type: rawEv.type || rawEv.event_type || "",
+      event_type: rawEv.event_type || rawEv.type || "",
+      title: rawEv.title || rawEv.summary || rawEv.event_type || "Activity",
+      summary: rawEv.summary || rawEv.title || "",
+      message: rawEv.message || rawEv.summary || rawEv.title || "",
+      severity: rawEv.severity || "INFO",
+      data: rawEv.data || rawEv.metadata || {},
+      metadata: rawEv.metadata || rawEv.data || {},
+    };
+    lastEventIdRef.current = normalized.event_id;
+    if (normalized.timestamp) {
+      lastEventTimestampRef.current = normalized.timestamp;
+    }
+    setLastEvent(normalized);
+    setEvents((prev) => {
+      if (prev.some((e) => e.event_id === normalized.event_id)) return prev;
+      return [normalized, ...prev].slice(0, 100);
+    });
+    if (onEventRef.current) {
+      onEventRef.current(normalized);
+    }
+  }, []);
 
   const isPollingInFlightRef = useRef(false);
 
@@ -64,7 +86,7 @@ export function useRealtimeStream({
     try {
       const params: Record<string, string> = { limit: "20" };
       if (branchId) params.branch_id = branchId;
-      if (lastEventIdRef.current) params.since_event_id = lastEventIdRef.current;
+      if (lastEventTimestampRef.current) params.since = lastEventTimestampRef.current;
 
       const res = await apiClient.get<RealtimeActivityEvent[]>("/api/v1/analytics/activity-stream", {
         params,
@@ -143,15 +165,20 @@ export function useRealtimeStream({
 
       socket.onopen = () => {
         if (isUnmountedRef.current) return;
+        const isReconnect = hasOpenedOnceRef.current;
+        hasOpenedOnceRef.current = true;
         setStatus("connected");
         reconnectAttemptsRef.current = 0;
         stopPolling();
+        if (isReconnect && onReconnectRef.current) {
+          onReconnectRef.current();
+        }
 
         // Start ping heartbeat every 30s
         if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
         pingIntervalRef.current = setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) {
-            socket.send("ping");
+            socket.send(JSON.stringify({ type: "ping" }));
           }
         }, 30000);
       };
@@ -160,8 +187,8 @@ export function useRealtimeStream({
         if (isUnmountedRef.current) return;
         try {
           const payload = JSON.parse(event.data);
-          if (payload && payload.event_id && payload.title) {
-            addEvent(payload as RealtimeActivityEvent);
+          if (payload && payload.event_id && (payload.title || payload.summary || payload.event_type || payload.type)) {
+            addEvent(payload);
           }
         } catch {
           // ignore pong / non-json messages

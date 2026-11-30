@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -77,20 +78,19 @@ def reserve_order_item_stock(
     qty: Decimal,
     order_number: str | None = None,
     actor_id: str | None = None,
+    branch_id: str | None = None,
 ) -> InventoryReservation:
     """Row-lock StockBalance, validate Available Quantity, and reserve stock for a pending/packing order."""
     if qty <= Decimal("0"):
         raise HTTPException(status_code=400, detail="Order item quantity must be greater than zero.")
 
-    sb = db.scalar(
-        select(StockBalance)
-        .where(
-            StockBalance.organization_id == org_id,
-            StockBalance.product_variant_id == variant_id,
-        )
-        .with_for_update()
-        .limit(1)
+    stmt = select(StockBalance).where(
+        StockBalance.organization_id == org_id,
+        StockBalance.product_variant_id == variant_id,
     )
+    if branch_id:
+        stmt = stmt.where(StockBalance.branch_id == branch_id)
+    sb = db.scalar(stmt.with_for_update().limit(1))
     avail_qty = Decimal(str(sb.quantity_available if sb and sb.quantity_available is not None else 0))
     if not sb or avail_qty < qty:
         raise HTTPException(
@@ -696,3 +696,71 @@ def reconcile_organization_inventory(
         "mismatch_count": len(mismatches),
         "mismatches": mismatches,
     }
+
+
+def broadcast_inventory_updates_sync(
+    db: Session,
+    org_id: str,
+    branch_id: str | None,
+    event_type: str,
+    variant_ids: list[str] | set[str],
+    summary: str,
+    actor_id: str | None = None,
+    extra_data: dict[str, Any] | None = None,
+) -> None:
+    """Query committed StockBalance snapshots for variants and broadcast over WebSocket."""
+    vids = [v for v in set(variant_ids) if v]
+    if not vids:
+        return
+    try:
+        from app.core.websocket_manager import ws_manager
+
+        stmt = (
+            select(StockBalance, ProductVariant.product_id, ProductVariant.sku)
+            .join(ProductVariant, StockBalance.product_variant_id == ProductVariant.id)
+            .where(
+                StockBalance.organization_id == org_id,
+                StockBalance.product_variant_id.in_(vids),
+            )
+        )
+        if branch_id:
+            stmt = stmt.where(StockBalance.branch_id == branch_id)
+
+        rows = db.execute(stmt).all()
+        agg: dict[str, dict[str, Any]] = {}
+        for sb, product_id, sku in rows:
+            vid = sb.product_variant_id
+            entry = agg.setdefault(
+                vid,
+                {
+                    "product_id": product_id,
+                    "product_variant_id": vid,
+                    "sku": sku,
+                    "branch_id": branch_id or sb.branch_id,
+                    "closing_stock": 0.0,
+                    "reserved_stock": 0.0,
+                    "available_stock": 0.0,
+                },
+            )
+            on_hand = float(sb.quantity_on_hand or 0)
+            reserved = float(sb.quantity_reserved or 0)
+            entry["closing_stock"] = round(entry["closing_stock"] + on_hand, 4)
+            entry["reserved_stock"] = round(entry["reserved_stock"] + reserved, 4)
+            entry["available_stock"] = max(
+                0.0, round(entry["closing_stock"] - entry["reserved_stock"], 4)
+            )
+
+        payload_data: dict[str, Any] = {"items": list(agg.values())}
+        if extra_data:
+            payload_data.update(extra_data)
+
+        ws_manager.broadcast_event_sync(
+            event_type=event_type,
+            organization_id=org_id,
+            branch_id=branch_id or "",
+            summary=summary,
+            data=payload_data,
+            source_user_id=actor_id,
+        )
+    except Exception:
+        pass

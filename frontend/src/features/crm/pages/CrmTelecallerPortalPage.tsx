@@ -440,6 +440,8 @@ interface ProductItem {
   mrp: number;
   wholesale_price?: number;
   current_stock: number;
+  closing_stock?: number;
+  reserved_stock?: number;
   category_name?: string;
   category_id?: string;
   image_url?: string;
@@ -1271,10 +1273,38 @@ export function CrmTelecallerPortalPage() {
   }, []);
 
   useRealtimeStream({
+    branchId: (user as any)?.active_branch_id || (user as any)?.branch_id || null,
+    onReconnect: () => {
+      void loadDashboardData(false);
+    },
     onEvent: (ev) => {
-      const t = (ev.type || "").toUpperCase();
-      if (t.includes("INVENTORY") || t.includes("ORDER")) {
-        loadDashboardData(false);
+      const t = (ev.type || ev.event_type || "").toUpperCase();
+      if (t.includes("INVENTORY") || t.includes("ORDER") || t.includes("TRANSFER") || t.includes("POS_SALE")) {
+        const items = ev.data?.items || ev.metadata?.items;
+        if (Array.isArray(items) && items.length > 0) {
+          const byId = new Map<string, any>();
+          const bySku = new Map<string, any>();
+          for (const it of items) {
+            if (it.product_variant_id) byId.set(String(it.product_variant_id), it);
+            if (it.product_id) byId.set(String(it.product_id), it);
+            if (it.sku) bySku.set(String(it.sku).toLowerCase(), it);
+          }
+          setCatalog((prev) =>
+            prev.map((prod) => {
+              const match = byId.get(prod.id) || bySku.get((prod.code || "").toLowerCase());
+              if (!match) return prod;
+              const avail = Math.max(0, Number(match.available_stock ?? prod.current_stock) || 0);
+              return {
+                ...prod,
+                current_stock: avail,
+                closing_stock: Number(match.closing_stock ?? prod.closing_stock ?? avail),
+                reserved_stock: Number(match.reserved_stock ?? prod.reserved_stock ?? 0),
+              };
+            })
+          );
+        } else {
+          void loadDashboardData(false);
+        }
       }
     },
   });
@@ -1416,6 +1446,8 @@ export function CrmTelecallerPortalPage() {
               mrp: vals.mrp,
               wholesale_price: vals.price,
               current_stock: vals.stock,
+              closing_stock: Number(v.closing_stock ?? v.stock_on_hand ?? p.stock_on_hand ?? vals.stock),
+              reserved_stock: Number(v.stock_reserved ?? p.stock_reserved ?? 0),
               category_name: p.category || p.category_name || "General",
               category_id: p.category_id,
               image_url: p.image_url,
@@ -1439,6 +1471,8 @@ export function CrmTelecallerPortalPage() {
             mrp: vals.mrp,
             wholesale_price: vals.price,
             current_stock: vals.stock,
+            closing_stock: Number(p.closing_stock ?? p.stock_on_hand ?? vals.stock),
+            reserved_stock: Number(p.stock_reserved ?? 0),
             category_name: p.category || p.category_name || "General",
             category_id: p.category_id,
             image_url: p.image_url,
@@ -4177,8 +4211,12 @@ export function CrmTelecallerPortalPage() {
                                               OUT OF STOCK
                                             </span>
                                           ) : (
-                                            <span className="px-3 py-1 rounded-full border border-blue-500 text-blue-800 bg-blue-50/70 text-xs font-extrabold uppercase tracking-wide">
+                                            <span
+                                              title={`Closing: ${prod.closing_stock ?? prod.current_stock} | Reserved: ${prod.reserved_stock ?? 0} | Available: ${prod.current_stock}`}
+                                              className="px-3 py-1 rounded-full border border-blue-500 text-blue-800 bg-blue-50/70 text-xs font-extrabold uppercase tracking-wide"
+                                            >
                                               STOCK: {prod.current_stock}
+                                              {(prod.reserved_stock ?? 0) > 0 ? ` (${prod.reserved_stock} res)` : ""}
                                             </span>
                                           )}
                                           <span className="px-2.5 py-1 rounded-full border border-blue-400 text-blue-700 bg-white text-[11px] font-extrabold uppercase">

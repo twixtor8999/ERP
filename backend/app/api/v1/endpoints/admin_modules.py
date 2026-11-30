@@ -20,6 +20,7 @@ from app.core.websocket_manager import ws_manager
 from app.database.dependencies import AuthContext, get_current_user
 from app.modules.inventory.service import (
     adjust_order_item_quantity,
+    broadcast_inventory_updates_sync,
     execute_stock_split,
     finalize_order_reservations_to_sales,
     reconcile_organization_inventory,
@@ -202,9 +203,18 @@ def list_admin_products(
     category_id: str | None = None,
     search: str | None = None,
     status_filter: str = "ALL",  # ALL, ACTIVE, LOW_STOCK, OUT_OF_STOCK
+    branch_id: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    raw_branch = (branch_id or x_branch_id or "").strip()
+    effective_branch_id: str | None = None
+    if raw_branch and raw_branch.lower() != "all":
+        if not current_user.can_access_branch(raw_branch):
+            raise HTTPException(status_code=403, detail="Access denied to requested branch")
+        effective_branch_id = raw_branch
+
     stmt = (
         select(Product)
         .where(Product.organization_id == current_user.organization_id)
@@ -228,12 +238,15 @@ def list_admin_products(
         (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None))
     )).all()}
 
-    # Preload stock balances aggregated by product_variant_id
+    # Preload stock balances aggregated by product_variant_id (branch-scoped when specified)
     stocks_on_hand: dict[str, float] = {}
     stocks_reserved: dict[str, float] = {}
-    stock_recs = db.scalars(
-        select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)
-    ).all()
+    stock_stmt = select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)
+    if effective_branch_id:
+        stock_stmt = stock_stmt.where(StockBalance.branch_id == effective_branch_id)
+    elif not current_user.is_org_admin and current_user.allowed_branch_ids:
+        stock_stmt = stock_stmt.where(StockBalance.branch_id.in_(current_user.allowed_branch_ids))
+    stock_recs = db.scalars(stock_stmt).all()
     for sb in stock_recs:
         vid = sb.product_variant_id
         stocks_on_hand[vid] = stocks_on_hand.get(vid, 0.0) + float(sb.quantity_on_hand or 0)
@@ -310,6 +323,7 @@ def list_admin_products(
             "is_expiry_tracked": p.is_expiry_tracked,
             "is_active": p.is_active,
             "stock_on_hand": prod_stock,
+            "closing_stock": prod_stock,
             "stock_reserved": prod_reserved,
             "available_stock": prod_available,
             "variants": [
@@ -325,6 +339,7 @@ def list_admin_products(
                     "wholesale_price": float(v.wholesale_price or 0.0),
                     "min_selling_price": float(v.min_selling_price or 0.0),
                     "stock_on_hand": stocks_on_hand.get(v.id, 0.0),
+                    "closing_stock": stocks_on_hand.get(v.id, 0.0),
                     "stock_reserved": stocks_reserved.get(v.id, 0.0),
                     "available_stock": max(
                         0.0,
@@ -3277,6 +3292,8 @@ def receive_purchase_stock(
     org_id = current_user.organization_id
     warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
     updated_count = 0
+    touched_variant_ids: list[str] = []
+    touched_branch_id: str | None = warehouse.branch_id if warehouse else None
 
     for item in payload.items:
         if item.qty <= Decimal("0"):
@@ -3361,6 +3378,9 @@ def receive_purchase_stock(
                 created_by=current_user.user_id,
             )
         updated_count += 1
+        touched_variant_ids.append(variant.id)
+        if sb and sb.branch_id:
+            touched_branch_id = sb.branch_id
 
     # Ensure PurchaseOrder and items are recorded in DB for list retrieval and persistence
     inv_num = (payload.invoice_no or "").strip()
@@ -3440,6 +3460,16 @@ def receive_purchase_stock(
                         )
 
     db.commit()
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=org_id,
+        branch_id=touched_branch_id,
+        event_type="INVENTORY_UPDATED",
+        variant_ids=touched_variant_ids,
+        summary=f"Purchase {payload.invoice_no} received — {updated_count} SKUs updated",
+        actor_id=current_user.user_id,
+        extra_data={"invoice_no": payload.invoice_no},
+    )
     return {"success": True, "updated_skus": updated_count}
 
 
@@ -3467,6 +3497,8 @@ def return_purchase_stock(
     org_id = current_user.organization_id
     warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
     updated_count = 0
+    touched_variant_ids: list[str] = []
+    touched_branch_id: str | None = warehouse.branch_id if warehouse else None
 
     for item in payload.items:
         if item.qty <= Decimal("0"):
@@ -3526,8 +3558,21 @@ def return_purchase_stock(
                 created_by=current_user.user_id,
             )
         updated_count += 1
+        touched_variant_ids.append(variant.id)
+        if sb and sb.branch_id:
+            touched_branch_id = sb.branch_id
 
     db.commit()
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=org_id,
+        branch_id=touched_branch_id,
+        event_type="INVENTORY_UPDATED",
+        variant_ids=touched_variant_ids,
+        summary=f"Purchase return {payload.debit_note_no} — {updated_count} SKUs deducted",
+        actor_id=current_user.user_id,
+        extra_data={"debit_note_no": payload.debit_note_no},
+    )
     return {"success": True, "updated_skus": updated_count}
 
 
@@ -5001,6 +5046,7 @@ def place_crm_quick_order(
         if payload.delivery_notes and payload.delivery_notes.strip():
             order.delivery_notes = f"{order.delivery_notes or ''}; {payload.delivery_notes.strip()}".strip("; ")
 
+        reserved_variant_ids: list[str] = []
         for it in payload.items:
             variant = None
             if it.variant_id:
@@ -5064,11 +5110,23 @@ def place_crm_quick_order(
                 qty=it.quantity,
                 order_number=order_no,
                 actor_id=current_user.user_id,
+                branch_id=branch_id,
             )
+            reserved_variant_ids.append(resolved_variant_id)
 
         customer.current_balance = (customer.current_balance or Decimal("0.00")) + subtotal
         db.commit()
         db.refresh(order)
+        broadcast_inventory_updates_sync(
+            db=db,
+            org_id=org_id,
+            branch_id=branch_id,
+            event_type="INVENTORY_RESERVED",
+            variant_ids=reserved_variant_ids,
+            summary=f"Order {order.order_number} merged — stock reserved",
+            actor_id=current_user.user_id,
+            extra_data={"order_id": order.id, "order_number": order.order_number, "merged": True},
+        )
         return {
             "success": True,
             "merged": True,
@@ -5166,6 +5224,7 @@ def place_crm_quick_order(
     db.add(order)
     db.flush()
 
+    reserved_variant_ids: list[str] = []
     for it in payload.items:
         variant = None
         if it.variant_id:
@@ -5240,7 +5299,9 @@ def place_crm_quick_order(
             qty=it.quantity,
             order_number=order_no,
             actor_id=current_user.user_id,
+            branch_id=branch_id,
         )
+        reserved_variant_ids.append(resolved_variant_id)
 
     # Create Invoice
     invoice = Invoice(
@@ -5290,19 +5351,16 @@ def place_crm_quick_order(
 
     db.commit()
 
-    try:
-        import anyio
-        anyio.from_thread.run(
-            ws_manager.broadcast_event,
-            "INVENTORY_RESERVED",
-            org_id,
-            branch_id or "",
-            f"Order {order_no} placed — stock reserved",
-            {"order_id": order.id, "order_number": order_no},
-            current_user.user_id,
-        )
-    except Exception:
-        pass
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=org_id,
+        branch_id=branch_id,
+        event_type="INVENTORY_RESERVED",
+        variant_ids=reserved_variant_ids,
+        summary=f"Order {order_no} placed — stock reserved",
+        actor_id=current_user.user_id,
+        extra_data={"order_id": order.id, "order_number": order_no},
+    )
 
     return {
         "success": True,
@@ -6273,19 +6331,21 @@ def update_crm_order_stage(
             )
         
         db.commit()
-        try:
-            import anyio
-            anyio.from_thread.run(
-                ws_manager.broadcast_event,
-                "INVENTORY_UPDATED",
-                org_id,
-                order.branch_id or "",
-                f"Order {order.order_number} moved to {stage}",
-                {"order_id": order.id, "order_number": order.order_number, "stage": stage},
-                current_user.user_id,
-            )
-        except Exception:
-            pass
+        order_variant_ids = [
+            oi.product_variant_id
+            for oi in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
+            if oi.product_variant_id
+        ]
+        broadcast_inventory_updates_sync(
+            db=db,
+            org_id=org_id,
+            branch_id=order.branch_id,
+            event_type="INVENTORY_UPDATED",
+            variant_ids=order_variant_ids,
+            summary=f"Order {order.order_number} moved to {stage}",
+            actor_id=current_user.user_id,
+            extra_data={"order_id": order.id, "order_number": order.order_number, "stage": stage},
+        )
         return {"status": "success", "order_id": order.id, "stage": stage, "db_status": order.status, "restocked_qty": restocked_qty}
 
     return {"status": "cached", "order_id": order_id, "stage": stage}
@@ -6327,6 +6387,21 @@ def update_crm_order_item_qty(
         actor_id=current_user.user_id,
     )
     db.commit()
+    order_variant_ids = [
+        oi.product_variant_id
+        for oi in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
+        if oi.product_variant_id
+    ]
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=org_id,
+        branch_id=order.branch_id,
+        event_type="INVENTORY_UPDATED",
+        variant_ids=order_variant_ids,
+        summary=f"Order {order.order_number} item {payload.product_name} quantity adjusted",
+        actor_id=current_user.user_id,
+        extra_data={"order_id": order.id, "order_number": order.order_number},
+    )
     return {"status": "success", "order_id": order.id, **res}
 
 
@@ -7542,12 +7617,14 @@ def execute_stock_split(
     total_in_qty = sum((it.in_qty for it in payload.items if it.in_qty > 0), Decimal("0"))
     allocated_unit_cost = (payload.out_qty * parent_cost / total_in_qty) if total_in_qty > 0 else Decimal("0.00")
 
+    split_variant_ids: list[str] = [parent_var.id]
     for it in payload.items:
         if it.in_qty <= 0:
             continue
         child_var = resolve_variant(it.child_variant_id, it.child_sku_name)
         if not child_var:
             raise HTTPException(status_code=404, detail=f"Converted SKU not found: {it.child_sku_name or it.child_variant_id}")
+        split_variant_ids.append(child_var.id)
         child_sb = get_or_create_balance(child_var)
         child_sb.quantity_on_hand = Decimal(child_sb.quantity_on_hand or 0) + it.in_qty
         child_sb.quantity_available = max(Decimal("0.0000"), child_sb.quantity_on_hand - Decimal(child_sb.quantity_reserved or 0))
@@ -7577,6 +7654,16 @@ def execute_stock_split(
         )
 
     db.commit()
+    broadcast_inventory_updates_sync(
+        db=db,
+        org_id=org_id,
+        branch_id=branch.id,
+        event_type="INVENTORY_UPDATED",
+        variant_ids=split_variant_ids,
+        summary=f"Stock split {voucher_id} completed",
+        actor_id=current_user.user_id,
+        extra_data={"voucher_id": voucher_id},
+    )
     return {"success": True, "voucher_id": voucher_id}
 
 
