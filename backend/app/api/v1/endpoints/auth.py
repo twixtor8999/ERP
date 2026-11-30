@@ -39,6 +39,7 @@ from app.models import (
 )
 from app.modules.users.context_service import ContextService
 from app.modules.users.schemas import (
+    AvailableBranchSummary,
     RoleSwitchDeprecatedResponse,
     SessionContextResponse,
     SwitchBranchRequest,
