@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, RefreshCw, Download, Search, X, Loader2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -25,23 +25,44 @@ export function WholesaleRealtimeInventoryView() {
   const [editingSku, setEditingSku] = useState<LiveRealtimeSku | null>(null);
   const [adjustedStock, setAdjustedStock] = useState("");
   const [adjustReason, setAdjustReason] = useState("");
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const lastWsPatchAtRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const syncRealtime = useCallback(async () => {
+    const reqSeq = ++requestSeqRef.current;
+    const startedAt = Date.now();
     setLoadError(null);
     if (!getCachedRealtimeInventory() && skus.length === 0) {
       setLoading(true);
     }
     try {
       const data = await fetchRealtimeInventory();
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
+      if (startedAt < lastWsPatchAtRef.current) {
+        // Newer WebSocket patch arrived while HTTP was in flight; re-sync instead of overwriting
+        void syncRealtime();
+        return;
+      }
       setSkus(data);
       setLastRefreshed(getIstTimeString());
     } catch (err: any) {
+      if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
       if (!getCachedRealtimeInventory() && skus.length === 0) {
         setLoadError(err?.message || "Failed to load live inventory from Railway database");
       }
       toast.error("Failed to load live inventory from Railway database");
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && reqSeq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [skus.length]);
 
@@ -50,6 +71,7 @@ export function WholesaleRealtimeInventoryView() {
       const detail = (ev as CustomEvent)?.detail;
       const items = detail?.data?.items || detail?.metadata?.items;
       if (Array.isArray(items) && items.length > 0 && !detail?.reconnected) {
+        lastWsPatchAtRef.current = Date.now();
         const byVariant = new Map<string, any>();
         const bySku = new Map<string, any>();
         for (const it of items) {

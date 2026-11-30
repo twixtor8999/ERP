@@ -1,6 +1,9 @@
 import { create } from "zustand";
 import { type User } from "@/types/common";
 import { tokenStorage } from "@/lib/auth/token-storage";
+import { queryClient } from "@/app/query-client";
+import { clearAllApiCaches } from "@/lib/api/apiService";
+import { useRealtimeStore } from "@/stores/realtime.store";
 
 const USER_STORAGE_KEY = "ai_smart_bazar_user";
 
@@ -28,11 +31,21 @@ interface AuthState {
 const initialCachedUser = getCachedUser();
 const hasInitialToken = !!tokenStorage.getAccessToken();
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: initialCachedUser,
   isAuthenticated: !!(initialCachedUser && hasInitialToken),
   isLoading: false,
   setUser: (user) => {
+    const prev = get().user as any;
+    const next = user as any;
+    if (
+      prev?.id !== next?.id ||
+      prev?.organization_id !== next?.organization_id ||
+      prev?.active_branch_id !== next?.active_branch_id
+    ) {
+      queryClient.clear();
+      clearAllApiCaches();
+    }
     if (typeof window !== "undefined") {
       try {
         if (user) {
@@ -51,6 +64,9 @@ export const useAuthStore = create<AuthState>((set) => ({
   setLoading: (status) => set({ isLoading: status }),
   logout: () => {
     tokenStorage.clear();
+    queryClient.clear();
+    clearAllApiCaches();
+    useRealtimeStore.getState().clear();
     if (typeof window !== "undefined") {
       try {
         sessionStorage.removeItem(USER_STORAGE_KEY);

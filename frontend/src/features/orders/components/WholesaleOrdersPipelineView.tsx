@@ -847,11 +847,23 @@ export function WholesaleOrdersPipelineView() {
   const [pageSearch, setPageSearch] = useState("");
 
   const isFetchingOrdersRef = useRef(false);
+  const ordersReqSeqRef = useRef(0);
+  const lastWsOrderEventAtRef = useRef(0);
+  const isMountedOrdersRef = useRef(true);
+
+  useEffect(() => {
+    isMountedOrdersRef.current = true;
+    return () => {
+      isMountedOrdersRef.current = false;
+    };
+  }, []);
 
   // Sync real-time orders from backend API
   const fetchLiveOrders = useCallback(async (start?: string, end?: string) => {
     if (isFetchingOrdersRef.current && !start && !end) return;
     isFetchingOrdersRef.current = true;
+    const reqSeq = ++ordersReqSeqRef.current;
+    const startedAt = Date.now();
     try {
       const sDate = start || appliedFromDate;
       const eDate = end || appliedToDate;
@@ -859,6 +871,12 @@ export function WholesaleOrdersPipelineView() {
       if (sDate) queryParams.set("start_date", sDate);
       if (eDate) queryParams.set("end_date", eDate);
       const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);
+      if (!isMountedOrdersRef.current || reqSeq !== ordersReqSeqRef.current) return;
+      if (startedAt < lastWsOrderEventAtRef.current) {
+        isFetchingOrdersRef.current = false;
+        void fetchLiveOrders(start, end);
+        return;
+      }
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
         setOrders((prev) => {
           const prevMap = new Map<string, PipelineOrder>();
@@ -999,6 +1017,7 @@ export function WholesaleOrdersPipelineView() {
     fetchLiveOrders();
 
     const handleCustomCrmOrder = () => {
+      lastWsOrderEventAtRef.current = Date.now();
       fetchLiveOrders();
     };
 

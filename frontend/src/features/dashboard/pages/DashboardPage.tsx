@@ -26,7 +26,8 @@ import { useAuthStore } from "@/stores/auth.store";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useRealtimeStream, type RealtimeActivityEvent } from "@/lib/realtime/useRealtimeStream";
+import type { RealtimeActivityEvent } from "@/lib/realtime/useRealtimeStream";
+import { useRealtimeStore } from "@/stores/realtime.store";
 import { BusinessOwnerDashboard } from "../components/BusinessOwnerDashboard";
 import { BusinessDashboardView } from "../components/BusinessDashboardView";
 
@@ -148,10 +149,9 @@ export function DashboardPage() {
     return <BusinessDashboardView />;
   }
 
-  // Real-time live activity stream
-  const { events: liveEvents, status: wsStatus } = useRealtimeStream({
-    branchId: selectedBranchId || activeBranch?.id || null,
-  });
+  // Reuse single shared WebSocket stream from AppLayout (prevents duplicate WS connections)
+  const liveEvents = useRealtimeStore((s) => s.events);
+  const wsStatus = useRealtimeStore((s) => s.status);
 
   return (
     <div className="space-y-6">
@@ -268,7 +268,9 @@ function SuperAdminCommandCenter({
   const navigate = useNavigate();
   const { user } = useAuthStore();
 
-  // Overview Metrics Query
+  const wsConnected = useRealtimeStore((s) => s.status) === "connected";
+
+  // Overview Metrics Query (rely on WebSocket invalidation when connected; fallback poll when disconnected)
   const { data: overview } = useQuery({
     queryKey: ["analytics-overview", branchId],
     queryFn: async () => {
@@ -277,7 +279,8 @@ function SuperAdminCommandCenter({
       });
       return res.data;
     },
-    refetchInterval: 15000,
+    refetchInterval: wsConnected ? false : 30000,
+    refetchIntervalInBackground: false,
   });
 
   // Multi-Branch Comparison Query
@@ -303,7 +306,8 @@ function SuperAdminCommandCenter({
         health_status: b.health_status ?? (b.low_stock_count > 5 ? "WARNING" : "HEALTHY"),
       }));
     },
-    refetchInterval: 20000,
+    refetchInterval: wsConnected ? false : 45000,
+    refetchIntervalInBackground: false,
   });
 
   // Central Operational Alerts Feed
@@ -320,7 +324,8 @@ function SuperAdminCommandCenter({
       const list = Array.isArray(raw) ? raw : (raw?.alerts || raw?.items || []);
       return list as SystemAlert[];
     },
-    refetchInterval: 10000,
+    refetchInterval: wsConnected ? false : 30000,
+    refetchIntervalInBackground: false,
   });
 
   const branchList = Array.isArray(branchComparisons) ? branchComparisons : [];
@@ -756,6 +761,7 @@ function BranchManagerDashboard({
   liveEvents: RealtimeActivityEvent[];
 }) {
   const navigate = useNavigate();
+  const wsConnected = useRealtimeStore((s) => s.status) === "connected";
 
   const { data: overview } = useQuery({
     queryKey: ["analytics-overview", activeBranchId],
@@ -765,7 +771,8 @@ function BranchManagerDashboard({
       });
       return res.data;
     },
-    refetchInterval: 15000,
+    refetchInterval: wsConnected ? false : 30000,
+    refetchIntervalInBackground: false,
   });
 
   return (

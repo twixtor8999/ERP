@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { PaymentCollectionModal } from "@/features/payments/components/PaymentCollectionModal";
 import type { PaymentSummary } from "@/features/payments/types";
 import type { RealtimeActivityEvent } from "@/lib/realtime/useRealtimeStream";
+import { useRealtimeStore } from "@/stores/realtime.store";
 
 interface BusinessOwnerDashboardProps {
   branchId?: string;
@@ -37,6 +38,7 @@ export function BusinessOwnerDashboard({ branchId, liveEvents }: BusinessOwnerDa
   const { activeBranch } = useBranchStore();
 
   const [showCollectModal, setShowCollectModal] = useState<boolean>(false);
+  const wsConnected = useRealtimeStore((s) => s.status) === "connected";
 
   // Fetch Consolidated Payment Summary
   const { data: summary, refetch } = useQuery<PaymentSummary>({
@@ -47,7 +49,8 @@ export function BusinessOwnerDashboard({ branchId, liveEvents }: BusinessOwnerDa
       });
       return res.data;
     },
-    refetchInterval: 15000,
+    refetchInterval: wsConnected ? false : 30000,
+    refetchIntervalInBackground: false,
   });
 
   return (

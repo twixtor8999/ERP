@@ -75,8 +75,9 @@ apiClient.interceptors.response.use(
           originalRequest.headers.Authorization = `Bearer ${newToken}`;
           return apiClient(originalRequest);
         }
+        void import("@/stores/auth.store").then(({ useAuthStore }) => useAuthStore.getState().logout());
       } catch {
-        // Refresh failed, continue with rejection
+        void import("@/stores/auth.store").then(({ useAuthStore }) => useAuthStore.getState().logout());
       }
     }
 

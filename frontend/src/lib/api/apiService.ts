@@ -4,6 +4,8 @@
  */
 
 import { apiClient } from "@/lib/api/client";
+import { tokenStorage } from "@/lib/auth/token-storage";
+import { useAuthStore } from "@/stores/auth.store";
 
 // ─── CUSTOMERS ───────────────────────────────────────────────────────────────
 export interface ApiCustomer {
@@ -462,8 +464,31 @@ export interface ApiSkuJourney {
   }>;
 }
 
+let authSessionEpoch = 0;
 let cachedRealtimeInventory: ApiRealtimeSku[] | null = null;
+let cachedRealtimeInventoryScope: string | null = null;
 let realtimeInventoryInFlight: Promise<ApiRealtimeSku[]> | null = null;
+let lastInventoryWsEventAt = 0;
+
+function getCurrentCacheScope(): string {
+  const u = useAuthStore.getState().user as any;
+  if (!u) return "anon";
+  return `${u.id || ""}:${u.organization_id || ""}:${u.active_branch_id || u.branch_id || "all"}`;
+}
+
+export function clearAllApiCaches(): void {
+  authSessionEpoch += 1;
+  cachedRealtimeInventory = null;
+  cachedRealtimeInventoryScope = null;
+  realtimeInventoryInFlight = null;
+  cachedCrmOrders = null;
+  cachedCrmOrdersScope = null;
+  crmOrdersInFlight = null;
+}
+
+export function markInventoryWsEventNow(): void {
+  lastInventoryWsEventAt = Date.now();
+}
 
 async function retryIdempotentGet<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
   let lastErr: unknown;
@@ -484,11 +509,14 @@ async function retryIdempotentGet<T>(fn: () => Promise<T>, retries = 2): Promise
 }
 
 export function getCachedRealtimeInventory(): ApiRealtimeSku[] | null {
+  if (!tokenStorage.getAccessToken()) return null;
+  if (cachedRealtimeInventoryScope !== getCurrentCacheScope()) return null;
   return cachedRealtimeInventory;
 }
 
 export function invalidateRealtimeInventoryCache(): void {
   cachedRealtimeInventory = null;
+  cachedRealtimeInventoryScope = null;
 }
 
 export function patchRealtimeInventoryCache(
@@ -501,7 +529,8 @@ export function patchRealtimeInventoryCache(
     available_stock?: number;
   }>
 ): boolean {
-  if (!cachedRealtimeInventory || !Array.isArray(items) || items.length === 0) {
+  lastInventoryWsEventAt = Date.now();
+  if (!cachedRealtimeInventory || cachedRealtimeInventoryScope !== getCurrentCacheScope() || !Array.isArray(items) || items.length === 0) {
     return false;
   }
   const byVariant = new Map<string, any>();
@@ -534,11 +563,20 @@ export async function fetchRealtimeInventory(): Promise<ApiRealtimeSku[]> {
   if (realtimeInventoryInFlight) {
     return realtimeInventoryInFlight;
   }
+  const reqEpoch = authSessionEpoch;
+  const reqScope = getCurrentCacheScope();
+  const startedAt = Date.now();
   realtimeInventoryInFlight = retryIdempotentGet(async () => {
     const res = await apiClient.get<ApiRealtimeSku[]>("/api/v1/admin/inventory/realtime");
     const rows = Array.isArray(res.data) ? res.data : [];
-    if (rows.length > 0) {
+    const stillValid =
+      reqEpoch === authSessionEpoch &&
+      reqScope === getCurrentCacheScope() &&
+      Boolean(tokenStorage.getAccessToken()) &&
+      startedAt >= lastInventoryWsEventAt;
+    if (rows.length > 0 && stillValid) {
       cachedRealtimeInventory = rows;
+      cachedRealtimeInventoryScope = reqScope;
     }
     return rows;
   }).finally(() => {
@@ -631,24 +669,44 @@ export interface ApiCrmOrder {
 }
 
 let cachedCrmOrders: ApiCrmOrder[] | null = null;
+let cachedCrmOrdersScope: string | null = null;
 let crmOrdersInFlight: Promise<ApiCrmOrder[]> | null = null;
+let lastOrdersWsEventAt = 0;
+
+export function markOrdersWsEventNow(): void {
+  lastOrdersWsEventAt = Date.now();
+}
 
 export function getCachedCrmOrders(): ApiCrmOrder[] | null {
+  if (!tokenStorage.getAccessToken()) return null;
+  if (cachedCrmOrdersScope !== getCurrentCacheScope()) return null;
   return cachedCrmOrders;
 }
 
 export function invalidateCrmOrdersCache(): void {
   cachedCrmOrders = null;
+  cachedCrmOrdersScope = null;
 }
 
 export async function fetchCrmOrders(limit = 250): Promise<ApiCrmOrder[]> {
   if (crmOrdersInFlight) {
     return crmOrdersInFlight;
   }
+  const reqEpoch = authSessionEpoch;
+  const reqScope = getCurrentCacheScope();
+  const startedAt = Date.now();
   crmOrdersInFlight = retryIdempotentGet(async () => {
     const res = await apiClient.get<ApiCrmOrder[]>(`/api/v1/admin/crm/orders?limit=${limit}`);
     const rows = Array.isArray(res.data) ? res.data : [];
-    cachedCrmOrders = rows;
+    if (
+      reqEpoch === authSessionEpoch &&
+      reqScope === getCurrentCacheScope() &&
+      Boolean(tokenStorage.getAccessToken()) &&
+      startedAt >= lastOrdersWsEventAt
+    ) {
+      cachedCrmOrders = rows;
+      cachedCrmOrdersScope = reqScope;
+    }
     return rows;
   }).finally(() => {
     crmOrdersInFlight = null;

@@ -12,6 +12,10 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 1000,
+    modulePreload: {
+      resolveDependencies: (_filename, deps) =>
+        deps.filter((dep) => !dep.includes('data-seed') && !dep.includes('realCustomers') && !dep.includes('realProducts')),
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {

@@ -1,30 +1,39 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useAuthStore } from "@/stores/auth.store";
+import { useRealtimeStore } from "@/stores/realtime.store";
 import { useRealtimeStream } from "@/lib/realtime/useRealtimeStream";
+import { queryClient } from "@/app/query-client";
 import {
   fetchCrmOrders,
   fetchRealtimeInventory,
   invalidateCrmOrdersCache,
   invalidateRealtimeInventoryCache,
+  markInventoryWsEventNow,
+  markOrdersWsEventNow,
   patchRealtimeInventoryCache,
 } from "@/lib/api/apiService";
 
 /**
- * Global background WebSocket synchronizer for Inventory and Orders.
- * Keeps cached inventory & order queues fresh across all screens and notifies mounted views immediately.
+ * Global background WebSocket synchronizer for Inventory, Orders, and Dashboard analytics.
+ * Single shared WebSocket connection per authenticated AppLayout session.
  */
 export function useGlobalInventorySync() {
   const user = useAuthStore((s) => s.user);
   const branchId = (user as any)?.active_branch_id || (user as any)?.branch_id || null;
   const lastInvBroadcastAtRef = useRef<number>(0);
   const lastOrdBroadcastAtRef = useRef<number>(0);
+  const pushEvent = useRealtimeStore((s) => s.pushEvent);
+  const setStatus = useRealtimeStore((s) => s.setStatus);
 
-  useRealtimeStream({
+  const { status } = useRealtimeStream({
     branchId,
     enabled: Boolean(user),
     onReconnect: () => {
       invalidateRealtimeInventoryCache();
       invalidateCrmOrdersCache();
+      void queryClient.invalidateQueries({ queryKey: ["analytics-overview"] });
+      void queryClient.invalidateQueries({ queryKey: ["analytics-branch-comparison"] });
+      void queryClient.invalidateQueries({ queryKey: ["payments-summary"] });
       void fetchRealtimeInventory()
         .then(() => {
           window.dispatchEvent(new CustomEvent("inventory_updated", { detail: { reconnected: true } }));
@@ -37,8 +46,10 @@ export function useGlobalInventorySync() {
         .catch(() => {});
     },
     onEvent: (ev) => {
+      pushEvent(ev);
       const t = (ev.type || ev.event_type || "").toUpperCase();
       const isOrderEvent = t.includes("ORDER");
+      const isPaymentEvent = t.includes("PAYMENT") || t.includes("POS_SALE") || isOrderEvent;
       const isInventoryEvent =
         t.includes("INVENTORY") ||
         t.includes("POS_SALE") ||
@@ -46,6 +57,7 @@ export function useGlobalInventorySync() {
         isOrderEvent;
 
       if (isInventoryEvent) {
+        markInventoryWsEventNow();
         const items = ev.data?.items || ev.metadata?.items;
         const patched = Array.isArray(items) && items.length > 0 ? patchRealtimeInventoryCache(items) : false;
         if (!patched) {
@@ -59,6 +71,7 @@ export function useGlobalInventorySync() {
       }
 
       if (isOrderEvent) {
+        markOrdersWsEventNow();
         invalidateCrmOrdersCache();
         const now = Date.now();
         if (now - lastOrdBroadcastAtRef.current >= 150) {
@@ -69,6 +82,17 @@ export function useGlobalInventorySync() {
           void fetchCrmOrders(250).catch(() => {});
         }
       }
+
+      if (isPaymentEvent || isInventoryEvent) {
+        void queryClient.invalidateQueries({ queryKey: ["analytics-overview"] });
+        void queryClient.invalidateQueries({ queryKey: ["analytics-branch-comparison"] });
+        void queryClient.invalidateQueries({ queryKey: ["payments-summary"] });
+        void queryClient.invalidateQueries({ queryKey: ["notifications-alerts"] });
+      }
     },
   });
+
+  useEffect(() => {
+    setStatus(status);
+  }, [status, setStatus]);
 }

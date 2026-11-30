@@ -2,13 +2,14 @@
 
 import asyncio
 from collections.abc import Callable
+import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import WebSocket
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.realtime_models import RealtimeEventRecord
@@ -42,6 +43,7 @@ class ConnectionManager:
         self._org_versions: dict[str, int] = {}
         self._delivered_event_ids: set[str] = set()
         self._last_relayed_seq: int | None = None
+        self._last_prune_at: float = 0.0
         self._relay_task: asyncio.Task[None] | None = None
         self._session_factory = session_factory
         self._max_history = 300
@@ -85,6 +87,48 @@ class ConnectionManager:
             if db is not None:
                 db.rollback()
             return None
+        finally:
+            if db is not None:
+                db.close()
+
+    def _invalidate_worker_caches_for_event(self, evt: RealtimeEvent) -> None:
+        """Invalidate worker-local TTL caches scoped to evt.organization_id when another worker mutates data."""
+        t = (evt.event_type or "").upper()
+        try:
+            from app.modules.inventory.service import (
+                invalidate_crm_orders_cache,
+                invalidate_inventory_caches,
+            )
+
+            if "ORDER" in t:
+                invalidate_crm_orders_cache(evt.organization_id)
+                invalidate_inventory_caches(evt.organization_id)
+            elif "INVENTORY" in t or "POS_SALE" in t or "STOCK_TRANSFER" in t:
+                invalidate_inventory_caches(evt.organization_id)
+        except Exception:
+            pass
+
+    def prune_old_events_sync(self, retention_hours: int = 48, batch_size: int = 500) -> int:
+        """Delete bounded batch of realtime_events older than retention_hours using indexed created_at."""
+        cutoff = datetime.now(UTC) - timedelta(hours=retention_hours)
+        db: Session | None = None
+        try:
+            db = self._open_session()
+            seqs = db.scalars(
+                select(RealtimeEventRecord.seq)
+                .where(RealtimeEventRecord.created_at < cutoff)
+                .order_by(RealtimeEventRecord.seq.asc())
+                .limit(batch_size)
+            ).all()
+            if not seqs:
+                return 0
+            db.execute(delete(RealtimeEventRecord).where(RealtimeEventRecord.seq.in_(list(seqs))))
+            db.commit()
+            return len(seqs)
+        except Exception:
+            if db is not None:
+                db.rollback()
+            return 0
         finally:
             if db is not None:
                 db.close()
@@ -157,6 +201,7 @@ class ConnectionManager:
             if evt.event_id in self._delivered_event_ids:
                 continue
             self._mark_delivered(evt.event_id)
+            self._invalidate_worker_caches_for_event(evt)
             await self._deliver_to_local_sockets(evt)
             relayed += 1
         return relayed
@@ -170,6 +215,10 @@ class ConnectionManager:
             while True:
                 try:
                     await self.relay_once()
+                    now_m = time.monotonic()
+                    if now_m - self._last_prune_at >= 3600.0:
+                        self._last_prune_at = now_m
+                        await asyncio.to_thread(self.prune_old_events_sync, 48, 500)
                 except asyncio.CancelledError:
                     break
                 except Exception:
