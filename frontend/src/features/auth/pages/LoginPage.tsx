@@ -67,6 +67,7 @@ export function LoginPage() {
   useEffect(() => {
     // Non-blocking ping to eliminate cold-start delay when user hits "Sign In"
     apiClient.get("/health").catch(() => {});
+    apiClient.get("/health/database").catch(() => {});
   }, []);
 
   // Note: We intentionally do NOT auto-redirect on page load so the login screen

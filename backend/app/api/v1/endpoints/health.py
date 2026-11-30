@@ -21,10 +21,16 @@ _process_start_time = time.time()
 @router.get(
     "",
     summary="Application Health Probe",
-    description="Returns high-level application status, version, and uptime.",
+    description="Returns high-level application status, version, and uptime while keeping database connection warm.",
 )
-async def check_app_health() -> dict[str, Any]:
+async def check_app_health(db: Session = Depends(get_db)) -> dict[str, Any]:
     uptime = int(time.time() - _process_start_time)
+    # Low-overhead ping to ensure connection pool fairy is active and ready
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        pass
+
     return {
         "status": "ok",
         "version": "0.1.0",
