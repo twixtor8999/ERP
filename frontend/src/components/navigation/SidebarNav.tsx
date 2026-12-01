@@ -93,7 +93,15 @@ export function SidebarNav({ onItemClick, searchQuery = "", isCollapsed = false 
     normalizedRole.includes("auditor") ||
     user?.dashboardRoute === "/dashboard/auditor";
 
-  const roleAllowedItems = isCaRole
+  const userPerms = user?.permissions || [];
+  const hasWildcard = userPerms.includes("*");
+  const screenPerms = userPerms.filter((p) => p.startsWith("screen:"));
+
+  const roleAllowedItems = hasWildcard
+    ? navigationItems
+    : screenPerms.length > 0
+    ? navigationItems.filter((item) => screenPerms.includes(`screen:${item.href}`))
+    : isCaRole
     ? navigationItems.filter((item) => item.href === "/ca-reports" || item.href === "/accounts")
     : navigationItems;
 

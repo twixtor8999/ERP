@@ -130,6 +130,13 @@ function CrmRouteResolver() {
 
 function RoleBasedHomeRedirect() {
   const { user } = useAuthStore();
+  const perms = user?.permissions || [];
+  if (!perms.includes("*")) {
+    const firstScreen = perms.find((p) => p.startsWith("screen:"));
+    if (firstScreen) {
+      return <Navigate to={firstScreen.replace("screen:", "")} replace />;
+    }
+  }
   const role = user?.role?.toLowerCase().replace(/[-\s]/g, "_") || "";
   if (role.includes("cashier") || role.includes("pos")) {
     return <Navigate to="/pos" replace />;

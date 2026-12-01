@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import urllib.parse
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -81,6 +82,8 @@ from app.models import (
 )
 from app.modules.payments.models import PaymentAllocation, PaymentMethod, PaymentTransaction
 from app.modules.payments.service import _generate_tx_number, _get_or_create_payment_method
+from app.modules.permissions.models import Permission
+from app.modules.users.context_service import ContextService
 
 def require_staff_user(current_user: AuthContext = Depends(get_current_user)) -> AuthContext:
     """Block customer/external tokens from accessing any /admin/* endpoint."""
@@ -1506,15 +1509,55 @@ def list_admin_roles(
         .order_by(Role.name)
     ).all()
 
+    role_ids = [r.id for r in roles]
+    screen_perms_by_role: dict[str, list[str]] = {}
+    users_by_role: dict[str, list[dict[str, Any]]] = {}
+    if role_ids:
+        rows = db.execute(
+            select(RolePermission.role_id, Permission.code)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(RolePermission.role_id.in_(role_ids), Permission.code.like("screen:%"))
+        ).all()
+        for rid, pcode in rows:
+            screen_perms_by_role.setdefault(rid, []).append(pcode)
+
+        assign_rows = db.execute(
+            select(
+                UserRoleAssignment.role_id,
+                User.id,
+                User.full_name,
+                User.phone,
+                User.email,
+                User.is_active,
+            )
+            .join(User, User.id == UserRoleAssignment.user_id)
+            .where(
+                UserRoleAssignment.role_id.in_(role_ids),
+                UserRoleAssignment.organization_id == current_user.organization_id,
+                UserRoleAssignment.is_active.is_(True),
+                UserRoleAssignment.status == "ACTIVE",
+            )
+            .order_by(User.full_name)
+        ).all()
+        seen_per_role: dict[str, set[str]] = {}
+        for rid, uid, fname, uphone, uemail, uactive in assign_rows:
+            seen = seen_per_role.setdefault(rid, set())
+            if uid in seen:
+                continue
+            seen.add(uid)
+            users_by_role.setdefault(rid, []).append({
+                "id": uid,
+                "full_name": fname or uemail or uphone or "Staff",
+                "phone": uphone,
+                "email": uemail,
+                "is_active": bool(uactive),
+            })
+
     # Preload user counts and permission counts
     res = []
     for r in roles:
-        user_count = db.scalar(
-            select(func.count(UserRoleAssignment.id)).where(
-                UserRoleAssignment.role_id == r.id,
-                UserRoleAssignment.is_active.is_(True),
-            )
-        ) or 0
+        assigned_users = users_by_role.get(r.id, [])
+        user_count = len(assigned_users)
         perm_count = db.scalar(
             select(func.count(RolePermission.id)).where(RolePermission.role_id == r.id)
         ) or 0
@@ -1526,9 +1569,143 @@ def list_admin_roles(
             "description": r.description or "Operational enterprise role",
             "is_system": r.is_system,
             "user_count": user_count,
+            "assigned_users": assigned_users,
             "permission_count": perm_count,
+            "screen_permissions": sorted(screen_perms_by_role.get(r.id, [])),
         })
     return res
+
+
+class CreateRolePayload(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    screen_permissions: list[str] = Field(default_factory=list)
+
+
+class UpdateRoleScreensPayload(BaseModel):
+    screen_permissions: list[str] = Field(default_factory=list)
+
+
+def _sync_role_screen_permissions(db: Session, role_id: str, screen_codes: list[str]) -> list[str]:
+    """Replace all `screen:*` permissions for a role while preserving operational API permissions."""
+    cleaned = sorted({c.strip() for c in screen_codes if isinstance(c, str) and c.strip().startswith("screen:")})
+
+    # Remove existing screen:* associations for this role
+    existing_screen_rows = db.scalars(
+        select(RolePermission)
+        .join(Permission, Permission.id == RolePermission.permission_id)
+        .where(RolePermission.role_id == role_id, Permission.code.like("screen:%"))
+    ).all()
+    for rp in existing_screen_rows:
+        db.delete(rp)
+    db.flush()
+
+    if cleaned:
+        existing_perms = {
+            p.code: p
+            for p in db.scalars(select(Permission).where(Permission.code.in_(cleaned))).all()
+        }
+        for code in cleaned:
+            perm = existing_perms.get(code)
+            if not perm:
+                perm = Permission(
+                    id=str(uuid.uuid4()),
+                    code=code,
+                    name=f"Screen Access: {code.replace('screen:', '')}",
+                    description=f"Grants sidebar and route visibility for {code.replace('screen:', '')}",
+                    module="screen",
+                )
+                db.add(perm)
+                db.flush()
+                existing_perms[code] = perm
+            db.add(
+                RolePermission(
+                    id=str(uuid.uuid4()),
+                    role_id=role_id,
+                    permission_id=perm.id,
+                )
+            )
+    ContextService._role_perms_cache.pop(role_id, None)
+    return cleaned
+
+
+@router.post("/roles", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def create_admin_role(
+    payload: CreateRolePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    clean_name = payload.name.strip()
+    slug = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_")
+    if not slug:
+        raise HTTPException(status_code=400, detail="Invalid role name")
+
+    existing = db.scalar(
+        select(Role).where(
+            Role.slug == slug,
+            (Role.organization_id == current_user.organization_id) | (Role.organization_id.is_(None)),
+        )
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Role '{clean_name}' already exists")
+
+    role = Role(
+        id=str(uuid.uuid4()),
+        organization_id=current_user.organization_id,
+        name=clean_name,
+        slug=slug,
+        description=(payload.description or f"Custom operational role for {clean_name}").strip(),
+        is_system=False,
+    )
+    db.add(role)
+    db.flush()
+
+    # Grant baseline staff API read permissions + selected screen permissions
+    baseline_codes = ["orders.order.view", "inventory.stock.view", "customers.customer.view"]
+    baseline_perms = db.scalars(select(Permission).where(Permission.code.in_(baseline_codes))).all()
+    for p in baseline_perms:
+        db.add(RolePermission(id=str(uuid.uuid4()), role_id=role.id, permission_id=p.id))
+
+    synced_screens = _sync_role_screen_permissions(db, role.id, payload.screen_permissions)
+    db.commit()
+
+    return {
+        "id": role.id,
+        "name": role.name,
+        "slug": role.slug,
+        "description": role.description,
+        "is_system": role.is_system,
+        "user_count": 0,
+        "permission_count": len(baseline_perms) + len(synced_screens),
+        "screen_permissions": synced_screens,
+    }
+
+
+@router.put("/roles/{role_id}/screens", dependencies=[Depends(require_admin_user)])
+def update_role_screens(
+    role_id: str,
+    payload: UpdateRoleScreensPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    role = db.scalar(
+        select(Role).where(
+            Role.id == role_id,
+            (Role.organization_id == current_user.organization_id) | (Role.organization_id.is_(None)),
+        )
+    )
+    if not role:
+        raise HTTPException(status_code=404, detail="Role not found")
+    if role.slug in ("super_admin", "business_owner"):
+        raise HTTPException(status_code=400, detail="Super Admin and Business Owner always have full access to all screens")
+
+    synced_screens = _sync_role_screen_permissions(db, role.id, payload.screen_permissions)
+    db.commit()
+    return {
+        "id": role.id,
+        "slug": role.slug,
+        "screen_permissions": synced_screens,
+    }
 
 
 
