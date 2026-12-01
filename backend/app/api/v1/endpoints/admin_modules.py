@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+import time
 import urllib.parse
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -1498,19 +1499,36 @@ def create_admin_branch(
 # ---------------------------------------------------------------------------
 
 
+_ROLES_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_ROLES_CACHE_TTL_SECONDS = 30.0
+
+
+def _invalidate_roles_cache(org_id: str | None = None) -> None:
+    if org_id:
+        _ROLES_CACHE.pop(org_id, None)
+    else:
+        _ROLES_CACHE.clear()
+
+
 @router.get("/roles", dependencies=[Depends(require_admin_user)])
 def list_admin_roles(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    org_id = current_user.organization_id
+    cached = _ROLES_CACHE.get(org_id)
+    if cached and (time.monotonic() - cached[0]) < _ROLES_CACHE_TTL_SECONDS:
+        return cached[1]
+
     roles = db.scalars(
         select(Role)
-        .where((Role.organization_id == current_user.organization_id) | (Role.organization_id.is_(None)))
+        .where((Role.organization_id == org_id) | (Role.organization_id.is_(None)))
         .order_by(Role.name)
     ).all()
 
     role_ids = [r.id for r in roles]
     screen_perms_by_role: dict[str, list[str]] = {}
+    perm_counts_by_role: dict[str, int] = {}
     users_by_role: dict[str, list[dict[str, Any]]] = {}
     if role_ids:
         rows = db.execute(
@@ -1520,6 +1538,14 @@ def list_admin_roles(
         ).all()
         for rid, pcode in rows:
             screen_perms_by_role.setdefault(rid, []).append(pcode)
+
+        # Batch permission counts in ONE GROUP BY query (eliminates N+1 loop)
+        for rid, cnt in db.execute(
+            select(RolePermission.role_id, func.count(RolePermission.id))
+            .where(RolePermission.role_id.in_(role_ids))
+            .group_by(RolePermission.role_id)
+        ).all():
+            perm_counts_by_role[rid] = int(cnt or 0)
 
         assign_rows = db.execute(
             select(
@@ -1533,7 +1559,7 @@ def list_admin_roles(
             .join(User, User.id == UserRoleAssignment.user_id)
             .where(
                 UserRoleAssignment.role_id.in_(role_ids),
-                UserRoleAssignment.organization_id == current_user.organization_id,
+                UserRoleAssignment.organization_id == org_id,
                 UserRoleAssignment.is_active.is_(True),
                 UserRoleAssignment.status == "ACTIVE",
             )
@@ -1553,26 +1579,21 @@ def list_admin_roles(
                 "is_active": bool(uactive),
             })
 
-    # Preload user counts and permission counts
     res = []
     for r in roles:
         assigned_users = users_by_role.get(r.id, [])
-        user_count = len(assigned_users)
-        perm_count = db.scalar(
-            select(func.count(RolePermission.id)).where(RolePermission.role_id == r.id)
-        ) or 0
-
         res.append({
             "id": r.id,
             "name": r.name,
             "slug": r.slug,
             "description": r.description or "Operational enterprise role",
             "is_system": r.is_system,
-            "user_count": user_count,
+            "user_count": len(assigned_users),
             "assigned_users": assigned_users,
-            "permission_count": perm_count,
+            "permission_count": perm_counts_by_role.get(r.id, 0),
             "screen_permissions": sorted(screen_perms_by_role.get(r.id, [])),
         })
+    _ROLES_CACHE[org_id] = (time.monotonic(), res)
     return res
 
 
@@ -1668,6 +1689,7 @@ def create_admin_role(
 
     synced_screens = _sync_role_screen_permissions(db, role.id, payload.screen_permissions)
     db.commit()
+    _invalidate_roles_cache(current_user.organization_id)
 
     return {
         "id": role.id,
@@ -1701,6 +1723,7 @@ def update_role_screens(
 
     synced_screens = _sync_role_screen_permissions(db, role.id, payload.screen_permissions)
     db.commit()
+    _invalidate_roles_cache(current_user.organization_id)
     return {
         "id": role.id,
         "slug": role.slug,

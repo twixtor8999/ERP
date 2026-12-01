@@ -25,3 +25,20 @@ export const ASSIGNABLE_SCREENS = navigationItems.map((item) => ({
   title: item.title,
   href: item.href,
 }));
+
+let _rolesMemCache: { orgId: string; roles: RoleItem[]; ts: number } | null = null;
+
+export function getCachedRoles(orgId: string): RoleItem[] | null {
+  if (_rolesMemCache && _rolesMemCache.orgId === orgId) {
+    return _rolesMemCache.roles;
+  }
+  return null;
+}
+
+export function setCachedRoles(orgId: string, roles: RoleItem[]): void {
+  _rolesMemCache = { orgId, roles, ts: Date.now() };
+}
+
+export function clearCachedRoles(): void {
+  _rolesMemCache = null;
+}

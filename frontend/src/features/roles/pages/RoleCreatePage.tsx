@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, Loader2, ShieldPlus } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
-import { ASSIGNABLE_SCREENS } from "../constants";
+import { ASSIGNABLE_SCREENS, clearCachedRoles } from "../constants";
 import { toast } from "sonner";
 
 export function RoleCreatePage() {
@@ -36,6 +36,7 @@ export function RoleCreatePage() {
         description: description.trim() || undefined,
         screen_permissions: selectedScreens,
       });
+      clearCachedRoles();
       toast.success(`Role "${res.data.name}" created`, {
         description: "You can now assign this role to users in User Management.",
       });

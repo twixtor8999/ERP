@@ -2,21 +2,27 @@ import { useState, useEffect, useMemo } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Check, CheckSquare, Loader2 } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
-import { ASSIGNABLE_SCREENS, type RoleItem } from "../constants";
+import { useAuthStore } from "@/stores/auth.store";
+import { ASSIGNABLE_SCREENS, clearCachedRoles, getCachedRoles, type RoleItem } from "../constants";
 import { toast } from "sonner";
 
 export function RoleScreenAccessPage() {
   const navigate = useNavigate();
   const { roleId } = useParams<{ roleId: string }>();
+  const orgId = useAuthStore((s) => s.user?.organizationId || "");
 
-  const [role, setRole] = useState<RoleItem | null>(null);
-  const [selectedScreens, setSelectedScreens] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedFound = getCachedRoles(orgId)?.find((r) => r.id === roleId) || null;
+  const [role, setRole] = useState<RoleItem | null>(cachedFound);
+  const [selectedScreens, setSelectedScreens] = useState<string[]>(
+    cachedFound?.screen_permissions ? [...cachedFound.screen_permissions] : []
+  );
+  const [loading, setLoading] = useState(!cachedFound);
   const [saving, setSaving] = useState(false);
 
   const allCodes = useMemo(() => ASSIGNABLE_SCREENS.map((s) => s.code), []);
 
   useEffect(() => {
+    if (cachedFound) return;
     async function loadRole() {
       try {
         setLoading(true);
@@ -53,6 +59,7 @@ export function RoleScreenAccessPage() {
       await apiClient.put(`/api/v1/admin/roles/${role.id}/screens`, {
         screen_permissions: selectedScreens,
       });
+      clearCachedRoles();
       toast.success(`Updated screen permissions for ${role.name}`);
       navigate("/roles");
     } catch (err: any) {

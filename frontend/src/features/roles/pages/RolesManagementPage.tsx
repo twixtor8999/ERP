@@ -1,35 +1,49 @@
-import { useState, useEffect } from "react";
+import { Suspense, lazy, useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
-import { RollManagementPage } from "@/features/rolls";
-import type { RoleItem } from "../constants";
+import { useAuthStore } from "@/stores/auth.store";
+import { getCachedRoles, setCachedRoles, type RoleItem } from "../constants";
 import { toast } from "sonner";
+
+const LazyRollManagementPage = lazy(() =>
+  import("@/features/rolls").then((m) => ({ default: m.RollManagementPage }))
+);
 
 export function RolesManagementPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") === "rolls" ? "rolls" : "roles";
+  const orgId = useAuthStore((s) => s.user?.organizationId || "");
 
-  const [roles, setRoles] = useState<RoleItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedRoles(orgId);
+  const [roles, setRoles] = useState<RoleItem[]>(initialCached || []);
+  const [loading, setLoading] = useState(!initialCached);
 
   useEffect(() => {
     if (activeTab !== "roles") return;
+    let cancelled = false;
     async function loadRoles() {
+      const hasCached = Boolean(getCachedRoles(orgId));
       try {
-        setLoading(true);
+        if (!hasCached) setLoading(true);
         const res = await apiClient.get("/api/v1/admin/roles");
-        setRoles(Array.isArray(res.data) ? res.data : []);
+        if (cancelled) return;
+        const list: RoleItem[] = Array.isArray(res.data) ? res.data : [];
+        setRoles(list);
+        setCachedRoles(orgId, list);
       } catch {
-        toast.error("Failed to load roles");
+        if (!cancelled && !hasCached) toast.error("Failed to load roles");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     loadRoles();
-  }, [activeTab]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, orgId]);
 
   return (
     <div className="space-y-6">
@@ -75,7 +89,16 @@ export function RolesManagementPage() {
       </div>
 
       {activeTab === "rolls" ? (
-        <RollManagementPage />
+        <Suspense
+          fallback={
+            <div className="p-12 text-center text-slate-400 flex flex-col items-center">
+              <Loader2 className="w-6 h-6 animate-spin mb-2" />
+              <span className="text-xs">Loading Packing & Billing Rolls...</span>
+            </div>
+          }
+        >
+          <LazyRollManagementPage />
+        </Suspense>
       ) : (
         <>
           <div>
