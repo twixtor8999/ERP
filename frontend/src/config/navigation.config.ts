@@ -204,7 +204,6 @@ export const navigationItems: NavItem[] = [
   { title: "Custom Invoice", href: "/custom-invoice" },
   { title: "Deleted Records", href: "/deleted-records" },
   { title: "HSN & GST", href: "/hsn-gst" },
-  { title: "Roll Management", href: "/roll-management" },
   { title: "Role Management", href: "/roles" },
 ];
 

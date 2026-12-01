@@ -397,6 +397,18 @@ export const router = createBrowserRouter([
         element: lazyPage(() => import("@/features/roles/pages/RolesManagementPage"), "RolesManagementPage"),
       },
       {
+        path: "roles/new",
+        element: lazyPage(() => import("@/features/roles/pages/RoleCreatePage"), "RoleCreatePage"),
+      },
+      {
+        path: "roles/:roleId/screens",
+        element: lazyPage(() => import("@/features/roles/pages/RoleScreenAccessPage"), "RoleScreenAccessPage"),
+      },
+      {
+        path: "roles/reset-password/:userId",
+        element: lazyPage(() => import("@/features/roles/pages/RoleResetPasswordPage"), "RoleResetPasswordPage"),
+      },
+      {
         path: "plans-billing",
         element: lazyPage(() => import("@/features/plans/pages/SubscriptionPlansPage"), "SubscriptionPlansPage"),
       },
@@ -458,11 +470,11 @@ export const router = createBrowserRouter([
       },
       {
         path: "roll-management",
-        element: lazyPage(() => import("@/features/rolls"), "RollManagementPage"),
+        element: <Navigate to="/roles?tab=rolls" replace />,
       },
       {
         path: "rolls",
-        element: <Navigate to="/roll-management" replace />,
+        element: <Navigate to="/roles?tab=rolls" replace />,
       },
       {
         path: "super-stock-audit",
