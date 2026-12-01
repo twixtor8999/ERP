@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,6 +20,7 @@ import { openPackingSlipWindow, SAMPLE_PREVIEW_PACKING_ORDER, PackingSlipOrderDa
 import { getAllMergedPnlOrders } from '@/features/pnl/data/pnlEngine';
 import { getStoredCustomers } from '@/features/customers/data/mockCustomers';
 import { getStoredSkuProducts } from '@/features/products/data/mockProducts';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 // Sample order matching PDF 1 (INV-469 / ORD-1489)
@@ -83,6 +84,29 @@ export function CustomInvoiceTemplatePage() {
   const navigate = useNavigate();
   const [config, setConfig] = useState<InvoiceTemplateConfig>(() => getInvoiceTemplateConfig());
   const [activeTab, setActiveTab] = useState<'invoice' | 'packing'>('invoice');
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get('/api/v1/admin/organization')
+      .then((res) => {
+        if (cancelled || !res.data) return;
+        const org = res.data;
+        const nextPartial: Partial<InvoiceTemplateConfig> = {};
+        if (org.name) nextPartial.companyName = String(org.name);
+        if (org.address) nextPartial.address = String(org.address);
+        if (org.gstin) nextPartial.gstin = String(org.gstin);
+        if (org.phone) nextPartial.phone = String(org.phone);
+        if (Object.keys(nextPartial).length > 0) {
+          const merged = saveInvoiceTemplateConfig(nextPartial);
+          setConfig(merged);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Load real wholesale orders (live pipeline + backup master orders)
   const [pipelineOrders] = useState<any[]>(() => {
@@ -201,10 +225,20 @@ export function CustomInvoiceTemplatePage() {
       }
     : SAMPLE_PREVIEW_PACKING_ORDER;
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     saveInvoiceTemplateConfig(config);
-    toast.success('Invoice & packing templates configuration saved successfully!');
+    try {
+      await apiClient.patch('/api/v1/admin/organization', {
+        name: config.companyName,
+        address: config.address,
+        gstin: config.gstin,
+        phone: config.phone,
+      });
+      toast.success('Invoice & packing templates saved to PostgreSQL!');
+    } catch {
+      toast.success('Invoice & packing templates configuration saved locally!');
+    }
   };
 
   const handleTestPrint = () => {

@@ -18,8 +18,25 @@ import {
   getStoredAchievedTargets,
 } from '../data/mockIncentives';
 import { toast } from 'sonner';
+import { apiClient } from '@/lib/api/client';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { fetchEmployees } from '@/lib/api/apiService';
+
+const BASIS_TO_TYPE: Record<string, Props['type']> = {
+  GROSS_SALES: 'sale',
+  CUSTOMER_COUNT: 'cust',
+  NEW_CUSTOMER_COUNT: 'newc',
+  VILLAGE_COUNT: 'vill',
+  ORDER_COUNT: 'ord',
+};
+
+const TYPE_TO_BASIS: Record<Props['type'], string> = {
+  sale: 'GROSS_SALES',
+  cust: 'CUSTOMER_COUNT',
+  newc: 'NEW_CUSTOMER_COUNT',
+  vill: 'VILLAGE_COUNT',
+  ord: 'ORDER_COUNT',
+};
 
 interface Props {
   type: 'sale' | 'cust' | 'newc' | 'vill' | 'ord';
@@ -54,6 +71,45 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
         }
       })
       .catch(() => {});
+
+    apiClient
+      .get('/api/v1/admin/incentives')
+      .then((res) => {
+        if (cancelled || !Array.isArray(res.data)) return;
+        const mapped: SchemeTarget[] = [];
+        res.data.forEach((s: any, idx: number) => {
+          const t = BASIS_TO_TYPE[String(s.calculation_basis || '').toUpperCase()];
+          if (!t) return;
+          const isPct = String(s.scheme_type || '').toUpperCase() === 'SLAB_PERCENTAGE';
+          const rewardStr = String(s.reward || '');
+          const pctMatch = rewardStr.match(/([\d.]+)%/);
+          const pctVal = pctMatch && pctMatch[1] ? Number(pctMatch[1]) : 0;
+          mapped.push({
+            id: idx + 900000,
+            type: t,
+            name: String(s.name || 'Scheme'),
+            f: String(s.start_date || getIstDateString()).slice(0, 10),
+            t: String(s.end_date || getIstDateString()).slice(0, 10),
+            daily: false,
+            emp: 'All CRM staff',
+            target: Number(s.min_target) || 0,
+            rt: isPct && pctVal > 0 ? 'pct' : 'fixed',
+            rv: isPct && pctVal > 0 ? pctVal : Number(s.fixed_bonus) || 0,
+            st: s.is_active === false ? 'stopped' : 'active',
+          });
+        });
+        if (mapped.length > 0) {
+          setAllTargets((prev) => {
+            const byName = new Map(prev.map((x) => [`${x.type}:${x.name.toLowerCase()}`, x]));
+            for (const m of mapped) {
+              byName.set(`${m.type}:${m.name.toLowerCase()}`, m);
+            }
+            return Array.from(byName.values());
+          });
+        }
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
@@ -139,7 +195,7 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
     setShowFormModal(true);
   };
 
-  const handleSaveForm = (e: React.FormEvent) => {
+  const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) {
       toast.error('Enter scheme name');
@@ -193,7 +249,22 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
       const updated = [...allTargets, newTarget];
       setAllTargets(updated);
       saveStoredSchemeTargets(updated);
-      toast.success(`Created scheme ${newTarget.name}`);
+      try {
+        await apiClient.post('/api/v1/admin/incentives', {
+          name: newTarget.name,
+          scheme_type: formRt === 'pct' ? 'SLAB_PERCENTAGE' : 'FIXED_BONUS',
+          calculation_basis: TYPE_TO_BASIS[type],
+          start_date: formF,
+          end_date: formT || null,
+          min_target: tgt,
+          fixed_bonus: formRt === 'fixed' ? rVal : 0,
+          incentive_percentage: formRt === 'pct' ? rVal : 0,
+          is_active: formSt === 'active',
+        });
+        toast.success(`Created scheme ${newTarget.name} (saved to PostgreSQL)`);
+      } catch {
+        toast.success(`Created scheme ${newTarget.name}`);
+      }
     }
 
     setShowFormModal(false);

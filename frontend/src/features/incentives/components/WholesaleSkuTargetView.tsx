@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -10,6 +10,7 @@ import {
   getStoredSkuTargets,
   saveStoredSkuTargets,
 } from '../data/mockIncentives';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 import { getIstDateString } from '@/lib/utilities/istTime';
 
@@ -26,6 +27,64 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
   const today = getIstDateString();
   const [fromDate, setFromDate] = useState(() => today);
   const [toDate, setToDate] = useState(() => today);
+
+  // Load live SKUs & persisted SKU incentives from PostgreSQL
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [prodRes, incRes] = await Promise.allSettled([
+          apiClient.get('/api/v1/admin/products'),
+          apiClient.get('/api/v1/admin/incentives'),
+        ]);
+        if (cancelled) return;
+
+        const incByName = new Map<string, any>();
+        if (incRes.status === 'fulfilled' && Array.isArray(incRes.value.data)) {
+          for (const sc of incRes.value.data) {
+            if (String(sc.calculation_basis || '').toUpperCase() === 'SKU_UNIT') {
+              incByName.set(String(sc.name || '').trim().toLowerCase(), sc);
+            }
+          }
+        }
+
+        if (prodRes.status === 'fulfilled') {
+          const rawProds = Array.isArray(prodRes.value.data)
+            ? prodRes.value.data
+            : prodRes.value.data?.items || [];
+          if (Array.isArray(rawProds) && rawProds.length > 0) {
+            setSkuTargets((prev) => {
+              const prevByName = new Map(prev.map((p) => [p.skuName.trim().toLowerCase(), p]));
+              return rawProds.map((p: any, idx: number) => {
+                const name = String(p.name || p.skuName || 'SKU');
+                const key = name.trim().toLowerCase();
+                const dbInc = incByName.get(key);
+                const old = prevByName.get(key);
+                return {
+                  id: old?.id || idx + 1,
+                  skuName: name,
+                  category: String(p.category || p.category_name || 'General FMCG'),
+                  price: Number(p.price ?? p.selling_price ?? 0),
+                  inc: dbInc ? Number(dbInc.fixed_bonus) || 0 : old?.inc || 0,
+                  incMin: dbInc ? Number(dbInc.min_target) || 1 : old?.incMin || 1,
+                  incF: dbInc?.start_date ? String(dbInc.start_date).slice(0, 10) : old?.incF || today,
+                  incT: dbInc?.end_date ? String(dbInc.end_date).slice(0, 10) : old?.incT || today,
+                  incImg: old?.incImg || p.image_url,
+                  status: dbInc ? (dbInc.is_active === false ? ('ended' as const) : ('running' as const)) : (old?.status || ('ended' as const)),
+                  isActive: dbInc ? Boolean(dbInc.is_active) : old?.isActive ?? false,
+                };
+              });
+            });
+          }
+        }
+      } catch {
+        // Keep stored fallback if offline
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [today]);
 
   // Single Edit Modal State
   const [editingSku, setEditingSku] = useState<SkuTargetItem | null>(null);
@@ -75,7 +134,7 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
     setEditImg(item.incImg);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSku) return;
 
@@ -106,7 +165,23 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
 
     setSkuTargets(updated);
     saveStoredSkuTargets(updated);
-    toast.success(`SKU Target updated for ${editingSku.skuName}`);
+    try {
+      await apiClient.post('/api/v1/admin/incentives', {
+        name: editingSku.skuName,
+        code: `SKU-${String(editingSku.id).slice(-10)}-${Date.now().toString().slice(-4)}`,
+        scheme_type: 'FIXED_BONUS',
+        calculation_basis: 'SKU_UNIT',
+        start_date: editF,
+        end_date: editT || null,
+        min_target: Number(editMin) || 1,
+        fixed_bonus: r,
+        incentive_percentage: 0,
+        is_active: true,
+      });
+      toast.success(`SKU Target saved for ${editingSku.skuName} (PostgreSQL)`);
+    } catch {
+      toast.success(`SKU Target updated for ${editingSku.skuName}`);
+    }
     setEditingSku(null);
   };
 
