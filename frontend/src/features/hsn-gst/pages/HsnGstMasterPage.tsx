@@ -8,17 +8,14 @@ import {
   Download,
 } from 'lucide-react';
 import { HsnGstRecord } from '../types';
-import {
-  getStoredHsnCodes,
-  saveStoredHsnCodes,
-} from '../data/mockHsnData';
+import { INITIAL_HSN_CODES } from '../data/mockHsnData';
 import { apiClient } from '@/lib/api/client';
 import { fetchTaxes } from '@/lib/api/apiService';
 import { toast } from 'sonner';
 
 export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
-  const [hsnList, setHsnList] = useState<HsnGstRecord[]>(() => getStoredHsnCodes());
+  const [hsnList, setHsnList] = useState<HsnGstRecord[]>(() => INITIAL_HSN_CODES);
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
@@ -29,7 +26,7 @@ export const HsnGstMasterPage: React.FC = () => {
     ]).then(([prodRes, taxRes]) => {
       if (!active) return;
       const byCode = new Map<string, HsnGstRecord>();
-      getStoredHsnCodes().forEach((h) => byCode.set(h.code, h));
+      INITIAL_HSN_CODES.forEach((h) => byCode.set(h.code, h));
 
       if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value.data)) {
         prodRes.value.data.forEach((p: any) => {
@@ -78,7 +75,7 @@ export const HsnGstMasterPage: React.FC = () => {
 
   const gstOptions = [0, 0.25, 3, 5, 12, 18, 28, 40];
 
-  const handleSaveHsn = (e: React.FormEvent) => {
+  const handleSaveHsn = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCode = formCode.trim().replace(/[^0-9]/g, '');
     if (!cleanCode || cleanCode.length < 4 || cleanCode.length > 8) {
@@ -91,43 +88,46 @@ export const HsnGstMasterPage: React.FC = () => {
     }
 
     const nowStr = new Date().toLocaleDateString('en-IN');
-    let updated: HsnGstRecord[];
-
-    if (editCode) {
-      updated = hsnList.map((h) =>
-        h.code === editCode
-          ? {
-              ...h,
-              code: cleanCode,
-              desc: formDesc.trim(),
-              gst: formGst,
-              updatedAt: nowStr,
-            }
-          : h
-      );
-      toast.success(`HSN code ${cleanCode} updated successfully`);
-    } else {
-      if (hsnList.some((h) => h.code === cleanCode)) {
-        toast.error(`HSN code ${cleanCode} already exists. Edit it below.`);
-        return;
-      }
-      const newRec: HsnGstRecord = {
-        code: cleanCode,
-        desc: formDesc.trim(),
-        gst: formGst,
-        skusCount: 0,
-        updatedAt: nowStr,
-      };
-      updated = [newRec, ...hsnList];
-      toast.success(`HSN code ${cleanCode} added to master`);
+    if (!editCode && hsnList.some((h) => h.code === cleanCode)) {
+      toast.error(`HSN code ${cleanCode} already exists. Edit it below.`);
+      return;
     }
 
-    setHsnList(updated);
-    saveStoredHsnCodes(updated);
-    setEditCode(null);
-    setFormCode('');
-    setFormDesc('');
-    setFormGst(5);
+    try {
+      await apiClient.post('/api/v1/admin/taxes', {
+        hsn_sac_code: cleanCode,
+        description: formDesc.trim(),
+        gst_percent: formGst,
+      });
+
+      let updated: HsnGstRecord[];
+      if (editCode) {
+        updated = hsnList.map((h) =>
+          h.code === editCode
+            ? { ...h, code: cleanCode, desc: formDesc.trim(), gst: formGst, updatedAt: nowStr }
+            : h
+        );
+        toast.success(`HSN code ${cleanCode} saved to PostgreSQL`);
+      } else {
+        const newRec: HsnGstRecord = {
+          code: cleanCode,
+          desc: formDesc.trim(),
+          gst: formGst,
+          skusCount: 0,
+          updatedAt: nowStr,
+        };
+        updated = [newRec, ...hsnList];
+        toast.success(`HSN code ${cleanCode} added to PostgreSQL`);
+      }
+
+      setHsnList(updated);
+      setEditCode(null);
+      setFormCode('');
+      setFormDesc('');
+      setFormGst(5);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to save HSN code to server');
+    }
   };
 
   const handleEditClick = (rec: HsnGstRecord) => {
@@ -148,7 +148,6 @@ export const HsnGstMasterPage: React.FC = () => {
     }
     const updated = hsnList.filter((h) => h.code !== code);
     setHsnList(updated);
-    saveStoredHsnCodes(updated);
     toast.success(`HSN code ${code} deleted from master`);
   };
 

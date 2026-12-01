@@ -1353,6 +1353,54 @@ def list_tax_configurations(
     ]
 
 
+class UpsertTaxPayload(BaseModel):
+    hsn_sac_code: str = Field(..., min_length=4, max_length=16)
+    description: str = Field(..., min_length=1, max_length=255)
+    gst_percent: float = Field(..., ge=0, le=100)
+
+
+@router.post("/taxes", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def upsert_tax_configuration(
+    payload: UpsertTaxPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    clean_code = payload.hsn_sac_code.strip()
+    rate_decimal = Decimal(str(payload.gst_percent)) / Decimal("100")
+
+    existing = db.scalar(
+        select(ProductTaxConfiguration).where(
+            ProductTaxConfiguration.organization_id == current_user.organization_id,
+            ProductTaxConfiguration.hsn_sac_code == clean_code,
+        )
+    )
+    if existing:
+        existing.description = payload.description.strip()
+        existing.tax_rate = rate_decimal
+        db.commit()
+        db.refresh(existing)
+        tax_obj = existing
+    else:
+        tax_obj = ProductTaxConfiguration(
+            id=str(uuid.uuid4()),
+            organization_id=current_user.organization_id,
+            description=payload.description.strip(),
+            hsn_sac_code=clean_code,
+            tax_rate=rate_decimal,
+        )
+        db.add(tax_obj)
+        db.commit()
+        db.refresh(tax_obj)
+
+    return {
+        "id": tax_obj.id,
+        "description": tax_obj.description,
+        "hsn_sac_code": tax_obj.hsn_sac_code,
+        "tax_rate": float(tax_obj.tax_rate),
+        "percentage": f"{float(tax_obj.tax_rate * 100):.1f}%",
+    }
+
+
 @router.get("/uoms")
 def list_units_of_measure(
     current_user: AuthContext = Depends(get_current_user),
@@ -2013,6 +2061,136 @@ def log_admin_roll_usage(
             "notes": (payload.notes or "").strip(),
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# 3c. Deleted Records Vault (PostgreSQL backed)
+# ---------------------------------------------------------------------------
+
+_DELETED_RECORDS_TABLE_READY = False
+
+
+def _ensure_deleted_records_table(db: Session) -> None:
+    global _DELETED_RECORDS_TABLE_READY
+    if _DELETED_RECORDS_TABLE_READY:
+        return
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS deleted_records_vault (
+                id VARCHAR(36) PRIMARY KEY,
+                organization_id VARCHAR(36) NOT NULL,
+                original_id VARCHAR(64) NOT NULL,
+                entity_type VARCHAR(50) NOT NULL,
+                title VARCHAR(255) NOT NULL,
+                identifier VARCHAR(120) NOT NULL,
+                details TEXT NOT NULL DEFAULT '',
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                deleted_at VARCHAR(60) NOT NULL,
+                deleted_by VARCHAR(150) NOT NULL,
+                reason TEXT NOT NULL DEFAULT 'User requested delete',
+                status VARCHAR(30) NOT NULL DEFAULT 'deleted',
+                restored_at VARCHAR(60),
+                restored_by VARCHAR(150),
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_deleted_vault_org ON deleted_records_vault (organization_id, created_at DESC)"
+        )
+    )
+    db.commit()
+    _DELETED_RECORDS_TABLE_READY = True
+
+
+@router.get("/deleted-records", dependencies=[Depends(require_admin_user)])
+def list_deleted_records(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    _ensure_deleted_records_table(db)
+    rows = db.execute(
+        text(
+            """
+            SELECT id, original_id, entity_type, title, identifier, details, amount,
+                   deleted_at, deleted_by, reason, status, restored_at, restored_by
+            FROM deleted_records_vault
+            WHERE organization_id = :org_id
+            ORDER BY created_at DESC
+            LIMIT 250
+            """
+        ),
+        {"org_id": current_user.organization_id},
+    ).all()
+    return [
+        {
+            "id": r[0],
+            "originalId": r[1],
+            "entityType": r[2],
+            "title": r[3],
+            "identifier": r[4],
+            "details": r[5],
+            "amount": float(r[6] or 0),
+            "deletedAt": r[7],
+            "deletedBy": r[8],
+            "reason": r[9],
+            "status": r[10],
+            "restoredAt": r[11],
+            "restoredBy": r[12],
+        }
+        for r in rows
+    ]
+
+
+@router.post("/deleted-records/{record_id}/restore", dependencies=[Depends(require_admin_user)])
+def restore_deleted_record(
+    record_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_deleted_records_table(db)
+    org_id = current_user.organization_id
+    row = db.execute(
+        text(
+            "SELECT id, entity_type, original_id, title FROM deleted_records_vault WHERE id = :id AND organization_id = :org_id"
+        ),
+        {"id": record_id, "org_id": org_id},
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Deleted record not found")
+
+    entity_type = (row[1] or "").lower()
+    original_id = row[2]
+    if entity_type == "customer":
+        c = db.scalar(select(Customer).where(Customer.id == original_id, Customer.organization_id == org_id))
+        if c:
+            c.is_active = True
+    elif entity_type in ("product", "sku"):
+        p = db.scalar(select(Product).where(Product.id == original_id, Product.organization_id == org_id))
+        if p:
+            p.is_active = True
+    elif entity_type == "employee":
+        emp = db.scalar(select(Employee).where(Employee.id == original_id, Employee.organization_id == org_id))
+        if emp:
+            emp.is_active = True
+
+    ist_now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %I:%M %p")
+    restored_by = current_user.email or current_user.phone or "Admin"
+    db.execute(
+        text(
+            """
+            UPDATE deleted_records_vault
+            SET status = 'restored', restored_at = :restored_at, restored_by = :restored_by
+            WHERE id = :id AND organization_id = :org_id
+            """
+        ),
+        {"restored_at": ist_now, "restored_by": restored_by, "id": record_id, "org_id": org_id},
+    )
+    db.commit()
+    return {"id": record_id, "status": "restored", "restoredAt": ist_now, "restoredBy": restored_by}
 
 
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -17,42 +17,58 @@ import {
   DeletedRecord,
   DeletedEntityType,
 } from '../types';
-import {
-  getStoredDeletedRecords,
-  saveStoredDeletedRecords,
-} from '../data/mockDeletedRecords';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 export const DeletedRecordsPage: React.FC = () => {
   const navigate = useNavigate();
-  const [records, setRecords] = useState<DeletedRecord[]>(() => getStoredDeletedRecords());
+  const [records, setRecords] = useState<DeletedRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<DeletedEntityType | 'all'>('all');
   const [viewFilter, setViewFilter] = useState<'deleted' | 'restored' | 'all'>('deleted');
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
-  const handleRestore = (rec: DeletedRecord) => {
-    setRestoringId(rec.id);
-    setTimeout(() => {
-      const now = new Date();
-      const nowStr = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      const updated = records.map((r) =>
-        r.id === rec.id
-          ? {
-              ...r,
-              status: 'restored' as const,
-              restoredAt: nowStr,
-              restoredBy: 'Vijaykumar Shantagiri',
-            }
-          : r
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get<DeletedRecord[]>('/api/v1/admin/deleted-records')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setRecords(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) toast.error('Failed to load deleted records from server');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleRestore = async (rec: DeletedRecord) => {
+    try {
+      setRestoringId(rec.id);
+      const res = await apiClient.post(`/api/v1/admin/deleted-records/${rec.id}/restore`);
+      setRecords((prev) =>
+        prev.map((r) =>
+          r.id === rec.id
+            ? {
+                ...r,
+                status: 'restored' as const,
+                restoredAt: res.data?.restoredAt,
+                restoredBy: res.data?.restoredBy,
+              }
+            : r
+        )
       );
-      setRecords(updated);
-      saveStoredDeletedRecords(updated);
-      setRestoringId(null);
       toast.success(`Record "${rec.title}" successfully restored!`, {
         description: `Entity reinstated back into active ${rec.entityType.toUpperCase()} database records.`,
       });
-    }, 300);
+    } catch {
+      toast.error('Failed to restore record');
+    } finally {
+      setRestoringId(null);
+    }
   };
 
   const handleExportCsv = () => {

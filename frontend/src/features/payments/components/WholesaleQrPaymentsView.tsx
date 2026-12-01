@@ -104,174 +104,95 @@ export function WholesaleQrPaymentsView() {
   // Pipeline & Settlement sync
   const [allPayments, setAllPayments] = useState<QrPaymentRow[]>([]);
 
-  const syncLiveQrPayments = useCallback(() => {
-    try {
-      const rows: QrPaymentRow[] = [];
-      const seenOrders = new Set<string>();
+  const buildRowsFromOrders = useCallback((orders: any[]) => {
+    const rows: QrPaymentRow[] = [];
+    const seenOrders = new Set<string>();
 
-      // 1. Pull delivered orders from pipeline (with Cash, Bank and QR split amounts)
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      if (storedPipeline) {
-        const pipeline = JSON.parse(storedPipeline);
-        if (Array.isArray(pipeline)) {
-          pipeline.forEach((po: any) => {
-            const stage = String(po.stage || "").toLowerCase();
-            const status = String(po.status || "").toLowerCase();
-            const isDelivered =
-              stage === "completed" ||
-              status === "delivered" ||
-              status === "completed";
-            if (!isDelivered) return;
+    for (const bo of orders) {
+      const sUpper = String(bo.status || "").toUpperCase();
+      if (sUpper !== "DELIVERED" && sUpper !== "COMPLETED") continue;
 
-            const dateIso = normalizeDateToIso(po.deliveredAt || po.orderDate) || todayIso;
-            const ordTotal = Number(po.total || po.orderTotal || 0);
-            const netTotal = Math.max(0, ordTotal - Number(po.returnAmount || 0));
-            const pm = String(po.paymentMode || po.paymentMethod || "").toLowerCase();
-            const isQr = pm === "qr" || pm === "online" || pm === "upi";
-            const bankAmt = Number(po.bankPaid || 0);
-            const hasExplicitSplit = typeof po.qrPaid === "number" || typeof po.cashPaid === "number";
+      const orderNo = bo.order_number || `ORD-${bo.id}`;
+      if (seenOrders.has(orderNo)) continue;
+      seenOrders.add(orderNo);
 
-            let qrAmt = 0;
-            let cashAmt = 0;
-            if (hasExplicitSplit) {
-              qrAmt = Number(po.qrPaid || 0);
-              cashAmt = Number(po.cashPaid || 0);
-            } else if (isQr) {
-              qrAmt = netTotal;
-              cashAmt = 0;
-            } else {
-              qrAmt = 0;
-              cashAmt = Math.max(0, netTotal - bankAmt);
-            }
+      const dateIso =
+        normalizeDateToIso(bo.delivered && bo.delivered !== "—" ? bo.delivered : bo.order_date) || todayIso;
+      const ordTotal = Number(bo.total_amount || 0);
+      const netTotal = Math.max(0, ordTotal - Number(bo.return_amount || 0));
+      const pm = String(bo.payment_method || "").toLowerCase();
+      const isQr = pm === "qr" || pm === "online" || pm === "upi";
+      const bankAmt = 0;
+      const hasExplicitSplit = typeof bo.qr_paid === "number" || typeof bo.cash_paid === "number";
 
-            const utr = po.utrNumber || po.utr || "";
-
-            const isCashOnly = qrAmt === 0 && bankAmt === 0;
-            const rowKey = po.orderNo || String(po.id);
-            if (!seenOrders.has(rowKey)) {
-              seenOrders.add(rowKey);
-              rows.push({
-                sl: rows.length + 1,
-                date: dateIso,
-                customerName: po.customerName || po.shopName || "Customer",
-                vehicleNo: po.vehicleNo || "KA28AA6256",
-                village: po.village || po.route || "Bijapur",
-                utrNumber: utr,
-                invoiceNumber: po.invoiceNo || (po.orderNo ? po.orderNo.replace("ORD-", "INV-") : "INV"),
-                orderNumber: po.orderNo || `ORD-${rows.length + 1000}`,
-                orderTotal: ordTotal,
-                cash: cashAmt,
-                bankPaid: bankAmt,
-                qrReceived: qrAmt,
-                txnStatus: qrAmt > 0 ? (utr ? "Success" : "UTR missing") : "—",
-                matched: isCashOnly || Boolean(utr) ? "Yes" : "No",
-                isMatched: isCashOnly || Boolean(utr),
-                screenshotUrl: po.screenshotUrl,
-              });
-            }
-          });
-        }
+      let qrAmt = 0;
+      let cashAmt = 0;
+      if (hasExplicitSplit) {
+        qrAmt = Number(bo.qr_paid || 0);
+        cashAmt = Number(bo.cash_paid || 0);
+      } else if (isQr) {
+        qrAmt = netTotal;
+        cashAmt = 0;
+      } else {
+        qrAmt = 0;
+        cashAmt = netTotal;
       }
 
-      // 2. Append mock historic rows if not already in list
-      SAMPLE_QR_PAYMENTS.forEach((s) => {
-        if (!seenOrders.has(s.orderNumber)) {
-          const m = s.date.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-          const dateIso = m && m[1] && m[2] && m[3] ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : s.date;
-          rows.push({
-            ...s,
-            date: dateIso,
-            sl: rows.length + 1,
-          });
-        }
+      const utr = bo.utr_number || "";
+      const isCashOnly = qrAmt === 0 && bankAmt === 0;
+      rows.push({
+        sl: rows.length + 1,
+        date: dateIso,
+        customerName: bo.customer_name || bo.shop_name || "Customer",
+        vehicleNo: bo.vehicle_no || "KA28AA6256",
+        village: bo.village || bo.route || "Bijapur",
+        utrNumber: utr,
+        invoiceNumber: bo.invoice_number || orderNo.replace("ORD-", "INV-"),
+        orderNumber: orderNo,
+        orderTotal: ordTotal,
+        cash: cashAmt,
+        bankPaid: bankAmt,
+        qrReceived: qrAmt,
+        txnStatus: qrAmt > 0 ? (utr ? "Success" : "UTR missing") : "—",
+        matched: isCashOnly || Boolean(utr) ? "Yes" : "No",
+        isMatched: isCashOnly || Boolean(utr),
       });
-
-      setAllPayments(rows);
-    } catch (e) {
-      console.error("Failed to sync live QR payments", e);
     }
+
+    SAMPLE_QR_PAYMENTS.forEach((s) => {
+      if (!seenOrders.has(s.orderNumber)) {
+        const m = s.date.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+        const dateIso =
+          m && m[1] && m[2] && m[3] ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : s.date;
+        rows.push({ ...s, date: dateIso, sl: rows.length + 1 });
+      }
+    });
+    setAllPayments(rows);
   }, [todayIso]);
 
   const fetchBackendDeliveredPayments = useCallback(async () => {
     try {
       const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=200");
-      if (!Array.isArray(res.data) || res.data.length === 0) return;
-
-      const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const parsed = raw ? JSON.parse(raw) : [];
-      const existingList: any[] = Array.isArray(parsed) ? parsed : [];
-      const byOrderNo = new Map<string, any>(existingList.map((o: any) => [o.orderNo, o]));
-      let changed = false;
-
-      for (const bo of res.data) {
-        const sUpper = String(bo.status || "").toUpperCase();
-        if (sUpper !== "DELIVERED") continue;
-
-        const orderNo = bo.order_number || `ORD-${bo.id}`;
-        const existing = byOrderNo.get(orderNo);
-        if (
-          !existing ||
-          existing.stage !== "completed" ||
-          (typeof bo.cash_paid === "number" && existing.cashPaid == null) ||
-          (typeof bo.qr_paid === "number" && existing.qrPaid == null)
-        ) {
-          changed = true;
-          byOrderNo.set(orderNo, {
-            ...(existing || {}),
-            id: bo.id || existing?.id || `ord-${orderNo}`,
-            orderNo,
-            invoiceNo: existing?.invoiceNo || bo.invoice_number || orderNo.replace("ORD-", "INV-"),
-            customerName: existing?.customerName || bo.customer_name || "Customer",
-            shopName: existing?.shopName || bo.shop_name || "Store",
-            village: existing?.village || bo.village || "Bijapur",
-            route: existing?.route || bo.route || "Bijapur",
-            createdBy: existing?.createdBy || bo.created_by || "Staff",
-            orderDate: existing?.orderDate || bo.order_date || todayIso,
-            vehicleNo: existing?.vehicleNo || bo.vehicle_no || "KA28AA6256",
-            total: typeof existing?.total === "number" ? existing.total : Number(bo.total_amount || 0),
-            balance: 0,
-            stage: "completed",
-            status: "delivered",
-            deliveredAt: existing?.deliveredAt || (bo.delivered && bo.delivered !== "—" ? bo.delivered : bo.order_date || todayIso),
-            paymentMode:
-              existing?.paymentMode ||
-              (bo.payment_method === "QR" ? "QR" : bo.payment_method === "CASH_AND_QR" ? "Split" : "Cash"),
-            cashPaid: existing?.cashPaid ?? (typeof bo.cash_paid === "number" ? bo.cash_paid : undefined),
-            qrPaid: existing?.qrPaid ?? (typeof bo.qr_paid === "number" ? bo.qr_paid : undefined),
-            returnAmount: existing?.returnAmount ?? (typeof bo.return_amount === "number" ? bo.return_amount : undefined),
-            utrNumber: existing?.utrNumber || bo.utr_number || undefined,
-            screenshotUrl: existing?.screenshotUrl,
-          });
-        }
-      }
-
-      if (changed) {
-        localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(Array.from(byOrderNo.values())));
-        syncLiveQrPayments();
-      }
+      buildRowsFromOrders(Array.isArray(res.data) ? res.data : []);
     } catch {
-      // Keep cached localStorage rows cleanly
+      buildRowsFromOrders([]);
     }
-  }, [todayIso, syncLiveQrPayments]);
+  }, [buildRowsFromOrders]);
 
   useEffect(() => {
-    syncLiveQrPayments();
     void fetchBackendDeliveredPayments();
     const onFocus = () => {
-      syncLiveQrPayments();
       void fetchBackendDeliveredPayments();
     };
-    window.addEventListener("crm_order_placed", syncLiveQrPayments);
-    window.addEventListener("settlements_updated", syncLiveQrPayments);
-    window.addEventListener("storage", syncLiveQrPayments);
+    window.addEventListener("crm_order_placed", onFocus);
+    window.addEventListener("settlements_updated", onFocus);
     window.addEventListener("focus", onFocus);
     return () => {
-      window.removeEventListener("crm_order_placed", syncLiveQrPayments);
-      window.removeEventListener("settlements_updated", syncLiveQrPayments);
-      window.removeEventListener("storage", syncLiveQrPayments);
+      window.removeEventListener("crm_order_placed", onFocus);
+      window.removeEventListener("settlements_updated", onFocus);
       window.removeEventListener("focus", onFocus);
     };
-  }, [syncLiveQrPayments, fetchBackendDeliveredPayments]);
+  }, [fetchBackendDeliveredPayments]);
 
   // Filtering based on date range, type, and search query
   const filteredPayments = useMemo(() => {
