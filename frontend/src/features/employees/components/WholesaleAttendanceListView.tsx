@@ -662,14 +662,14 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
           {onBack && (
             <button
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
           )}
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-navy-950">Attendance List</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Attendance List</h1>
             <p className="text-xs text-gray-500 mt-0.5">
               All employees for the month. P = Present (8 h or more) · HD = Half Day · A = Absent ·
               H = Holiday · W/O = Week off · In = checked in today, not yet out. Tap an H or A to change it to P (shown as P*).
@@ -684,7 +684,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
           <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
             Employees
           </div>
-          <div className="text-2xl font-black text-navy-950 font-mono">
+          <div className="text-2xl font-black text-slate-900 font-mono">
             {topStats.totalEmployees}
           </div>
         </div>
@@ -720,7 +720,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
       {/* Month Bar & Action Buttons */}
       <div className="bg-white p-3 rounded-xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <label className="text-sm font-bold text-navy-950">Month:</label>
+          <label className="text-sm font-bold text-slate-900">Month:</label>
           <input
             type="month"
             value={selectedMonth}
@@ -733,7 +733,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
           {onOpenAllSalarySlips && (
             <button
               onClick={onOpenAllSalarySlips}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-xs font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors"
             >
               <FileText className="w-3.5 h-3.5 text-amber-400" />
               <span>🧾 All salary slips</span>
@@ -742,7 +742,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
 
           <button
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-xs font-semibold shadow-sm transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export Excel</span>
@@ -806,7 +806,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
                 <th className="py-2.5 px-2 bg-red-700">A</th>
                 <th className="py-2.5 px-3 bg-blue-800 whitespace-nowrap">Total Hours</th>
                 <th className="py-2.5 px-3 bg-blue-900 whitespace-nowrap">Days Working</th>
-                <th className="py-2.5 px-4 bg-navy-950 whitespace-nowrap min-w-[160px]">
+                <th className="py-2.5 px-4 bg-[#0f172a] whitespace-nowrap min-w-[160px]">
                   Salary Process
                 </th>
               </tr>
@@ -815,7 +815,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
               {computedRows.map((row) => (
                 <tr key={row.emp.id} className="hover:bg-blue-50/30 transition-colors">
                   {/* Fixed Employee Name Column */}
-                  <td className="py-2.5 px-3 text-left font-bold text-navy-950 sticky left-0 bg-white z-10 border-r border-gray-200 whitespace-nowrap shadow-sm">
+                  <td className="py-2.5 px-3 text-left font-bold text-slate-900 sticky left-0 bg-white z-10 border-r border-gray-200 whitespace-nowrap shadow-sm">
                     {row.emp.name}
                   </td>
 
@@ -845,10 +845,10 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
                   <td className="py-2 px-2 text-red-700 font-bold bg-red-50/30 border-r border-gray-100">
                     {row.A}
                   </td>
-                  <td className="py-2 px-3 text-navy-900 font-semibold border-r border-gray-100 whitespace-nowrap">
+                  <td className="py-2 px-3 text-slate-900 font-semibold border-r border-gray-100 whitespace-nowrap">
                     {row.totalHoursStr}
                   </td>
-                  <td className="py-2 px-3 text-navy-950 font-black border-r border-gray-100 whitespace-nowrap">
+                  <td className="py-2 px-3 text-slate-900 font-black border-r border-gray-100 whitespace-nowrap">
                     {row.daysWorking.toFixed(1)}
                   </td>
 
@@ -866,7 +866,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
                           {onOpenSalarySlip && (
                             <button
                               onClick={() => onOpenSalarySlip(row.emp.id)}
-                              className="px-2 py-0.5 text-[10px] font-semibold bg-navy-900 text-white rounded hover:bg-navy-800 shadow-sm"
+                              className="px-2 py-0.5 text-[10px] font-semibold bg-[#132038] text-white rounded hover:bg-[#1c2e4f] shadow-sm"
                             >
                               🧾 Slip
                             </button>
@@ -920,7 +920,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
                         <select
                           onChange={(e) => handleSalaryAction(row.emp, e.target.value, row)}
                           defaultValue=""
-                          className="text-xs px-2 py-1 border border-gray-300 rounded-md bg-white font-semibold text-navy-950 focus:ring-1 focus:ring-blue-500"
+                          className="text-xs px-2 py-1 border border-gray-300 rounded-md bg-white font-semibold text-slate-900 focus:ring-1 focus:ring-blue-500"
                         >
                           <option value="">Select...</option>
                           <option value="approve">Approve</option>
@@ -942,7 +942,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl border border-gray-200 max-w-lg w-full p-6 space-y-4">
             <div className="flex items-center justify-between border-b pb-2">
-              <h3 className="text-base font-bold text-navy-950">
+              <h3 className="text-base font-bold text-slate-900">
                 Salary Process · Approve
               </h3>
               <button
@@ -979,7 +979,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
                 </div>
                 <div>
                   <span className="text-gray-500">Monthly Gross Salary:</span>
-                  <div className="font-bold text-navy-900">
+                  <div className="font-bold text-slate-900">
                     ₹{approveModal.gross.toLocaleString('en-IN')}
                   </div>
                 </div>

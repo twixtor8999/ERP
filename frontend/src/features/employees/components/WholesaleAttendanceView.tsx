@@ -320,14 +320,14 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
           {onBack && (
             <button
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
           )}
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-navy-950">Attendance</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Attendance</h1>
             <p className="text-xs text-gray-500 mt-0.5">
               Press and hold Check in / Check out for 5 seconds to mark attendance, only for today.
               Present = 8 hours or more · Half Day = less than 8 hours · Absent = not marked.
@@ -339,13 +339,13 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
       {/* Employee Selector Bar */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3 w-full sm:w-auto">
-          <label className="text-sm font-bold text-navy-950 whitespace-nowrap">
+          <label className="text-sm font-bold text-slate-900 whitespace-nowrap">
             Employee:
           </label>
           <select
             value={selectedEmpId}
             onChange={(e) => setSelectedEmpId(Number(e.target.value))}
-            className="w-full sm:w-72 px-3 py-2 border border-gray-200 rounded-lg text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-navy-900"
+            className="w-full sm:w-72 px-3 py-2 border border-gray-200 rounded-lg text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-900"
           >
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
@@ -373,7 +373,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
       {/* Card 1: Today Attendance */}
       <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-6">
         <div className="flex items-center justify-between border-b pb-3">
-          <h2 className="text-lg font-bold text-navy-950 flex items-center gap-2">
+          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Clock className="w-5 h-5 text-blue-600" />
             <span>Today · {todayStr.split('-').reverse().join('-')}</span>
           </h2>
@@ -388,7 +388,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
             <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
               Check in
             </div>
-            <div className="text-xl font-extrabold text-navy-950 font-mono">
+            <div className="text-xl font-extrabold text-slate-900 font-mono">
               {todayRecord?.inT || '—'}
             </div>
           </div>
@@ -397,7 +397,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
             <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
               Check out
             </div>
-            <div className="text-xl font-extrabold text-navy-950 font-mono">
+            <div className="text-xl font-extrabold text-slate-900 font-mono">
               {todayRecord?.outT || '—'}
             </div>
           </div>
@@ -406,7 +406,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
             <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">
               Work hours
             </div>
-            <div className="text-xl font-extrabold text-navy-950 font-mono">
+            <div className="text-xl font-extrabold text-slate-900 font-mono">
               {todayWorkHours}
             </div>
           </div>
@@ -482,7 +482,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
       {selectedEmp && (
         <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-            <h2 className="text-lg font-bold text-navy-950 flex items-center gap-2">
+            <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
               <User className="w-5 h-5 text-blue-600" />
               <span>{selectedEmp.name} · Month Attendance</span>
             </h2>
@@ -500,7 +500,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
 
               <button
                 onClick={handleExportMonth}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-xs font-semibold shadow-sm transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export Excel</span>
@@ -517,7 +517,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
             }`}
           >
             <div>
-              <div className="font-bold text-sm text-navy-950">
+              <div className="font-bold text-sm text-slate-900">
                 Salary · November 2026
               </div>
               <p className="text-xs text-gray-600 mt-0.5">
@@ -530,7 +530,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
             {currentSalary && currentSalary.st === 'approved' && onOpenSalarySlip && (
               <button
                 onClick={() => onOpenSalarySlip(selectedEmp.id)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
               >
                 <FileText className="w-4 h-4 text-amber-400" />
                 <span>🧾 Salary Slip</span>
@@ -571,7 +571,7 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
               <div className="text-xs font-semibold text-blue-700 uppercase tracking-wider mb-1">
                 Total work hours
               </div>
-              <div className="text-2xl font-black text-navy-900 font-mono">
+              <div className="text-2xl font-black text-slate-900 font-mono">
                 {monthStats.totalHours}
               </div>
             </div>

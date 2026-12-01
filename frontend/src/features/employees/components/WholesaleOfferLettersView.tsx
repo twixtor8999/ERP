@@ -252,13 +252,13 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
           {onBack && (
             <button
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
           )}
-          <h1 className="text-2xl font-bold tracking-tight text-navy-950">Offer Letters</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Offer Letters</h1>
         </div>
 
         {/* Date Filter Bar */}
@@ -283,7 +283,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
           </div>
           <button
             onClick={() => toast.success('Filter submitted')}
-            className="px-3 py-1.5 bg-navy-900 text-white rounded-lg font-semibold hover:bg-navy-800 transition-colors"
+            className="px-3 py-1.5 bg-[#132038] text-white rounded-lg font-semibold hover:bg-[#1c2e4f] transition-colors"
           >
             Submit
           </button>
@@ -293,7 +293,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
       {/* Form Card: New Letter (matching Screenshot 5) */}
       <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-sm space-y-5 max-w-4xl">
         <div className="flex items-center justify-between border-b pb-3">
-          <h2 className="text-base font-bold text-navy-950">
+          <h2 className="text-base font-bold text-slate-900">
             {editingId ? 'Edit letter' : 'New letter'}
           </h2>
           {editingId && (
@@ -566,7 +566,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
             )}
             <button
               type="submit"
-              className="px-6 py-2.5 bg-navy-900 text-white rounded-lg text-sm font-semibold hover:bg-navy-800 transition-colors shadow-sm"
+              className="px-6 py-2.5 bg-[#132038] text-white rounded-lg text-sm font-semibold hover:bg-[#1c2e4f] transition-colors shadow-sm"
             >
               {editingId ? 'Update & View' : 'Save & View'}
             </button>
@@ -612,7 +612,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
               ) : (
                 filteredLetters.map((l) => (
                   <tr key={l.id} className="hover:bg-blue-50/40 transition-colors">
-                    <td className="py-3 px-3 font-mono text-xs font-bold text-navy-900">
+                    <td className="py-3 px-3 font-mono text-xs font-bold text-slate-900">
                       {l.ref}
                     </td>
                     <td className="py-3 px-3 text-xs text-gray-600 whitespace-nowrap">
@@ -629,10 +629,10 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
                           : 'Experience Cert.'}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-bold text-navy-950">{l.name}</td>
+                    <td className="py-3 px-4 font-bold text-slate-900">{l.name}</td>
                     <td className="py-3 px-3 text-gray-700">{l.des}</td>
                     <td className="py-3 px-3 text-xs text-gray-600 whitespace-nowrap">{l.jd}</td>
-                    <td className="py-3 px-3 font-semibold text-navy-900">
+                    <td className="py-3 px-3 font-semibold text-slate-900">
                       ₹{l.sal.toLocaleString('en-IN')}
                     </td>
                     <td className="py-3 px-4 text-center">
@@ -640,7 +640,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
                         <button
                           onClick={() => setViewLetter(l)}
                           title="View / Print"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-navy-900 text-white hover:bg-navy-800 transition-colors shadow-sm"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-[#132038] text-white hover:bg-[#1c2e4f] transition-colors shadow-sm"
                         >
                           <Eye className="w-3.5 h-3.5 text-amber-400" />
                           <span>View</span>

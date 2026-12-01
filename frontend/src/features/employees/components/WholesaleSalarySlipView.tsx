@@ -203,13 +203,13 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
           {onBack && (
             <button
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
           )}
-          <h1 className="text-2xl font-bold tracking-tight text-navy-950">Salary Slip</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Salary Slip</h1>
         </div>
 
         {/* Date Filter Bar */}
@@ -234,7 +234,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
           </div>
           <button
             onClick={() => toast.success('Filter submitted')}
-            className="px-3 py-1.5 bg-navy-900 text-white rounded-lg font-semibold hover:bg-navy-800 transition-colors"
+            className="px-3 py-1.5 bg-[#132038] text-white rounded-lg font-semibold hover:bg-[#1c2e4f] transition-colors"
           >
             Submit
           </button>
@@ -245,7 +245,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
-            <label className="text-xs font-bold text-navy-950">Month:</label>
+            <label className="text-xs font-bold text-slate-900">Month:</label>
             <input
               type="month"
               value={selectedMonth}
@@ -255,11 +255,11 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="text-xs font-bold text-navy-950">Employee:</label>
+            <label className="text-xs font-bold text-slate-900">Employee:</label>
             <select
               value={selectedEmpId}
               onChange={(e) => setSelectedEmpId(Number(e.target.value))}
-              className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-navy-950"
+              className="px-3 py-1.5 border border-gray-200 rounded-lg text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-900"
             >
               {employees.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -274,7 +274,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
         {selectedEmp && (
           <button
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-xs font-semibold shadow-sm transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors"
           >
             <Printer className="w-4 h-4 text-amber-400" />
             <span>🖨 Print / Save PDF</span>
@@ -288,14 +288,14 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
           <div className="w-16 h-16 rounded-full bg-gray-100 flex items-center justify-center mx-auto text-gray-400">
             <FileText className="w-8 h-8" />
           </div>
-          <h2 className="text-lg font-bold text-navy-950">Select an Employee</h2>
+          <h2 className="text-lg font-bold text-slate-900">Select an Employee</h2>
           <p className="text-sm text-gray-500 max-w-md mx-auto">
             Choose an employee from the dropdown above to view the salary slip for {selectedMonth}.
           </p>
         </div>
       ) : (
         /* Formatted Realistic Wholesale Salary Slip matching reference app nxSlipHtml */
-        <div className="bg-white rounded-xl border-2 border-navy-950 shadow-lg max-w-3xl mx-auto overflow-hidden print:m-0 print:border-none print:shadow-none">
+        <div className="bg-white rounded-xl border-2 border-[#0f172a] shadow-lg max-w-3xl mx-auto overflow-hidden print:m-0 print:border-none print:shadow-none">
           {/* Provisional Banner if not approved yet */}
           {!salaryRecord && (
             <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs font-medium text-amber-800 flex items-center justify-between">
@@ -345,13 +345,13 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
                     <td className="py-2 px-3 bg-gray-50 font-medium text-gray-600 w-1/4">
                       Employee ID
                     </td>
-                    <td className="py-2 px-3 font-mono font-bold text-navy-950 w-1/4">
+                    <td className="py-2 px-3 font-mono font-bold text-slate-900 w-1/4">
                       {selectedEmp.code}
                     </td>
                     <td className="py-2 px-3 bg-gray-50 font-medium text-gray-600 w-1/4">
                       Employee Name
                     </td>
-                    <td className="py-2 px-3 font-bold text-navy-950 w-1/4">
+                    <td className="py-2 px-3 font-bold text-slate-900 w-1/4">
                       {selectedEmp.name}
                     </td>
                   </tr>
@@ -392,7 +392,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
                 <div className="p-2 border border-gray-200 rounded-lg bg-gray-50">
                   <div className="text-gray-500 text-[10px]">Days in month</div>
-                  <div className="text-base font-bold text-navy-950 font-mono">
+                  <div className="text-base font-bold text-slate-900 font-mono">
                     {slipStats.dim}
                   </div>
                 </div>
@@ -416,13 +416,13 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
                 </div>
                 <div className="p-2 border border-blue-200 rounded-lg bg-blue-50/50">
                   <div className="text-blue-700 text-[10px]">Days working</div>
-                  <div className="text-base font-bold text-navy-950 font-mono">
+                  <div className="text-base font-bold text-slate-900 font-mono">
                     {slipStats.dw.toFixed(1)}
                   </div>
                 </div>
                 <div className="p-2 border border-gray-200 rounded-lg bg-gray-50">
                   <div className="text-gray-500 text-[10px]">Work hours</div>
-                  <div className="text-base font-bold text-navy-950 font-mono">
+                  <div className="text-base font-bold text-slate-900 font-mono">
                     {slipStats.totalHoursStr}
                   </div>
                 </div>
@@ -487,7 +487,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
             {slipStats && (
               <div className="space-y-2 text-xs text-gray-600 border-b pb-4">
                 <div>
-                  <strong className="text-navy-950">In words:</strong> Rupees{' '}
+                  <strong className="text-slate-900">In words:</strong> Rupees{' '}
                   <span className="font-semibold text-gray-800">
                     {numberToIndianWords(slipStats.net)}
                   </span>{' '}

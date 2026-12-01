@@ -171,7 +171,7 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
         <button
           type="button"
           onClick={onBack}
-          className="bg-navy-900 hover:bg-navy-800 text-white px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 font-bold text-xs transition shadow-2xs cursor-pointer active:scale-95"
+          className="bg-[#132038] hover:bg-[#1c2e4f] text-white px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 font-bold text-xs transition shadow-2xs cursor-pointer active:scale-95"
         >
           <ArrowLeft className="w-3.5 h-3.5" /> Back to Employee List
         </button>
@@ -207,7 +207,7 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-6 text-xs">
           {/* Personal & Role Details */}
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-navy-900 font-bold text-xs uppercase tracking-wide border-b border-gray-100 pb-2">
+            <div className="flex items-center gap-2 text-slate-900 font-bold text-xs uppercase tracking-wide border-b border-gray-100 pb-2">
               <UserCheck className="w-4 h-4 text-blue-600" />
               Personal & Role Details
             </div>
@@ -374,7 +374,7 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
 
           {/* Bank A/C Details */}
           <div className="space-y-4 pt-2">
-            <div className="flex items-center gap-2 text-navy-900 font-bold text-xs uppercase tracking-wide border-b border-gray-100 pb-2">
+            <div className="flex items-center gap-2 text-slate-900 font-bold text-xs uppercase tracking-wide border-b border-gray-100 pb-2">
               <Building2 className="w-4 h-4 text-blue-600" />
               Bank Account Details
             </div>
@@ -440,7 +440,7 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
 
           {/* Document Checklist */}
           <div className="space-y-3 pt-2">
-            <div className="flex items-center gap-2 text-navy-900 font-bold text-xs uppercase tracking-wide border-b border-gray-100 pb-2">
+            <div className="flex items-center gap-2 text-slate-900 font-bold text-xs uppercase tracking-wide border-b border-gray-100 pb-2">
               <FileCheck2 className="w-4 h-4 text-blue-600" />
               Document Verification Checklist
             </div>
@@ -480,7 +480,7 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
             <button
               type="submit"
               disabled={isSaving}
-              className="px-6 py-2.5 text-xs font-bold text-white bg-navy-900 hover:bg-navy-800 disabled:opacity-60 rounded-lg shadow-sm transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="px-6 py-2.5 text-xs font-bold text-white bg-[#132038] hover:bg-[#1c2e4f] disabled:opacity-60 rounded-lg shadow-sm transition flex items-center gap-1.5 cursor-pointer active:scale-95"
             >
               <Save className="w-4 h-4" /> {isSaving ? 'Saving...' : isEditing ? 'Save Employee Changes' : 'Create Employee'}
             </button>
