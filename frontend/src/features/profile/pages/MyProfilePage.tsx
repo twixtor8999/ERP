@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -15,9 +15,11 @@ import {
   Pencil,
   X,
   CheckCircle2,
+  QrCode,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/auth.store';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 export function MyProfilePage() {
@@ -40,6 +42,63 @@ export function MyProfilePage() {
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+
+  // Branch UPI Config State
+  const [branchId, setBranchId] = useState<string>('');
+  const [branchName, setBranchName] = useState<string>('');
+  const [upiId, setUpiId] = useState<string>('');
+  const [payeeName, setPayeeName] = useState<string>('');
+  const [savingUpi, setSavingUpi] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get<{ branch_id: string; branch_name: string; upi_id: string; payee_name: string }>(
+        '/api/v1/admin/branch-upi-config'
+      )
+      .then((res) => {
+        if (cancelled) return;
+        setBranchId(res.data.branch_id || '');
+        setBranchName(res.data.branch_name || '');
+        setUpiId(res.data.upi_id || '');
+        setPayeeName(res.data.payee_name || '');
+      })
+      .catch(() => {
+        // Non-admin or offline fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSaveBranchUpi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = upiId.trim();
+    if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(cleaned)) {
+      toast.error('Enter a valid UPI ID (e.g. siddeshwar@okicici)');
+      return;
+    }
+    setSavingUpi(true);
+    try {
+      const res = await apiClient.put<{
+        branch_id: string;
+        branch_name: string;
+        upi_id: string;
+        payee_name: string;
+      }>('/api/v1/admin/branch-upi-config', {
+        branch_id: branchId || undefined,
+        upi_id: cleaned,
+        payee_name: payeeName.trim(),
+      });
+      setUpiId(res.data.upi_id);
+      setPayeeName(res.data.payee_name);
+      toast.success(`UPI ID saved for ${res.data.branch_name}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to save Branch UPI ID');
+    } finally {
+      setSavingUpi(false);
+    }
+  };
 
   const initials = fullName
     .split(' ')
@@ -236,6 +295,64 @@ export function MyProfilePage() {
             <div className="text-slate-600 font-medium">24 Nov 2026, 11:28 pm</div>
           </div>
         </div>
+      </div>
+
+      {/* Section 1.5: Branch UPI / QR Settings */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <QrCode className="w-4 h-4 text-[#0f2d59]" />
+            <h4 className="font-bold text-xs text-slate-900 tracking-wide">
+              Branch UPI / Delivery QR Settings
+            </h4>
+          </div>
+          {branchName && (
+            <span className="text-[11px] font-semibold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full">
+              {branchName}
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveBranchUpi} className="p-4 space-y-3 text-xs">
+          <p className="text-slate-500">
+            Configure this branch&apos;s UPI ID so delivery staff can generate exact-amount UPI QR codes for orders in this branch.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Branch UPI ID *
+              </label>
+              <input
+                type="text"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                placeholder="e.g. siddeshwar@okicici"
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Payee Name
+              </label>
+              <input
+                type="text"
+                value={payeeName}
+                onChange={(e) => setPayeeName(e.target.value)}
+                placeholder="e.g. Siddeshwar Enterprises"
+                className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingUpi}
+              className="bg-[#0f2d59] hover:bg-slate-900 disabled:opacity-60 text-white font-bold px-4 py-1.5 rounded-md text-xs transition cursor-pointer"
+            >
+              {savingUpi ? 'Saving...' : 'Save Branch UPI ID'}
+            </button>
+          </div>
+        </form>
       </div>
 
       {/* Section 2: Preferences (Matching Screenshot 9) */}

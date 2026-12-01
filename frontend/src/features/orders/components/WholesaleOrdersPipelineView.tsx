@@ -6,6 +6,7 @@ import {
   Download,
   Upload,
   X,
+  QrCode,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
@@ -494,6 +495,15 @@ export function WholesaleOrdersPipelineView() {
   const [deliverySlipDataUrl, setDeliverySlipDataUrl] = useState("");
   const [deliverySlipName, setDeliverySlipName] = useState("");
   const [fullReturnRemarks, setFullReturnRemarks] = useState("");
+  const [generatedQr, setGeneratedQr] = useState<{
+    qr_svg_data_url: string;
+    upi_id: string;
+    payee_name: string;
+    amount: number;
+    branch_name: string;
+    order_number: string;
+  } | null>(null);
+  const [generatingQr, setGeneratingQr] = useState(false);
 
   // Reset per-order delivery form state whenever switching viewed orders
   useEffect(() => {
@@ -502,6 +512,7 @@ export function WholesaleOrdersPipelineView() {
     setDeliveryQrAmount("");
     setQrBoxFocused(false);
     setFullReturnRemarks("");
+    setGeneratedQr(null);
     setDeliveryUtrNumber(viewingOrder?.utrNumber || "");
     setDeliverySlipDataUrl(viewingOrder?.screenshotUrl || "");
     setDeliverySlipName(viewingOrder?.screenshotUrl ? "Uploaded slip" : "");
@@ -1748,6 +1759,7 @@ export function WholesaleOrdersPipelineView() {
                 onClick={() => setQrBoxFocused(true)}
                 onChange={(e) => {
                   const raw = e.target.value;
+                  setGeneratedQr(null);
                   if (raw === "") {
                     setDeliveryQrAmount("");
                     return;
@@ -1757,6 +1769,34 @@ export function WholesaleOrdersPipelineView() {
                 }}
                 className="w-24 px-2 py-1 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
               />
+              <button
+                type="button"
+                disabled={generatingQr || qrAmountNum <= 0}
+                onClick={async () => {
+                  if (qrAmountNum <= 0) {
+                    toast.error("Enter QR Amount greater than 0");
+                    return;
+                  }
+                  setGeneratingQr(true);
+                  try {
+                    const res = await apiClient.post("/api/v1/admin/delivery/generate-qr", {
+                      order_id: viewingOrder?.id,
+                      order_number: viewingOrder?.orderNo,
+                      amount: qrAmountNum,
+                    });
+                    setGeneratedQr(res.data);
+                    setQrBoxFocused(true);
+                  } catch (err: any) {
+                    toast.error(err?.response?.data?.detail || "Failed to generate UPI QR");
+                  } finally {
+                    setGeneratingQr(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0f2d59] hover:bg-slate-900 disabled:opacity-50 text-white font-bold text-xs transition cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                {generatingQr ? "Generating..." : "Generate QR"}
+              </button>
             </div>
 
             <div className="flex items-center gap-2">
@@ -1787,6 +1827,37 @@ export function WholesaleOrdersPipelineView() {
               </b>
             </div>
           </div>
+
+          {generatedQr && (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center gap-4">
+              <img
+                src={generatedQr.qr_svg_data_url}
+                alt="UPI Payment QR"
+                className="w-36 h-36 bg-white p-1.5 rounded-md border border-slate-300 shrink-0"
+              />
+              <div className="space-y-1 text-xs">
+                <div className="font-bold text-slate-900 text-sm">
+                  Scan &amp; Pay ₹{generatedQr.amount.toLocaleString("en-IN")}
+                </div>
+                <div className="text-slate-600">
+                  Payee: <span className="font-semibold text-slate-800">{generatedQr.payee_name}</span>
+                </div>
+                <div className="text-slate-600">
+                  UPI ID: <span className="font-mono font-semibold text-slate-800">{generatedQr.upi_id}</span>
+                </div>
+                <div className="text-slate-500">
+                  Branch: {generatedQr.branch_name} · Ref: {generatedQr.order_number}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGeneratedQr(null)}
+                  className="mt-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                >
+                  Hide QR
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* QR Payment Slip Upload & UTR Number */}
           {(qrBoxFocused || qrAmountNum > 0 || Boolean(deliverySlipDataUrl) || Boolean(deliveryUtrNumber)) && (

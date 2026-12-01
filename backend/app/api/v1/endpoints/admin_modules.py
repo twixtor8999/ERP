@@ -1,5 +1,6 @@
 """Enterprise Administration Endpoints: Products, Branches, Organization, Roles, Accounts, CRM, Audit Logs."""
 
+import base64
 import csv
 import io
 import json
@@ -42,6 +43,7 @@ from app.models import (
     AuditLog,
     Branch,
     BranchProductSetting,
+    BranchSetting,
     CallLog,
     ChartOfAccount,
     Customer,
@@ -82,7 +84,12 @@ from app.models import (
     Vehicle,
     Warehouse,
 )
-from app.modules.payments.models import PaymentAllocation, PaymentMethod, PaymentTransaction
+from app.modules.payments.models import (
+    PaymentAllocation,
+    PaymentMethod,
+    PaymentTransaction,
+    QRPaymentRequest,
+)
 from app.modules.payments.service import _generate_tx_number, _get_or_create_payment_method
 from app.modules.permissions.models import Permission
 from app.modules.users.context_service import ContextService
@@ -8931,6 +8938,222 @@ def save_admin_profit_sharing(
         )
     db.commit()
     return {"success": True, "count": len(payload.items)}
+
+
+# ---------------------------------------------------------------------------
+# Multi-Branch UPI Config & Delivery Dynamic QR Generation
+# ---------------------------------------------------------------------------
+
+UPI_ID_REGEX = re.compile(r"^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$")
+
+
+class BranchUpiConfigPayload(BaseModel):
+    branch_id: str | None = None
+    upi_id: str
+    payee_name: str = ""
+
+
+class DeliveryQrGeneratePayload(BaseModel):
+    order_id: str | None = None
+    order_number: str | None = None
+    amount: Decimal
+
+
+def _resolve_target_branch(
+    db: Session,
+    organization_id: str,
+    requested_branch_id: str | None,
+    active_branch_id: str | None,
+) -> Branch:
+    candidate_id = requested_branch_id or active_branch_id
+    branch: Branch | None = None
+    if candidate_id:
+        branch = db.scalar(
+            select(Branch).where(
+                Branch.id == candidate_id,
+                Branch.organization_id == organization_id,
+            )
+        )
+    if not branch:
+        branch = db.scalar(
+            select(Branch)
+            .where(Branch.organization_id == organization_id, Branch.is_active.is_(True))
+            .order_by(Branch.created_at.asc())
+        )
+    if not branch:
+        raise HTTPException(status_code=404, detail="No active branch found for organization")
+    return branch
+
+
+@router.get("/branch-upi-config")
+def get_branch_upi_config(
+    branch_id: str | None = Query(default=None),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    branch = _resolve_target_branch(
+        db, current_user.organization_id, branch_id, current_user.active_branch_id
+    )
+    setting = db.scalar(
+        select(BranchSetting).where(
+            BranchSetting.organization_id == current_user.organization_id,
+            BranchSetting.branch_id == branch.id,
+            BranchSetting.setting_key == "upi_config",
+        )
+    )
+    cfg = setting.setting_value if (setting and isinstance(setting.setting_value, dict)) else {}
+    return {
+        "branch_id": branch.id,
+        "branch_name": branch.branch_name,
+        "upi_id": str(cfg.get("upi_id") or ""),
+        "payee_name": str(cfg.get("payee_name") or ""),
+    }
+
+
+@router.put("/branch-upi-config", dependencies=[Depends(require_admin_user)])
+def save_branch_upi_config(
+    payload: BranchUpiConfigPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    upi_id = payload.upi_id.strip()
+    if not UPI_ID_REGEX.match(upi_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid UPI ID format. Example: yourbusiness@okicici",
+        )
+    branch = _resolve_target_branch(
+        db, current_user.organization_id, payload.branch_id, current_user.active_branch_id
+    )
+    org = db.scalar(select(Organization).where(Organization.id == current_user.organization_id))
+    payee_name = payload.payee_name.strip() or (org.name if org else branch.branch_name)
+    value = {"upi_id": upi_id, "payee_name": payee_name}
+
+    setting = db.scalar(
+        select(BranchSetting).where(
+            BranchSetting.organization_id == current_user.organization_id,
+            BranchSetting.branch_id == branch.id,
+            BranchSetting.setting_key == "upi_config",
+        )
+    )
+    if setting:
+        setting.setting_value = value
+    else:
+        db.add(
+            BranchSetting(
+                id=str(uuid.uuid4()),
+                branch_id=branch.id,
+                organization_id=current_user.organization_id,
+                setting_key="upi_config",
+                setting_value=value,
+                description="Branch UPI ID & Payee Name for dynamic delivery QR generation",
+            )
+        )
+    db.commit()
+    return {
+        "success": True,
+        "branch_id": branch.id,
+        "branch_name": branch.branch_name,
+        "upi_id": upi_id,
+        "payee_name": payee_name,
+    }
+
+
+@router.post("/delivery/generate-qr")
+def generate_delivery_qr(
+    payload: DeliveryQrGeneratePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if payload.amount <= Decimal("0"):
+        raise HTTPException(status_code=400, detail="QR amount must be greater than 0")
+
+    order: Order | None = None
+    if payload.order_id:
+        order = db.scalar(
+            select(Order).where(
+                Order.id == payload.order_id,
+                Order.organization_id == current_user.organization_id,
+            )
+        )
+    if not order and payload.order_number:
+        order = db.scalar(
+            select(Order).where(
+                Order.order_number == payload.order_number,
+                Order.organization_id == current_user.organization_id,
+            )
+        )
+
+    branch = _resolve_target_branch(
+        db,
+        current_user.organization_id,
+        order.branch_id if order else None,
+        current_user.active_branch_id,
+    )
+    setting = db.scalar(
+        select(BranchSetting).where(
+            BranchSetting.organization_id == current_user.organization_id,
+            BranchSetting.branch_id == branch.id,
+            BranchSetting.setting_key == "upi_config",
+        )
+    )
+    cfg = setting.setting_value if (setting and isinstance(setting.setting_value, dict)) else {}
+    upi_id = str(cfg.get("upi_id") or "").strip()
+    if not upi_id:
+        raise HTTPException(
+            status_code=400,
+            detail=f"UPI ID is not configured for branch '{branch.branch_name}'. Please add it in My Profile.",
+        )
+
+    org = db.scalar(select(Organization).where(Organization.id == current_user.organization_id))
+    payee_name = str(cfg.get("payee_name") or "").strip() or (org.name if org else branch.branch_name)
+    amount_str = f"{payload.amount.quantize(Decimal('0.01'))}"
+    note_ref = (order.order_number if order else payload.order_number) or "Delivery Payment"
+
+    upi_string = (
+        f"upi://pay?pa={urllib.parse.quote(upi_id, safe='@._-')}"
+        f"&pn={urllib.parse.quote(payee_name)}"
+        f"&am={amount_str}"
+        f"&cu=INR"
+        f"&tn={urllib.parse.quote(note_ref)}"
+    )
+
+    import qrcode
+    import qrcode.image.svg as qr_svg
+
+    qr_img = qrcode.make(upi_string, image_factory=qr_svg.SvgPathImage)
+    buf = io.BytesIO()
+    qr_img.save(buf)
+    qr_svg_data_url = f"data:image/svg+xml;base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
+
+    req_id = str(uuid.uuid4())
+    db.add(
+        QRPaymentRequest(
+            id=req_id,
+            organization_id=current_user.organization_id,
+            branch_id=branch.id,
+            order_id=order.id if order else None,
+            upi_string=upi_string[:512],
+            qr_code_url=None,
+            amount=payload.amount.quantize(Decimal("0.01")),
+            status="pending",
+            expires_at=datetime.now(UTC) + timedelta(minutes=30),
+        )
+    )
+    db.commit()
+
+    return {
+        "request_id": req_id,
+        "branch_id": branch.id,
+        "branch_name": branch.branch_name,
+        "upi_id": upi_id,
+        "payee_name": payee_name,
+        "amount": float(payload.amount.quantize(Decimal("0.01"))),
+        "order_number": note_ref,
+        "upi_string": upi_string,
+        "qr_svg_data_url": qr_svg_data_url,
+    }
+
 
 
 
