@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, Loader2, ShieldPlus } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { ASSIGNABLE_SCREENS, clearCachedRoles } from "../constants";
+import { ScreenPermissionsPicker } from "../components/ScreenPermissionsPicker";
 import { toast } from "sonner";
 
 const ROLE_PRESETS: { name: string; description: string }[] = [
@@ -160,29 +161,10 @@ export function RoleCreatePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {ASSIGNABLE_SCREENS.map((scr) => {
-              const checked = selectedScreens.includes(scr.code);
-              return (
-                <label
-                  key={scr.code}
-                  className={`flex items-center gap-3 p-3.5 rounded-xl border text-sm font-semibold cursor-pointer transition ${
-                    checked
-                      ? "bg-blue-50 border-blue-300 text-blue-900"
-                      : "bg-slate-50/40 border-slate-200 text-slate-700 hover:bg-slate-50"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleScreen(scr.code)}
-                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span className="truncate">{scr.title}</span>
-                </label>
-              );
-            })}
-          </div>
+          <ScreenPermissionsPicker
+            selectedScreens={selectedScreens}
+            onChange={setSelectedScreens}
+          />
         </div>
 
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">

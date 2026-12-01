@@ -20,28 +20,35 @@ export interface RoleItem {
   screen_permissions?: string[];
 }
 
-export const ASSIGNABLE_SCREENS = navigationItems.flatMap((item) => {
-  if (item.href === "/orders" && item.children?.length) {
-    return [
-      {
-        code: `screen:${item.href}`,
-        title: `${item.title} (All Tabs)`,
-        href: item.href,
-      },
-      ...item.children.map((child) => ({
-        code: `screen:${child.href}`,
-        title: `${item.title}: ${child.title}`,
-        href: child.href,
-      })),
-    ];
+const SUBTAB_PARENT_HREFS = new Set(["/orders", "/vehicles", "/inventory"]);
+
+export interface AssignableScreenChild {
+  code: string;
+  title: string;
+  href: string;
+}
+
+export interface AssignableScreen {
+  code: string;
+  title: string;
+  href: string;
+  children?: AssignableScreenChild[];
+}
+
+export const ASSIGNABLE_SCREENS: AssignableScreen[] = navigationItems.map((item) => {
+  const base: AssignableScreen = {
+    code: `screen:${item.href}`,
+    title: item.title,
+    href: item.href,
+  };
+  if (SUBTAB_PARENT_HREFS.has(item.href) && item.children?.length) {
+    base.children = item.children.map((child) => ({
+      code: `screen:${child.href}`,
+      title: child.title,
+      href: child.href,
+    }));
   }
-  return [
-    {
-      code: `screen:${item.href}`,
-      title: item.title,
-      href: item.href,
-    },
-  ];
+  return base;
 });
 
 let _rolesMemCache: { orgId: string; roles: RoleItem[]; ts: number } | null = null;

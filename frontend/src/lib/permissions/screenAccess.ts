@@ -103,30 +103,39 @@ export function getAllowedNavItems(
 }
 
 /**
- * Returns `null` when the user has full access to all Orders tabs (wildcard admin or `screen:/orders`),
- * or the list of specifically granted Orders tab keys (e.g. `["delivery"]`) when restricted to sub-tabs.
+ * Returns `null` when the user has full access to all tabs under `basePath`
+ * (wildcard admin or `screen:<basePath>`), or the list of specifically granted
+ * tab keys (e.g. `["delivery"]`) when restricted to sub-tabs.
  */
-export function getAllowedOrdersTabs(
-  user?: ScreenAccessUser | null
+export function getAllowedSubTabs(
+  user?: ScreenAccessUser | null,
+  basePath: string = "/orders"
 ): string[] | null {
   if (!user) return [];
   if (isWildcardAdmin(user)) return null;
 
   const grantedRoutes = getGrantedScreenRoutes(user);
-  if (grantedRoutes.includes("/orders")) {
+  if (grantedRoutes.includes(basePath)) {
     return null;
   }
 
+  const prefix = `${basePath}?tab=`;
   const tabs: string[] = [];
   for (const route of grantedRoutes) {
-    if (route.startsWith("/orders?tab=")) {
-      const tab = route.slice("/orders?tab=".length).trim().toLowerCase().replace(/[^a-z]/g, "");
+    if (route.startsWith(prefix)) {
+      const tab = route.slice(prefix.length).trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
       if (tab && !tabs.includes(tab)) {
         tabs.push(tab);
       }
     }
   }
   return tabs;
+}
+
+export function getAllowedOrdersTabs(
+  user?: ScreenAccessUser | null
+): string[] | null {
+  return getAllowedSubTabs(user, "/orders");
 }
 
 export function hasVisibleSidebar(user?: ScreenAccessUser | null): boolean {
