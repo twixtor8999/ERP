@@ -71,6 +71,7 @@ const NAV_ICON_MAP: Record<string, LucideIcon> = {
   "Deleted Records": Trash2,
   "HSN & GST": Percent,
   "Roll Management": ShieldCheck,
+  "Role Management": ShieldCheck,
 };
 
 interface SidebarNavProps {

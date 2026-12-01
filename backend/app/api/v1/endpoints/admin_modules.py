@@ -1708,6 +1708,46 @@ def update_role_screens(
     }
 
 
+class AdminResetPasswordPayload(BaseModel):
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+@router.post("/users/{user_id}/reset-password", dependencies=[Depends(require_admin_user)])
+def admin_reset_user_password(
+    user_id: str,
+    payload: AdminResetPasswordPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    target_user = db.scalar(
+        select(User).where(
+            User.id == user_id,
+            User.organization_id == current_user.organization_id,
+        )
+    )
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found in your organization")
+
+    target_user.password_hash = hash_password(payload.new_password)
+    db.add(
+        AuditLog(
+            id=str(uuid.uuid4()),
+            organization_id=current_user.organization_id,
+            user_id=current_user.user_id,
+            action="ADMIN_PASSWORD_RESET",
+            entity_type="user",
+            entity_id=target_user.id,
+            new_values={"target_phone": target_user.phone, "reset_by": current_user.user_id},
+        )
+    )
+    db.commit()
+    return {
+        "id": target_user.id,
+        "full_name": target_user.full_name,
+        "message": "Password updated successfully",
+    }
+
+
 
 # ---------------------------------------------------------------------------
 # 4. Organization Profile & Settings
