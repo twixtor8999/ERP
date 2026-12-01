@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { LogOut, ChevronLeft, ChevronRight } from "lucide-react";
 import { SidebarNav } from "@/components/navigation/SidebarNav";
+import { hasVisibleSidebar } from "@/lib/permissions/screenAccess";
 import { useAuthStore } from "@/stores/auth.store";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { cn } from "@/lib/utilities/cn";
@@ -12,6 +13,10 @@ export function Sidebar() {
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
+
+  if (!hasVisibleSidebar(user)) {
+    return null;
+  }
 
   const orgDisplayName = useMemo(() => {
     const cfg = getInvoiceTemplateConfig();

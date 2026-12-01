@@ -37,6 +37,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { navigationItems, type NavItem } from "@/config/navigation.config";
+import { getAllowedNavItems } from "@/lib/permissions/screenAccess";
 import { cn } from "@/lib/utilities/cn";
 import { useAuthStore } from "@/stores/auth.store";
 
@@ -88,23 +89,11 @@ export function SidebarNav({ onItemClick, searchQuery = "", isCollapsed = false 
   const currentSearch = location.search;
   const fullUrl = `${currentPath}${currentSearch}`;
 
-  const normalizedRole = (user?.role || "").toLowerCase().replace(/[-\s/]/g, "_");
-  const isCaRole =
-    normalizedRole === "ca" ||
-    normalizedRole.includes("auditor") ||
-    user?.dashboardRoute === "/dashboard/auditor";
+  const roleAllowedItems = getAllowedNavItems(user, navigationItems);
 
-  const userPerms = user?.permissions || [];
-  const hasWildcard = userPerms.includes("*");
-  const screenPerms = userPerms.filter((p) => p.startsWith("screen:"));
-
-  const roleAllowedItems = hasWildcard
-    ? navigationItems
-    : screenPerms.length > 0
-    ? navigationItems.filter((item) => screenPerms.includes(`screen:${item.href}`))
-    : isCaRole
-    ? navigationItems.filter((item) => item.href === "/ca-reports" || item.href === "/accounts")
-    : navigationItems;
+  if (roleAllowedItems.length === 0) {
+    return null;
+  }
 
   // Ref to the currently active sidebar item — used to auto-scroll it into view
   const activeItemRef = useRef<HTMLAnchorElement | null>(null);

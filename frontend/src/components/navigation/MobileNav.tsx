@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Menu, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SidebarNav } from "./SidebarNav";
+import { hasVisibleSidebar } from "@/lib/permissions/screenAccess";
 import { useAuthStore } from "@/stores/auth.store";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { useNavigate } from "react-router-dom";
@@ -12,6 +13,10 @@ export function MobileNav() {
   const [mobileSearch, setMobileSearch] = useState("");
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
+
+  if (!hasVisibleSidebar(user)) {
+    return null;
+  }
 
   // Prevent background document scrolling and dragging when mobile drawer is open
   useEffect(() => {
