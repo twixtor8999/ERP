@@ -81,11 +81,11 @@ export function RoleScreenAccessPage() {
           Back
         </button>
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <CheckSquare className="w-5 h-5 text-blue-600" />
+          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+            <CheckSquare className="w-6 h-6 text-blue-600" />
             Screen Access {role ? `— ${role.name}` : ""}
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-sm text-slate-500 mt-0.5">
             Tick the screens this role can see in the sidebar. Unticked screens will be hidden.
           </p>
         </div>
@@ -99,10 +99,10 @@ export function RoleScreenAccessPage() {
       ) : (
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-bold text-slate-800">
+            <span className="text-base font-bold text-slate-800">
               {selectedScreens.length} of {ASSIGNABLE_SCREENS.length} screens ticked
               {selectedScreens.length === 0 && (
-                <span className="ml-2 text-xs font-normal text-amber-600">
+                <span className="ml-2 text-sm font-normal text-amber-600">
                   (0 ticked = default role view)
                 </span>
               )}
@@ -111,27 +111,27 @@ export function RoleScreenAccessPage() {
               <button
                 type="button"
                 onClick={() => setSelectedScreens(allCodes)}
-                className="text-xs font-bold text-blue-600 hover:underline cursor-pointer"
+                className="text-sm font-bold text-blue-600 hover:underline cursor-pointer"
               >
                 Tick All
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedScreens([])}
-                className="text-xs font-bold text-slate-500 hover:underline cursor-pointer"
+                className="text-sm font-bold text-slate-500 hover:underline cursor-pointer"
               >
                 Clear All
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {ASSIGNABLE_SCREENS.map((scr) => {
               const checked = selectedScreens.includes(scr.code);
               return (
                 <label
                   key={scr.code}
-                  className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                  className={`flex items-center gap-3 p-3.5 rounded-xl border text-sm font-semibold cursor-pointer transition ${
                     checked
                       ? "bg-blue-50 border-blue-300 text-blue-900"
                       : "bg-slate-50/40 border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -141,7 +141,7 @@ export function RoleScreenAccessPage() {
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleScreen(scr.code)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                   />
                   <span className="truncate">{scr.title}</span>
                 </label>
@@ -153,7 +153,7 @@ export function RoleScreenAccessPage() {
             <button
               type="button"
               onClick={() => navigate("/roles")}
-              className="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="px-4 py-2.5 rounded-lg text-sm font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
             >
               Cancel
             </button>
@@ -161,7 +161,7 @@ export function RoleScreenAccessPage() {
               type="button"
               disabled={saving}
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-xs font-bold bg-[#132038] hover:bg-[#1c2e4f] text-white disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-sm font-bold bg-[#132038] hover:bg-[#1c2e4f] text-white disabled:opacity-60 cursor-pointer"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
               Save Screen Access

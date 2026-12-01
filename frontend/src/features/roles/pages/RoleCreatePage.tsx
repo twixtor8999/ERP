@@ -60,11 +60,11 @@ export function RoleCreatePage() {
           Back
         </button>
         <div>
-          <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
-            <ShieldPlus className="w-5 h-5 text-blue-600" />
+          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+            <ShieldPlus className="w-6 h-6 text-blue-600" />
             Create New Role
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-sm text-slate-500 mt-0.5">
             Example: Driver, Packer, Store Helper — tick the screens this role is allowed to open.
           </p>
         </div>
@@ -125,13 +125,13 @@ export function RoleCreatePage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {ASSIGNABLE_SCREENS.map((scr) => {
               const checked = selectedScreens.includes(scr.code);
               return (
                 <label
                   key={scr.code}
-                  className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                  className={`flex items-center gap-3 p-3.5 rounded-xl border text-sm font-semibold cursor-pointer transition ${
                     checked
                       ? "bg-blue-50 border-blue-300 text-blue-900"
                       : "bg-slate-50/40 border-slate-200 text-slate-700 hover:bg-slate-50"
@@ -141,7 +141,7 @@ export function RoleCreatePage() {
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleScreen(scr.code)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                   />
                   <span className="truncate">{scr.title}</span>
                 </label>
