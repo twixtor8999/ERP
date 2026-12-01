@@ -1,8 +1,9 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Download, Users, SlidersHorizontal, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { computePnlCore } from '../data/pnlEngine';
 import { toast } from 'sonner';
+import { apiClient } from '@/lib/api/client';
 
 interface WholesaleProfitSharingViewProps {
   fromDate: string;
@@ -48,6 +49,29 @@ export function WholesaleProfitSharingView({
   const [partners, setPartners] = useState<PartnerConfig[]>(getStoredPartners());
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [editPartners, setEditPartners] = useState<PartnerConfig[]>(partners);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get<PartnerConfig[]>('/api/v1/admin/profit-sharing')
+      .then((res) => {
+        if (cancelled) return;
+        const remote = res.data;
+        if (Array.isArray(remote) && remote.length > 0) {
+          setPartners(remote);
+          setEditPartners(remote);
+          try {
+            localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(remote));
+          } catch {}
+        }
+      })
+      .catch(() => {
+        // Keep local fallback when API is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Generate list of ISO dates between fromDate and toDate
   const daysList = useMemo(() => {
@@ -137,7 +161,7 @@ export function WholesaleProfitSharingView({
       minimumFractionDigits: 0,
     });
 
-  const handleSavePartners = () => {
+  const handleSavePartners = async () => {
     const sum = editPartners.reduce((acc, p) => acc + (Number(p.percent) || 0), 0);
     if (Math.abs(sum - 100) > 0.01) {
       toast.error(`Partner percentages must add up to 100% (currently ${sum}%)`);
@@ -148,7 +172,12 @@ export function WholesaleProfitSharingView({
       localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(editPartners));
     } catch {}
     setIsConfigOpen(false);
-    toast.success('Partner profit sharing ratios updated');
+    try {
+      await apiClient.put('/api/v1/admin/profit-sharing', { items: editPartners });
+      toast.success('Partner profit sharing ratios updated');
+    } catch {
+      toast.error('Saved locally, but failed to sync partner ratios to server');
+    }
   };
 
   const exportCsv = () => {

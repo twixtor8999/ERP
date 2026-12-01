@@ -8875,6 +8875,64 @@ def save_admin_diesel_rates(
     return {"success": True, "count": len(payload.items)}
 
 
+# ---------------------------------------------------------------------------
+# Profit Sharing Persistence (OrganizationSetting JSON store)
+# ---------------------------------------------------------------------------
+
+
+class SaveProfitSharingPayload(BaseModel):
+    items: list[dict[str, Any]] = []
+
+
+@router.get("/profit-sharing", dependencies=[Depends(require_admin_user)])
+def list_admin_profit_sharing(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "profit_sharing_json",
+        )
+    )
+    if not row or not row.setting_value:
+        return []
+    try:
+        parsed = json.loads(row.setting_value)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+@router.put("/profit-sharing", dependencies=[Depends(require_admin_user)])
+def save_admin_profit_sharing(
+    payload: SaveProfitSharingPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    serialized = json.dumps(payload.items)
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "profit_sharing_json",
+        )
+    )
+    if row:
+        row.setting_value = serialized
+    else:
+        db.add(
+            OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=current_user.organization_id,
+                setting_key="profit_sharing_json",
+                setting_value=serialized,
+            )
+        )
+    db.commit()
+    return {"success": True, "count": len(payload.items)}
+
+
+
 
 
 
