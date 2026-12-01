@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { navigationItems, type NavItem } from "@/config/navigation.config";
 import { cn } from "@/lib/utilities/cn";
+import { useAuthStore } from "@/stores/auth.store";
 
 const NAV_ICON_MAP: Record<string, LucideIcon> = {
   "Home Page": Home,
@@ -81,9 +82,20 @@ interface SidebarNavProps {
 export function SidebarNav({ onItemClick, searchQuery = "", isCollapsed = false }: SidebarNavProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
   const currentPath = location.pathname;
   const currentSearch = location.search;
   const fullUrl = `${currentPath}${currentSearch}`;
+
+  const normalizedRole = (user?.role || "").toLowerCase().replace(/[-\s/]/g, "_");
+  const isCaRole =
+    normalizedRole === "ca" ||
+    normalizedRole.includes("auditor") ||
+    user?.dashboardRoute === "/dashboard/auditor";
+
+  const roleAllowedItems = isCaRole
+    ? navigationItems.filter((item) => item.href === "/ca-reports" || item.href === "/accounts")
+    : navigationItems;
 
   // Ref to the currently active sidebar item — used to auto-scroll it into view
   const activeItemRef = useRef<HTMLAnchorElement | null>(null);
@@ -308,7 +320,7 @@ export function SidebarNav({ onItemClick, searchQuery = "", isCollapsed = false 
 
   const query = searchQuery.trim().toLowerCase();
 
-  const filteredItems = navigationItems.filter((item) => {
+  const filteredItems = roleAllowedItems.filter((item) => {
     if (!query) return true;
     if (item.title.toLowerCase().includes(query)) return true;
     if (item.children?.some((c) => c.title.toLowerCase().includes(query))) return true;

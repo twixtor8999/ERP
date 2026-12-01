@@ -140,6 +140,9 @@ function RoleBasedHomeRedirect() {
   if (role.includes("inventory")) {
     return <Navigate to="/inventory" replace />;
   }
+  if (role.includes("auditor") || role === "ca") {
+    return <Navigate to="/ca-reports" replace />;
+  }
   if (role.includes("crm") || role.includes("telecaller")) {
     return <Navigate to="/crm" replace />;
   }
@@ -237,6 +240,10 @@ export const router = createBrowserRouter([
       {
         path: "dashboard",
         element: lazyPage(() => import("@/features/dashboard/pages/DashboardPage"), "DashboardPage"),
+      },
+      {
+        path: "dashboard/auditor",
+        element: <Navigate to="/ca-reports" replace />,
       },
       {
         path: "dashboard/:roleView",
