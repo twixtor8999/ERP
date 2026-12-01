@@ -12,7 +12,6 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { openPackingSlipWindow } from "@/features/orders/utils/packingSlipPrinter";
-import { useAuthStore } from "@/stores/auth.store";
 import { getAllowedOrdersTabs } from "@/lib/permissions/screenAccess";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";

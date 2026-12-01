@@ -30,12 +30,6 @@ export function RoleCreatePage() {
 
   const allCodes = useMemo(() => ASSIGNABLE_SCREENS.map((s) => s.code), []);
 
-  const toggleScreen = (code: string) => {
-    setSelectedScreens((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
-    );
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {

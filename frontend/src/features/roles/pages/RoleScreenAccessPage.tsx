@@ -47,12 +47,6 @@ export function RoleScreenAccessPage() {
     loadRole();
   }, [roleId, navigate]);
 
-  const toggleScreen = (code: string) => {
-    setSelectedScreens((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
-    );
-  };
-
   const handleSave = async () => {
     if (!role) return;
     try {
