@@ -12,6 +12,8 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { openPackingSlipWindow } from "@/features/orders/utils/packingSlipPrinter";
+import { useAuthStore } from "@/stores/auth.store";
+import { getAllowedOrdersTabs } from "@/lib/permissions/screenAccess";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";
 import { useAuthStore } from "@/stores/auth.store";
@@ -216,10 +218,23 @@ export function WholesaleOrdersPipelineView() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
+  const currentUser = useAuthStore((s) => s.user);
+  const allowedOrdersTabs = getAllowedOrdersTabs(currentUser);
 
   // Active sub-tab: "packing" | "invoice" | "dispatch" | "delivery" | "report"
   const rawTab = searchParams.get("tab") || "packing";
   const activeTab = rawTab.toLowerCase().replace(/[^a-z]/g, "");
+
+  // Enforce sub-tab restrictions when role only grants specific Orders tabs (e.g. Delivery only)
+  useEffect(() => {
+    if (
+      allowedOrdersTabs &&
+      allowedOrdersTabs.length > 0 &&
+      !allowedOrdersTabs.includes(activeTab)
+    ) {
+      navigate(`/orders?tab=${allowedOrdersTabs[0]}`, { replace: true });
+    }
+  }, [allowedOrdersTabs, activeTab, navigate]);
 
   const [orders, setOrders] = useState<PipelineOrder[]>([]);
   const [dispatchError, setDispatchError] = useState<string | null>(null);

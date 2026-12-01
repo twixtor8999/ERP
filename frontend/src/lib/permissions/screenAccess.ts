@@ -84,7 +84,49 @@ export function getAllowedNavItems(
     return [];
   }
 
-  return items.filter((item) => grantedRoutes.includes(item.href));
+  return items
+    .map((item) => {
+      if (grantedRoutes.includes(item.href)) {
+        return item;
+      }
+      if (item.children?.length) {
+        const allowedChildren = item.children.filter((c) =>
+          grantedRoutes.includes(c.href)
+        );
+        if (allowedChildren.length > 0) {
+          return { ...item, children: allowedChildren };
+        }
+      }
+      return null;
+    })
+    .filter((item): item is NavItem => item !== null);
+}
+
+/**
+ * Returns `null` when the user has full access to all Orders tabs (wildcard admin or `screen:/orders`),
+ * or the list of specifically granted Orders tab keys (e.g. `["delivery"]`) when restricted to sub-tabs.
+ */
+export function getAllowedOrdersTabs(
+  user?: ScreenAccessUser | null
+): string[] | null {
+  if (!user) return [];
+  if (isWildcardAdmin(user)) return null;
+
+  const grantedRoutes = getGrantedScreenRoutes(user);
+  if (grantedRoutes.includes("/orders")) {
+    return null;
+  }
+
+  const tabs: string[] = [];
+  for (const route of grantedRoutes) {
+    if (route.startsWith("/orders?tab=")) {
+      const tab = route.slice("/orders?tab=".length).trim().toLowerCase().replace(/[^a-z]/g, "");
+      if (tab && !tabs.includes(tab)) {
+        tabs.push(tab);
+      }
+    }
+  }
+  return tabs;
 }
 
 export function hasVisibleSidebar(user?: ScreenAccessUser | null): boolean {

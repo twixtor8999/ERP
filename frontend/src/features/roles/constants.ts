@@ -20,11 +20,29 @@ export interface RoleItem {
   screen_permissions?: string[];
 }
 
-export const ASSIGNABLE_SCREENS = navigationItems.map((item) => ({
-  code: `screen:${item.href}`,
-  title: item.title,
-  href: item.href,
-}));
+export const ASSIGNABLE_SCREENS = navigationItems.flatMap((item) => {
+  if (item.href === "/orders" && item.children?.length) {
+    return [
+      {
+        code: `screen:${item.href}`,
+        title: `${item.title} (All Tabs)`,
+        href: item.href,
+      },
+      ...item.children.map((child) => ({
+        code: `screen:${child.href}`,
+        title: `${item.title}: ${child.title}`,
+        href: child.href,
+      })),
+    ];
+  }
+  return [
+    {
+      code: `screen:${item.href}`,
+      title: item.title,
+      href: item.href,
+    },
+  ];
+});
 
 let _rolesMemCache: { orgId: string; roles: RoleItem[]; ts: number } | null = null;
 
