@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Save, UserCheck, Building2, FileCheck2, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { Employee } from '../data/mockEmployees';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 interface Props {
@@ -62,7 +63,43 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
   const [formAcn, setFormAcn] = useState(editingEmployee?.acn || editingEmployee?.name || '');
   const [formAcno, setFormAcno] = useState(editingEmployee?.acno || '');
   const [formIfsc, setFormIfsc] = useState(editingEmployee?.ifsc || '');
-  const [formRole, setFormRole] = useState(editingEmployee?.role || 'Sales');
+  const [formRole, setFormRole] = useState(editingEmployee?.role || 'sales_executive');
+  const [roleOptions, setRoleOptions] = useState<Array<{ value: string; label: string }>>(() =>
+    ACCESS_ROLES.map((r) => ({ value: r, label: r }))
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiClient.get('/api/v1/admin/roles');
+        const list = Array.isArray(res.data) ? res.data : res.data?.roles || [];
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+
+        const dbRoles = list
+          .filter((r: any) => r?.slug && r.slug !== 'customer')
+          .map((r: any) => ({
+            value: String(r.slug),
+            label: String(r.name || r.slug),
+          }));
+
+        if (dbRoles.length > 0) {
+          const opts = [...dbRoles, { value: 'No login access', label: 'No login access' }];
+          setRoleOptions(opts);
+          setFormRole((prev) => {
+            if (opts.some((o) => o.value === prev)) return prev;
+            const byName = opts.find((o) => o.label.toLowerCase() === prev.toLowerCase());
+            return byName ? byName.value : (dbRoles[0]?.value ?? prev);
+          });
+        }
+      } catch {
+        // Keep fallback ACCESS_ROLES if offline
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [formPassword, setFormPassword] = useState('123456');
   const [showPassword, setShowPassword] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -273,9 +310,9 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
                   onChange={(e) => setFormRole(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                 >
-                  {ACCESS_ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
+                  {roleOptions.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
                     </option>
                   ))}
                 </select>
@@ -323,9 +360,9 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
                           {' '}and the password above.{' '}
                         </>
                       )}
-                      {formRole === 'CRM'
+                      {formRole.toLowerCase().includes('crm')
                         ? 'CRM users automatically open the CRM Telecaller portal.'
-                        : formRole === 'Billing'
+                        : formRole === 'Billing' || formRole.toLowerCase().includes('cashier')
                         ? 'Billing users automatically open the POS Billing counter.'
                         : 'Permissions are assigned automatically based on the selected Access Role.'}
                     </p>

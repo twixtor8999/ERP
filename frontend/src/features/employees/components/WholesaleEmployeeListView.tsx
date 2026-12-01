@@ -193,11 +193,11 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
             const firstName = nameParts[0] || savedEmp.name.trim();
             const lastName = nameParts.slice(1).join(' ');
             const hasLoginAccess = savedEmp.role !== 'No login access';
-            const roleSlug = ROLE_SLUG_MAP[savedEmp.role] || 'employee';
+            const roleSlug = ROLE_SLUG_MAP[savedEmp.role] || savedEmp.role || 'employee';
 
             let resolvedCode = nextCode;
             try {
-              const res = await apiClient.post('/admin/employees', {
+              const res = await apiClient.post('/api/v1/admin/employees', {
                 first_name: firstName,
                 last_name: lastName || null,
                 phone: savedEmp.ph,
@@ -244,26 +244,26 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
           {onBack && (
             <button
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
           )}
-          <h1 className="text-2xl font-bold tracking-tight text-navy-950">Employee List</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Employee List</h1>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Create New Employee</span>
           </button>
           <button
             onClick={handleExport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>Export</span>
