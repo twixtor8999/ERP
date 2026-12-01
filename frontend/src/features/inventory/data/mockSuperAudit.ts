@@ -21,8 +21,8 @@ export function getInitialSuperAuditItems(): SuperAuditItem[] {
 
 export const INITIAL_SUPER_AUDIT_HISTORY: ApprovedSuperAuditReport[] = [];
 
-const AUDIT_STORAGE_KEY = 'erp_super_stock_audit_live_v2';
-const HISTORY_STORAGE_KEY = 'erp_super_stock_audit_history_v2';
+const AUDIT_STORAGE_KEY = 'erp_super_stock_audit_live_v3';
+const HISTORY_STORAGE_KEY = 'erp_super_stock_audit_history_v3';
 
 export function getStoredSuperAuditItems(): SuperAuditItem[] {
   if (typeof window === 'undefined') return getInitialSuperAuditItems();
