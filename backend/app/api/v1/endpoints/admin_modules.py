@@ -445,7 +445,7 @@ def sanitize_csv_cell(val: Any) -> str:
     return s
 
 
-@router.post("/products", status_code=status.HTTP_201_CREATED)
+@router.post("/products", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_product(
     payload: CreateProductPayload,
     current_user: AuthContext = Depends(get_current_user),
@@ -680,7 +680,7 @@ def create_admin_product(
     }
 
 
-@router.put("/products/{product_id}")
+@router.put("/products/{product_id}", dependencies=[Depends(require_admin_user)])
 def update_admin_product(
     product_id: str,
     payload: UpdateProductPayload,
@@ -858,7 +858,7 @@ def update_admin_product(
     return {"message": "Product master updated successfully", "product_id": product.id}
 
 
-@router.delete("/products/{product_id}")
+@router.delete("/products/{product_id}", dependencies=[Depends(require_admin_user)])
 def delete_admin_product(
     product_id: str,
     current_user: AuthContext = Depends(get_current_user),
