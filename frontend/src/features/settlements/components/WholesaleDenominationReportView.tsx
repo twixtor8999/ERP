@@ -15,6 +15,7 @@ import {
 import { CashDenominationVoucherDetailView } from './CashDenominationVoucherDetailView';
 import { WholesaleDenominationCountView } from './WholesaleDenominationCountView';
 import { toast } from 'sonner';
+import { apiClient } from '@/lib/api/client';
 import { getIstDateString, isDateInRange, normalizeDateToIso } from '@/lib/utilities/istTime';
 
 export const WholesaleDenominationReportView: React.FC = () => {
@@ -141,6 +142,102 @@ export const WholesaleDenominationReportView: React.FC = () => {
       window.removeEventListener("storage", syncPipelineDenominations);
     };
   }, []);
+
+  // Fetch live denomination & pending settlement summary from PostgreSQL
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiClient.get('/api/v1/admin/vehicles/settlement-summary', {
+          params: {
+            date_from: appliedFromDate || todayIso,
+            date_to: appliedToDate || todayIso,
+          },
+        });
+        const rows = Array.isArray(res.data?.rows) ? res.data.rows : [];
+        if (cancelled || rows.length === 0) return;
+
+        const dateDmY = (appliedToDate || todayIso).split('-').reverse().join('-');
+        const settledFromApi: VehicleDenominationRecord[] = [];
+        const pendingFromApi: VehicleDenominationRecord[] = [];
+
+        for (const r of rows) {
+          const vNo = String(r.vehicle_number || '');
+          if (!vNo) continue;
+          if (r.has_denomination && r.denomination) {
+            const d = r.denomination;
+            settledFromApi.push({
+              id: `DEN-${dateDmY}-${vNo}`,
+              date: dateDmY,
+              vehicleNo: vNo,
+              driverName: String(r.driver_name || 'Driver'),
+              ordersCount: Number(r.orders_count) || 0,
+              netSales: Number(r.net_amount) || 0,
+              qrAmount: Number(d.qr_total ?? r.qr_payment) || 0,
+              cashAmount: Number(d.cash_total) || 0,
+              diff: Number(d.difference) || 0,
+              counts: {
+                n500: Number(d.note_500) || 0,
+                n200: Number(d.note_200) || 0,
+                n100: Number(d.note_100) || 0,
+                n50: Number(d.note_50) || 0,
+                n20: Number(d.note_20) || 0,
+                n10: Number(d.note_10) || 0,
+                coins: Number(d.coins) || 0,
+              },
+              settledBy: 'Admin',
+              settledAt: `${dateDmY}`,
+              status: 'settled',
+            });
+          } else if ((Number(r.orders_count) || 0) > 0 && (Number(r.net_amount) || 0) > 0) {
+            const netSales = Number(r.net_amount) || 0;
+            const qrAmount = Number(r.qr_payment) || 0;
+            pendingFromApi.push({
+              id: `PEND-${dateDmY}_${vNo}`,
+              date: dateDmY,
+              vehicleNo: vNo,
+              driverName: String(r.driver_name || 'Driver'),
+              ordersCount: Number(r.orders_count) || 0,
+              netSales,
+              qrAmount,
+              cashAmount: 0,
+              diff: -(netSales - qrAmount),
+              counts: { n500: 0, n200: 0, n100: 0, n50: 0, n20: 0, n10: 0, coins: 0 },
+              settledBy: '',
+              settledAt: '',
+              status: 'pending',
+            });
+          }
+        }
+
+        if (!cancelled) {
+          if (settledFromApi.length > 0) {
+            setRecords((prev) => {
+              const map = new Map(prev.map((x) => [`${x.date}_${x.vehicleNo}`, x]));
+              for (const item of settledFromApi) {
+                map.set(`${item.date}_${item.vehicleNo}`, item);
+              }
+              return Array.from(map.values());
+            });
+          }
+          if (pendingFromApi.length > 0) {
+            setPendingList((prev) => {
+              const map = new Map(prev.map((x) => [`${x.date}_${x.vehicleNo}`, x]));
+              for (const item of pendingFromApi) {
+                map.set(`${item.date}_${item.vehicleNo}`, item);
+              }
+              return Array.from(map.values());
+            });
+          }
+        }
+      } catch {
+        // Keep existing local state on transient API failure
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedFromDate, appliedToDate, todayIso]);
 
   // Dedicated 2nd Page: Check if viewing a specific voucher
   const activeRecord = useMemo(() => {
