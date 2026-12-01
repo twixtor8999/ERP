@@ -4999,32 +4999,7 @@ export const INITIAL_INVENTORY_SKUS: InventorySku[] = [
   }
 ];
 
-export const INITIAL_PUNCH_ORDERS: PunchOrderItem[] = [
-  {
-    orderId: "1795159412746531",
-    orderNo: "ORD-1474",
-    customerName: "I D biradar",
-    village: "Kanamadi",
-    orderDate: "2026-11-21",
-    skuId: 1794579615417490,
-    skuName: "BUMTUM BABY DIAPER 10 RS ( S1 4-8KG 1PANS PKT )",
-    qty: 24,
-    rate: 8,
-    status: "invoiced",
-  },
-  {
-    orderId: "1795152842941531",
-    orderNo: "ORD-1486",
-    customerName: "Jagadev",
-    village: "Kanamadi",
-    orderDate: "2026-11-21",
-    skuId: 1792862514829293,
-    skuName: "Sugar S-30 50Kg Bag",
-    qty: 1,
-    rate: 2760,
-    status: "invoiced",
-  },
-];
+export const INITIAL_PUNCH_ORDERS: PunchOrderItem[] = [];
 
 const INVENTORY_SKU_KEY = "ai_smart_bazar_inventory_skus_v5";
 const PUNCH_ORDERS_KEY = "ai_smart_bazar_punch_orders_v3";
