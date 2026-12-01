@@ -50929,8 +50929,8 @@ export const INITIAL_CUSTOMERS: CustomerRecord[] = [
   }
 ];
 
-let memCustomers: CustomerRecord[] = INITIAL_CUSTOMERS;
-let memRoutes: RouteRecord[] = INITIAL_ROUTES;
+let memCustomers: CustomerRecord[] = [];
+let memRoutes: RouteRecord[] = [];
 
 export function getStoredCustomers(): CustomerRecord[] {
   return memCustomers;

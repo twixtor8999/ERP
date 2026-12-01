@@ -478,24 +478,23 @@ export const INITIAL_DIESEL_RATES: DieselRateRecord[] = [
   }
 ];
 
-const STORAGE_KEY_VEHICLES = "erp_vehicles_list_v2";
-const STORAGE_KEY_TRIPS = "erp_vehicle_trips_v2";
-const STORAGE_KEY_DIESEL = "erp_diesel_rates_v2";
+const STORAGE_KEY_VEHICLES = "erp_vehicles_list_v3";
+const STORAGE_KEY_TRIPS = "erp_vehicle_trips_v3";
+const STORAGE_KEY_DIESEL = "erp_diesel_rates_v3";
 
-let memVehicles: VehicleRecord[] = [...INITIAL_VEHICLES];
-let memTrips: VehicleTripRecord[] = [...INITIAL_TRIPS];
-let memDieselRates: DieselRateRecord[] = [...INITIAL_DIESEL_RATES];
+let memVehicles: VehicleRecord[] = [];
+let memTrips: VehicleTripRecord[] = [];
+let memDieselRates: DieselRateRecord[] = [];
 
 export function getStoredVehicles(): VehicleRecord[] {
   try {
     const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_VEHICLES) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {}
-  if (memVehicles.length > 0) return memVehicles;
-  return INITIAL_VEHICLES;
+  return memVehicles;
 }
 
 export function saveStoredVehicles(list: VehicleRecord[]): void {
@@ -512,11 +511,10 @@ export function getStoredTrips(): VehicleTripRecord[] {
     const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_TRIPS) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {}
-  if (memTrips.length > 0) return memTrips;
-  return INITIAL_TRIPS;
+  return memTrips;
 }
 
 export function saveStoredTrips(list: VehicleTripRecord[]): void {
@@ -533,11 +531,10 @@ export function getStoredDieselRates(): DieselRateRecord[] {
     const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_DIESEL) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {}
-  if (memDieselRates.length > 0) return memDieselRates;
-  return INITIAL_DIESEL_RATES;
+  return memDieselRates;
 }
 
 export function saveStoredDieselRates(list: DieselRateRecord[]): void {

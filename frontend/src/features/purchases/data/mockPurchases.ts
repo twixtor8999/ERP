@@ -3844,24 +3844,23 @@ export const INITIAL_PURCHASES: PurchaseRecord[] = [
 
 export const INITIAL_DEBIT_NOTES: DebitNoteRecord[] = [];
 
-const STORAGE_KEY_VENDORS = "erp_purchases_vendors_v2";
-const STORAGE_KEY_PURCHASES = "erp_purchases_list_v2";
-const STORAGE_KEY_DEBITS = "erp_purchases_debits_v2";
+const STORAGE_KEY_VENDORS = "erp_purchases_vendors_v3";
+const STORAGE_KEY_PURCHASES = "erp_purchases_list_v3";
+const STORAGE_KEY_DEBITS = "erp_purchases_debits_v3";
 
-let memVendors: VendorRecord[] = [...INITIAL_VENDORS];
-let memPurchases: PurchaseRecord[] = [...INITIAL_PURCHASES];
-let memDebitNotes: DebitNoteRecord[] = [...INITIAL_DEBIT_NOTES];
+let memVendors: VendorRecord[] = [];
+let memPurchases: PurchaseRecord[] = [];
+let memDebitNotes: DebitNoteRecord[] = [];
 
 export function getStoredVendors(): VendorRecord[] {
   try {
     const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_VENDORS) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {}
-  if (memVendors.length > 0) return memVendors;
-  return INITIAL_VENDORS;
+  return memVendors;
 }
 
 export function saveStoredVendors(list: VendorRecord[]) {
@@ -3878,28 +3877,10 @@ export function getStoredPurchases(): PurchaseRecord[] {
     const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_PURCHASES) : null;
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const initialMap = new Map(INITIAL_PURCHASES.map((p) => [p.invoiceNo.trim().toUpperCase(), p]));
-        return parsed.map((p: PurchaseRecord) => {
-          const init = initialMap.get((p.invoiceNo || "").trim().toUpperCase());
-          if (init) {
-            const hasNoLines = !p.lines || p.lines.length === 0;
-            const hasZeroAmt = !p.totalAmount || p.totalAmount <= 0;
-            const isPlaceholderVendor = p.vendorName === "SHA HIRACHAND DONGARCHAND & CO" && init.vendorName !== p.vendorName;
-            if (hasNoLines || hasZeroAmt || isPlaceholderVendor) {
-              return {
-                ...init,
-                status: p.status || init.status,
-              };
-            }
-          }
-          return p;
-        });
-      }
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {}
-  if (memPurchases.length > 0) return memPurchases;
-  return INITIAL_PURCHASES;
+  return memPurchases;
 }
 
 export function saveStoredPurchases(list: PurchaseRecord[]) {

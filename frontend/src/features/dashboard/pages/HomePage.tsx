@@ -1,13 +1,11 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, CheckSquare, Users, Package, ShoppingBag, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
-import { getStoredCustomers, getStoredRoutes } from "@/features/customers/data/mockCustomers";
-import { getStoredSkuProducts } from "@/features/products/data/mockProducts";
-import { getAllMergedPnlOrders } from "@/features/pnl/data/pnlEngine";
+import { apiClient } from "@/lib/api/client";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 
 export function HomePage() {
@@ -15,20 +13,69 @@ export function HomePage() {
   const [pageSearch, setPageSearch] = useState("");
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
 
-  const summary = useMemo(() => {
-    const customers = getStoredCustomers();
-    const routes = getStoredRoutes();
-    const skus = getStoredSkuProducts();
-    const orders = getAllMergedPnlOrders();
-    const cfg = getInvoiceTemplateConfig();
-    const stockValue = skus.reduce((s, k) => s + k.stock * k.cost, 0);
-    return {
-      companyName: cfg.companyName || "SIDDESHWAR ENTERPRISES",
-      customersCount: customers.length,
-      routesCount: routes.length,
-      skusCount: skus.length,
-      ordersCount: orders.filter((o) => o.st !== "cancelled").length,
-      stockValue: Math.round(stockValue),
+  const cfg = getInvoiceTemplateConfig();
+  const [summary, setSummary] = useState({
+    companyName: cfg.companyName || "SIDDESHWAR ENTERPRISES",
+    customersCount: 0,
+    routesCount: 0,
+    skusCount: 0,
+    ordersCount: 0,
+    stockValue: 0,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [custRes, prodRes, ordRes] = await Promise.allSettled([
+          apiClient.get("/api/v1/admin/customers"),
+          apiClient.get("/api/v1/admin/products"),
+          apiClient.get("/api/v1/admin/crm/orders"),
+        ]);
+
+        const toList = (res: PromiseSettledResult<any>): any[] => {
+          if (res.status !== "fulfilled") return [];
+          const d = res.value?.data;
+          if (Array.isArray(d)) return d;
+          if (Array.isArray(d?.items)) return d.items;
+          if (Array.isArray(d?.data)) return d.data;
+          return [];
+        };
+
+        const customers = toList(custRes);
+        const products = toList(prodRes);
+        const orders = toList(ordRes);
+
+        const routeSet = new Set(
+          customers
+            .map((c: any) => String(c.route || c.beat_route || c.city || "").trim())
+            .filter(Boolean)
+        );
+        const stockVal = products.reduce(
+          (sum: number, p: any) =>
+            sum + Number(p.stock ?? p.quantity_on_hand ?? 0) * Number(p.cost ?? p.cost_price ?? 0),
+          0
+        );
+        const activeOrders = orders.filter(
+          (o: any) => String(o.status || o.st || "").toLowerCase() !== "cancelled"
+        ).length;
+
+        if (!cancelled) {
+          setSummary((prev) => ({
+            ...prev,
+            customersCount: customers.length,
+            routesCount: routeSet.size,
+            skusCount: products.length,
+            ordersCount: activeOrders,
+            stockValue: Math.round(stockVal),
+          }));
+        }
+      } catch {
+        // Keep 0 counts on error rather than displaying stale mock data
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
   }, []);
 

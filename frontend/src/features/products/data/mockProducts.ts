@@ -4179,18 +4179,18 @@ export const INITIAL_SKUS: SkuProduct[] = [
   }
 ];
 
-const SKU_STORAGE_KEY = "erp_products_sku_catalog_v2";
+const SKU_STORAGE_KEY = "erp_products_sku_catalog_v3";
 
 export function getStoredSkus(): SkuProduct[] {
   try {
     const raw = localStorage.getItem(SKU_STORAGE_KEY);
     if (!raw) {
-      localStorage.setItem(SKU_STORAGE_KEY, JSON.stringify(INITIAL_SKUS));
-      return INITIAL_SKUS;
+      return [];
     }
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_SKUS;
+    return [];
   }
 }
 

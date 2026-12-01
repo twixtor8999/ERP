@@ -347,12 +347,7 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
 
   const map = new Map<string, CrmOrderRecord>();
 
-  // 1. Initial CRM Demo Orders
-  for (const o of INITIAL_CRM_ORDERS) {
-    map.set(o.orderNo, o);
-  }
-
-  // 2. Read from crm_orders_master and crm_reports_*
+  // 1. Read from crm_orders_master and crm_reports_*
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
