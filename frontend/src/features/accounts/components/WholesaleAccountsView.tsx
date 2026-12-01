@@ -76,115 +76,8 @@ export const NXVTC: Record<string, string> = {
 // ============================================================================
 // Base Financial Anchors (24-11-2026 Reference Live System)
 // ============================================================================
-const BASE_DATE_ISO = "2026-11-24";
-const BASE_CASH_OPENING = 2099501; // Opening Cash on 24-11-2026
-const BASE_BANK_OPENING = -263841; // Bank OD / Current Account opening balance
-
-// Live 9 order receipts from 24-11-2026 reference app
-const REFERENCE_LIVE_RECEIPTS: Omit<CashBankEntry, "balance">[] = [
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Timmanna bandiwaddar · ORD-1522",
-    moneyIn: 90,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1522 payment collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Anilkumar · 18TH CROSS NEAR TELAGI · INV-500",
-    moneyIn: 6180,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order INV-500 cash received",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "MAMATAJ NADAF · ORD-1528",
-    moneyIn: 4290,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1528 payment collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Raju kholar · ORD-1527",
-    moneyIn: 1590,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1527 cash collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Sangamesh Kolkar · ORD-1526",
-    moneyIn: 375,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1526 cash collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Somangouda Patil · ORD-1529",
-    moneyIn: 3190,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1529 payment collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Suresha · Mulawad Village · ORD-1511",
-    moneyIn: 11930,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1511 cash collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "Suresha · Mulawad Village · ORD-1512",
-    moneyIn: 4770,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1512 cash collected",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Receipt",
-    party: "CHANDARKANT · ORD-1515",
-    moneyIn: 2262,
-    moneyOut: 0,
-    type: "Cash",
-    narration: "Delivered order ORD-1515 cash collected",
-  },
-];
-
-const REFERENCE_BANK_RECEIPTS: Omit<CashBankEntry, "balance">[] = [
-  {
-    date: "24-11-2026",
-    voucher: "QR Receipt",
-    party: "Ramesh M Genni · UTR-43219800",
-    moneyIn: 6800,
-    moneyOut: 0,
-    type: "Bank",
-    narration: "UPI QR payment verified UTR 43219800",
-  },
-  {
-    date: "24-11-2026",
-    voucher: "Payment",
-    party: "HDFC Bank Charges",
-    moneyIn: 0,
-    moneyOut: 236,
-    type: "Bank",
-    narration: "Current Account quarterly maintenance charges",
-  },
-];
+const BASE_CASH_OPENING = 0;
+const BASE_BANK_OPENING = 0;
 
 const STORAGE_SETTLEMENTS = "ai_smart_bazar_settlements_v5";
 
@@ -436,23 +329,9 @@ export function WholesaleAccountsView() {
       console.warn("Error parsing settlements in Accounts", e);
     }
 
-    const baseDateInRange =
-      allDatesActive || isDateInRange(BASE_DATE_ISO, appliedFromDate, appliedToDate);
+    const baseCashList = pipelineReceipts.filter((r) => r.type === "Cash");
 
-    // If no fresh pipeline orders found for the date, use the live production receipts
-    const baseCashList =
-      pipelineReceipts.filter((r) => r.type === "Cash").length > 0
-        ? pipelineReceipts.filter((r) => r.type === "Cash")
-        : baseDateInRange
-        ? REFERENCE_LIVE_RECEIPTS
-        : [];
-
-    const baseBankList =
-      pipelineReceipts.filter((r) => r.type === "Bank").length > 0
-        ? pipelineReceipts.filter((r) => r.type === "Bank")
-        : baseDateInRange
-        ? REFERENCE_BANK_RECEIPTS
-        : [];
+    const baseBankList = pipelineReceipts.filter((r) => r.type === "Bank");
 
     // Ingest expenses
     const storedExpenses = getStoredExpenses();

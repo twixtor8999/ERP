@@ -4238,7 +4238,7 @@ export const INITIAL_AUTO_PO: AutoPoItem[] = [
   }
 ];
 export function getStoredAutoPo(): AutoPoItem[] {
-  return INITIAL_AUTO_PO;
+  return [];
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────

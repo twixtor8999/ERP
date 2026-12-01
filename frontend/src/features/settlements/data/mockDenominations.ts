@@ -99,11 +99,11 @@ export const INITIAL_DENOMINATIONS: VehicleDenominationRecord[] = [
 
 export const PENDING_DENOMINATIONS: VehicleDenominationRecord[] = [];
 
-const STORAGE_KEY = 'erp_denominations_records';
-const SETTLEMENTS_STORAGE_KEY = 'ai_smart_bazar_settlements_v5';
+const STORAGE_KEY = 'erp_denominations_records_v2';
+const SETTLEMENTS_STORAGE_KEY = 'ai_smart_bazar_settlements_v6';
 
 export function getStoredDenominations(): VehicleDenominationRecord[] {
-  if (typeof window === 'undefined') return INITIAL_DENOMINATIONS;
+  if (typeof window === 'undefined') return [];
   try {
     const recordsMap = new Map<string, VehicleDenominationRecord>();
 
@@ -165,9 +165,9 @@ export function getStoredDenominations(): VehicleDenominationRecord[] {
       return Array.from(recordsMap.values());
     }
 
-    return INITIAL_DENOMINATIONS;
+    return [];
   } catch {
-    return INITIAL_DENOMINATIONS;
+    return [];
   }
 }
 

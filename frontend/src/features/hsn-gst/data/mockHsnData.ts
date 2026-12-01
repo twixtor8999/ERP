@@ -577,20 +577,17 @@ export const INITIAL_HSN_CODES: HsnGstRecord[] = [
   }
 ];
 
-const STORAGE_KEY = 'erp_hsn_gst_master_matrix_v2';
+const STORAGE_KEY = 'erp_hsn_gst_master_matrix_v3';
 
 export function getStoredHsnCodes(): HsnGstRecord[] {
-  if (typeof window === 'undefined') return INITIAL_HSN_CODES;
+  if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_HSN_CODES));
-      return INITIAL_HSN_CODES;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_HSN_CODES;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_HSN_CODES;
+    return [];
   }
 }
 

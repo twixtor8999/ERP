@@ -5084,12 +5084,12 @@ export function getStoredPunchOrders(): PunchOrderItem[] {
   try {
     const raw = localStorage.getItem(PUNCH_ORDERS_KEY);
     if (!raw) {
-      localStorage.setItem(PUNCH_ORDERS_KEY, JSON.stringify(INITIAL_PUNCH_ORDERS));
-      return INITIAL_PUNCH_ORDERS;
+      return [];
     }
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_PUNCH_ORDERS;
+    return [];
   }
 }
 

@@ -158,9 +158,8 @@ export function WholesaleExpensesView() {
       .reduce((sum, e) => sum + e.amt, 0);
   }, [filteredExpenses]);
 
-  // Exact client opening balance figures from reference screenshot 1
-  const openingCash = 19930;
-  const openingCredit = 53810;
+  const openingCash = 0;
+  const openingCredit = 0;
   const totalOpening = openingCash + openingCredit;
   const totalToday = cashExpensesToday + creditExpensesToday;
 

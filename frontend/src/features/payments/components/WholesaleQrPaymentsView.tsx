@@ -26,60 +26,7 @@ export interface QrPaymentRow {
   screenshotUrl?: string;
 }
 
-const SAMPLE_QR_PAYMENTS: QrPaymentRow[] = [
-  {
-    sl: 1,
-    date: "24-11-2026",
-    customerName: "Ramesh M Genni",
-    vehicleNo: "KA28AA6256",
-    village: "Tamba",
-    utrNumber: "432198001244",
-    invoiceNumber: "INV-1024",
-    orderNumber: "ORD-1024",
-    orderTotal: 6800,
-    cash: 0,
-    bankPaid: 0,
-    qrReceived: 6800,
-    txnStatus: "Success",
-    matched: "Yes",
-    isMatched: true,
-    screenshotUrl: "/favicon.png",
-  },
-  {
-    sl: 2,
-    date: "24-11-2026",
-    customerName: "B M Kirana Store",
-    vehicleNo: "KA28AA6256",
-    village: "Bijapur (Rural)",
-    utrNumber: "432198005512",
-    invoiceNumber: "INV-1025",
-    orderNumber: "ORD-1025",
-    orderTotal: 15000,
-    cash: 10000,
-    bankPaid: 0,
-    qrReceived: 5000,
-    txnStatus: "Success",
-    matched: "Yes",
-    isMatched: true,
-  },
-  {
-    sl: 3,
-    date: "22-11-2026",
-    customerName: "Hanamant Tonashyal",
-    vehicleNo: "KA28AC0349",
-    village: "Bijapur (Rural)",
-    utrNumber: "",
-    invoiceNumber: "INV-1026",
-    orderNumber: "ORD-1026",
-    orderTotal: 4000,
-    cash: 0,
-    bankPaid: 0,
-    qrReceived: 4000,
-    txnStatus: "UTR missing",
-    matched: "Yes",
-    isMatched: true,
-  },
-];
+const SAMPLE_QR_PAYMENTS: QrPaymentRow[] = [];
 
 export function WholesaleQrPaymentsView() {
   const navigate = useNavigate();

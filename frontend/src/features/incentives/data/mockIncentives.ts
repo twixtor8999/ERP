@@ -1744,20 +1744,18 @@ export const INITIAL_TARGET_STATUS_ROWS: TargetStatusRow[] = [
 ];
 
 // LocalStorage helpers
-const SKU_TGT_KEY = 'erp_incentives_sku_targets_v3';
-const SCH_TGT_KEY = 'erp_incentives_scheme_targets_v3';
-const ACH_TGT_KEY = 'erp_incentives_achieved_targets_v3';
-const STAT_TGT_KEY = 'erp_incentives_status_rows_v3';
+const SKU_TGT_KEY = 'erp_incentives_sku_targets_v4';
+const SCH_TGT_KEY = 'erp_incentives_scheme_targets_v4';
+const ACH_TGT_KEY = 'erp_incentives_achieved_targets_v4';
+const STAT_TGT_KEY = 'erp_incentives_status_rows_v4';
 export function getStoredSkuTargets(): SkuTargetItem[] {
   try {
     const raw = localStorage.getItem(SKU_TGT_KEY);
-    if (!raw) {
-      localStorage.setItem(SKU_TGT_KEY, JSON.stringify(INITIAL_SKU_TARGETS));
-      return INITIAL_SKU_TARGETS;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_SKU_TARGETS;
+    return [];
   }
 }
 
@@ -1772,13 +1770,11 @@ export function saveStoredSkuTargets(list: SkuTargetItem[]) {
 export function getStoredSchemeTargets(): SchemeTarget[] {
   try {
     const raw = localStorage.getItem(SCH_TGT_KEY);
-    if (!raw) {
-      localStorage.setItem(SCH_TGT_KEY, JSON.stringify(INITIAL_SCHEME_TARGETS));
-      return INITIAL_SCHEME_TARGETS;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_SCHEME_TARGETS;
+    return [];
   }
 }
 
@@ -1793,13 +1789,11 @@ export function saveStoredSchemeTargets(list: SchemeTarget[]) {
 export function getStoredAchievedTargets(): AchievedTargetRecord[] {
   try {
     const raw = localStorage.getItem(ACH_TGT_KEY);
-    if (!raw) {
-      localStorage.setItem(ACH_TGT_KEY, JSON.stringify(INITIAL_ACHIEVED_TARGETS));
-      return INITIAL_ACHIEVED_TARGETS;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_ACHIEVED_TARGETS;
+    return [];
   }
 }
 
@@ -1814,13 +1808,11 @@ export function saveStoredAchievedTargets(list: AchievedTargetRecord[]) {
 export function getStoredStatusRows(): TargetStatusRow[] {
   try {
     const raw = localStorage.getItem(STAT_TGT_KEY);
-    if (!raw) {
-      localStorage.setItem(STAT_TGT_KEY, JSON.stringify(INITIAL_TARGET_STATUS_ROWS));
-      return INITIAL_TARGET_STATUS_ROWS;
-    }
-    return JSON.parse(raw);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return INITIAL_TARGET_STATUS_ROWS;
+    return [];
   }
 }
 
