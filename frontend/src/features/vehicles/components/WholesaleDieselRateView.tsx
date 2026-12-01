@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Save } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import {
   getStoredDieselRates,
   saveStoredDieselRates,
@@ -20,9 +21,28 @@ export function WholesaleDieselRateView() {
   const [inputRate, setInputRate] = useState<string>(rates[0]?.rate ? String(rates[0].rate) : "");
   const [inputDate, setInputDate] = useState<string>(todayStr);
 
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get("/api/v1/admin/diesel-rates")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setRates(res.data);
+          saveStoredDieselRates(res.data);
+          if (res.data[0]?.rate) {
+            setInputRate(String(res.data[0].rate));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const currentRate = rates[0]?.rate || 0;
 
-  const handleSaveRate = (e: React.FormEvent) => {
+  const handleSaveRate = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = parseFloat(inputRate);
     if (!r || r <= 0 || r > 500) {
@@ -58,7 +78,12 @@ export function WholesaleDieselRateView() {
     const updated = [newRec, ...rates];
     setRates(updated);
     saveStoredDieselRates(updated);
-    toast.success(`Diesel rate ₹${r} / litre saved and applied to trips!`);
+    try {
+      await apiClient.put("/api/v1/admin/diesel-rates", { items: updated });
+      toast.success(`Diesel rate ₹${r} / litre saved to PostgreSQL!`);
+    } catch {
+      toast.success(`Diesel rate ₹${r} / litre saved locally!`);
+    }
   };
 
   const filteredRates = rates.filter((r) => {

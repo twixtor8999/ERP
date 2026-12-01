@@ -8818,6 +8818,64 @@ def save_admin_offer_letters(
     return {"success": True, "count": len(payload.items)}
 
 
+# ---------------------------------------------------------------------------
+# Diesel Rates Persistence (OrganizationSetting JSON store)
+# ---------------------------------------------------------------------------
+
+
+class SaveDieselRatesPayload(BaseModel):
+    items: list[dict[str, Any]] = []
+
+
+@router.get("/diesel-rates", dependencies=[Depends(require_admin_user)])
+def list_admin_diesel_rates(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "diesel_rates_json",
+        )
+    )
+    if not row or not row.setting_value:
+        return []
+    try:
+        parsed = json.loads(row.setting_value)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+@router.put("/diesel-rates", dependencies=[Depends(require_admin_user)])
+def save_admin_diesel_rates(
+    payload: SaveDieselRatesPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    serialized = json.dumps(payload.items)
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "diesel_rates_json",
+        )
+    )
+    if row:
+        row.setting_value = serialized
+    else:
+        db.add(
+            OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=current_user.organization_id,
+                setting_key="diesel_rates_json",
+                setting_value=serialized,
+            )
+        )
+    db.commit()
+    return {"success": True, "count": len(payload.items)}
+
+
+
 
 
 
