@@ -502,8 +502,24 @@ export function WholesaleOrdersPipelineView() {
     amount: number;
     branch_name: string;
     order_number: string;
+    expires_in_seconds?: number;
   } | null>(null);
   const [generatingQr, setGeneratingQr] = useState(false);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState(0);
+
+  // Countdown timer (2:30) for active delivery QR popup
+  useEffect(() => {
+    if (!generatedQr) return;
+    if (qrSecondsLeft <= 0) {
+      setGeneratedQr(null);
+      toast.info("QR code expired after 2:30. Click Generate QR again if needed.");
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setQrSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [generatedQr, qrSecondsLeft]);
 
   // Reset per-order delivery form state whenever switching viewed orders
   useEffect(() => {
@@ -513,6 +529,7 @@ export function WholesaleOrdersPipelineView() {
     setQrBoxFocused(false);
     setFullReturnRemarks("");
     setGeneratedQr(null);
+    setQrSecondsLeft(0);
     setDeliveryUtrNumber(viewingOrder?.utrNumber || "");
     setDeliverySlipDataUrl(viewingOrder?.screenshotUrl || "");
     setDeliverySlipName(viewingOrder?.screenshotUrl ? "Uploaded slip" : "");
@@ -1784,6 +1801,7 @@ export function WholesaleOrdersPipelineView() {
                       order_number: viewingOrder?.orderNo,
                       amount: qrAmountNum,
                     });
+                    setQrSecondsLeft(res.data?.expires_in_seconds ?? 150);
                     setGeneratedQr(res.data);
                     setQrBoxFocused(true);
                   } catch (err: any) {
@@ -1829,32 +1847,78 @@ export function WholesaleOrdersPipelineView() {
           </div>
 
           {generatedQr && (
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center gap-4">
-              <img
-                src={generatedQr.qr_svg_data_url}
-                alt="UPI Payment QR"
-                className="w-36 h-36 bg-white p-1.5 rounded-md border border-slate-300 shrink-0"
-              />
-              <div className="space-y-1 text-xs">
-                <div className="font-bold text-slate-900 text-sm">
-                  Scan &amp; Pay ₹{generatedQr.amount.toLocaleString("en-IN")}
+            <div
+              className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+              onClick={() => setGeneratedQr(null)}
+            >
+              <div
+                className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-4 py-3 bg-[#0f2d59] text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <QrCode className="w-4 h-4 text-amber-300" />
+                    <span className="font-bold text-sm">
+                      Scan &amp; Pay ₹{generatedQr.amount.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                        qrSecondsLeft <= 30
+                          ? "bg-rose-500 text-white"
+                          : "bg-white/15 text-amber-200"
+                      }`}
+                    >
+                      {String(Math.floor(qrSecondsLeft / 60)).padStart(2, "0")}:
+                      {String(qrSecondsLeft % 60).padStart(2, "0")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setGeneratedQr(null)}
+                      className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                      aria-label="Close QR popup"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <div className="text-slate-600">
-                  Payee: <span className="font-semibold text-slate-800">{generatedQr.payee_name}</span>
+
+                <div className="p-5 flex flex-col items-center text-center space-y-3">
+                  <img
+                    src={generatedQr.qr_svg_data_url}
+                    alt="UPI Payment QR"
+                    className="w-56 h-56 bg-white p-2 rounded-xl border border-slate-200 shadow-xs"
+                  />
+                  <div className="space-y-1 text-xs w-full bg-slate-50 rounded-lg p-3 border border-slate-200">
+                    <div className="text-slate-600">
+                      Payee:{" "}
+                      <span className="font-bold text-slate-900">{generatedQr.payee_name}</span>
+                    </div>
+                    <div className="text-slate-600">
+                      UPI ID:{" "}
+                      <span className="font-mono font-semibold text-slate-900">
+                        {generatedQr.upi_id}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {generatedQr.branch_name} · Ref: {generatedQr.order_number}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    This QR closes automatically when the 2:30 timer ends.
+                  </p>
                 </div>
-                <div className="text-slate-600">
-                  UPI ID: <span className="font-mono font-semibold text-slate-800">{generatedQr.upi_id}</span>
+
+                <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGeneratedQr(null)}
+                    className="w-full py-2 rounded-lg bg-[#0f2d59] hover:bg-slate-900 text-white font-bold text-xs transition cursor-pointer"
+                  >
+                    Payment Done / Close
+                  </button>
                 </div>
-                <div className="text-slate-500">
-                  Branch: {generatedQr.branch_name} · Ref: {generatedQr.order_number}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setGeneratedQr(null)}
-                  className="mt-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer"
-                >
-                  Hide QR
-                </button>
               </div>
             </div>
           )}

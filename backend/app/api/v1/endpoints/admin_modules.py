@@ -9059,6 +9059,34 @@ def save_branch_upi_config(
     }
 
 
+@router.delete("/branch-upi-config", dependencies=[Depends(require_admin_user)])
+def delete_branch_upi_config(
+    branch_id: str | None = Query(default=None),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    branch = _resolve_target_branch(
+        db, current_user.organization_id, branch_id, current_user.active_branch_id
+    )
+    setting = db.scalar(
+        select(BranchSetting).where(
+            BranchSetting.organization_id == current_user.organization_id,
+            BranchSetting.branch_id == branch.id,
+            BranchSetting.setting_key == "upi_config",
+        )
+    )
+    if setting:
+        db.delete(setting)
+        db.commit()
+    return {
+        "success": True,
+        "branch_id": branch.id,
+        "branch_name": branch.branch_name,
+        "upi_id": "",
+        "payee_name": "",
+    }
+
+
 @router.post("/delivery/generate-qr")
 def generate_delivery_qr(
     payload: DeliveryQrGeneratePayload,
@@ -9137,7 +9165,7 @@ def generate_delivery_qr(
             qr_code_url=None,
             amount=payload.amount.quantize(Decimal("0.01")),
             status="pending",
-            expires_at=datetime.now(UTC) + timedelta(minutes=30),
+            expires_at=datetime.now(UTC) + timedelta(seconds=150),
         )
     )
     db.commit()
@@ -9152,6 +9180,7 @@ def generate_delivery_qr(
         "order_number": note_ref,
         "upi_string": upi_string,
         "qr_svg_data_url": qr_svg_data_url,
+        "expires_in_seconds": 150,
     }
 
 

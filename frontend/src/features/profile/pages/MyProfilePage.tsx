@@ -16,6 +16,7 @@ import {
   X,
   CheckCircle2,
   QrCode,
+  Trash2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/auth.store';
@@ -48,7 +49,9 @@ export function MyProfilePage() {
   const [branchName, setBranchName] = useState<string>('');
   const [upiId, setUpiId] = useState<string>('');
   const [payeeName, setPayeeName] = useState<string>('');
+  const [savedUpiId, setSavedUpiId] = useState<string>('');
   const [savingUpi, setSavingUpi] = useState(false);
+  const [deletingUpi, setDeletingUpi] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +64,7 @@ export function MyProfilePage() {
         setBranchId(res.data.branch_id || '');
         setBranchName(res.data.branch_name || '');
         setUpiId(res.data.upi_id || '');
+        setSavedUpiId(res.data.upi_id || '');
         setPayeeName(res.data.payee_name || '');
       })
       .catch(() => {
@@ -91,12 +95,34 @@ export function MyProfilePage() {
         payee_name: payeeName.trim(),
       });
       setUpiId(res.data.upi_id);
+      setSavedUpiId(res.data.upi_id);
       setPayeeName(res.data.payee_name);
       toast.success(`UPI ID saved for ${res.data.branch_name}`);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Failed to save Branch UPI ID');
     } finally {
       setSavingUpi(false);
+    }
+  };
+
+  const handleDeleteBranchUpi = async () => {
+    if (!savedUpiId && !upiId.trim()) return;
+    setDeletingUpi(true);
+    try {
+      const res = await apiClient.delete<{
+        branch_id: string;
+        branch_name: string;
+      }>('/api/v1/admin/branch-upi-config', {
+        params: branchId ? { branch_id: branchId } : undefined,
+      });
+      setUpiId('');
+      setSavedUpiId('');
+      setPayeeName('');
+      toast.success(`UPI ID deleted for ${res.data.branch_name || branchName || 'branch'}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to delete Branch UPI ID');
+    } finally {
+      setDeletingUpi(false);
     }
   };
 
@@ -343,10 +369,19 @@ export function MyProfilePage() {
               />
             </div>
           </div>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={handleDeleteBranchUpi}
+              disabled={savingUpi || deletingUpi || (!savedUpiId && !upiId.trim())}
+              className="inline-flex items-center gap-1.5 border border-rose-300 text-rose-600 hover:bg-rose-50 disabled:opacity-50 font-bold px-3.5 py-1.5 rounded-md text-xs transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {deletingUpi ? 'Deleting...' : 'Delete UPI ID'}
+            </button>
             <button
               type="submit"
-              disabled={savingUpi}
+              disabled={savingUpi || deletingUpi}
               className="bg-[#0f2d59] hover:bg-slate-900 disabled:opacity-60 text-white font-bold px-4 py-1.5 rounded-md text-xs transition cursor-pointer"
             >
               {savingUpi ? 'Saving...' : 'Save Branch UPI ID'}
