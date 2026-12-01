@@ -13,6 +13,7 @@ import {
   saveStoredSuperAuditHistory,
 } from '../data/mockSuperAudit';
 import { toast } from 'sonner';
+import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/stores/auth.store';
 
 interface Props {
@@ -89,7 +90,7 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
     saveStoredSuperAuditItems(updated);
   };
 
-  const handleApproveClosingStock = () => {
+  const handleApproveClosingStock = async () => {
     if (stats.counted === 0) {
       toast.error('No physical stock counts entered yet.');
       return;
@@ -99,7 +100,21 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
     }
 
     setIsApproving(true);
-    setTimeout(() => {
+    try {
+      const changedItems = items.filter(
+        (i) => i.physicalStock !== null && i.physicalStock !== undefined && i.physicalStock !== i.bookStock
+      );
+      const results = await Promise.allSettled(
+        changedItems.map((i) =>
+          apiClient.post('/api/v1/admin/inventory/adjust', {
+            variant_id: String(i.skuId),
+            new_closing: i.physicalStock,
+            reason: 'Super Stock Audit closing approval',
+          })
+        )
+      );
+      const failedCount = results.filter((r) => r.status === 'rejected').length;
+
       const now = new Date();
       const dateStr = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
       const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -140,12 +155,18 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
       saveStoredSuperAuditHistory([newReport, ...currentHist]);
       onUpdateItems(updatedItems);
       saveStoredSuperAuditItems(updatedItems);
-      setIsApproving(false);
-      toast.success('Super Stock Audit Approved!', {
-        description: `Physical stock approved as closing stock. Journal adjustment entries posted.`,
-      });
+
+      if (failedCount > 0) {
+        toast.warning(`Audit saved locally; ${failedCount} SKU adjustment(s) failed to sync to PostgreSQL.`);
+      } else {
+        toast.success('Super Stock Audit Approved!', {
+          description: `Physical stock approved and synced to PostgreSQL (${changedItems.length} adjustment(s) posted).`,
+        });
+      }
       onAuditApproved();
-    }, 600);
+    } finally {
+      setIsApproving(false);
+    }
   };
 
   const handleExportCsv = () => {
