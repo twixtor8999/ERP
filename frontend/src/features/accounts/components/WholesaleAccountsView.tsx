@@ -17,6 +17,7 @@ import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getStoredSkus } from "../../inventory/data/mockInventory";
 import { getStoredExpenses, loadExpensesFromApi, saveStoredExpenses } from "../../expenses/data/mockExpenses";
 import { fetchAccounts, fetchCrmOrders } from "@/lib/api/apiService";
+import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
@@ -185,7 +186,6 @@ const REFERENCE_BANK_RECEIPTS: Omit<CashBankEntry, "balance">[] = [
   },
 ];
 
-const STORAGE_MANUAL_ENTRIES = "ai_smart_bazar_accounts_manual_v1";
 const STORAGE_SETTLEMENTS = "ai_smart_bazar_settlements_v5";
 
 export function WholesaleAccountsView() {
@@ -227,15 +227,8 @@ export function WholesaleAccountsView() {
   // Sub-tabs on Credit & Debit: 'sheet' | 'list' | 'heads'
   const [cdSubView, setCdSubView] = useState<"sheet" | "list" | "heads">("sheet");
 
-  // Manual entries persisted in localStorage
-  const [manualEntries, setManualEntries] = useState<CashBankEntry[]>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_MANUAL_ENTRIES);
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Manual entries persisted in PostgreSQL
+  const [manualEntries, setManualEntries] = useState<CashBankEntry[]>([]);
 
   // Balance sheet custom items
   const [customAssets, setCustomAssets] = useState<CustomAssetLiability[]>([]);
@@ -268,14 +261,35 @@ export function WholesaleAccountsView() {
   const [modalHead, setModalHead] = useState("");
   const [modalMode, setModalMode] = useState("Cash");
 
-  // Save manual entries to localStorage
+  // Load manual entries from PostgreSQL
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_MANUAL_ENTRIES, JSON.stringify(manualEntries));
-    } catch (e) {
-      console.error("Failed to save manual accounts entries", e);
-    }
-  }, [manualEntries]);
+    let cancelled = false;
+    apiClient
+      .get<any[]>("/api/v1/admin/accounts/manual-entries")
+      .then((res) => {
+        if (cancelled || !Array.isArray(res.data)) return;
+        const mapped: CashBankEntry[] = res.data.map((r: any) => {
+          const isIn = String(r.type || "").toUpperCase() === "INFLOW";
+          const amt = Number(r.amount || 0);
+          return {
+            id: String(r.id),
+            date: r.date || formatDmy(todayIso),
+            voucher: r.reference || "Manual Entry",
+            party: r.particulars || "—",
+            moneyIn: isIn ? amt : 0,
+            moneyOut: isIn ? 0 : amt,
+            balance: 0,
+            type: r.account === "Bank" ? "Bank" : "Cash",
+            narration: r.notes || r.particulars || "",
+          };
+        });
+        setManualEntries(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [todayIso]);
 
   // Denomination verification status alert from Settlement
   const pendingVehiclesInfo = useMemo(() => {
@@ -684,6 +698,15 @@ export function WholesaleAccountsView() {
     };
 
     setManualEntries((prev) => [...prev, newEntry]);
+    void apiClient.post("/api/v1/admin/accounts/manual-entries", {
+      date: newEntry.date,
+      account: entryAccount,
+      type: isMoneyIn ? "INFLOW" : "OUTFLOW",
+      particulars: newEntry.party,
+      amount: amt,
+      reference: newEntry.voucher,
+      notes: newEntry.narration,
+    });
 
     toast.success("Entry Saved Successfully!", {
       description: `${entryType}: ₹${amt.toLocaleString("en-IN")} recorded in ${entryAccount} book.`,

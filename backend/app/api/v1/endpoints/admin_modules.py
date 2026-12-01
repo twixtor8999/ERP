@@ -4454,9 +4454,18 @@ def get_admin_subscription(
     org = db.scalar(select(Organization).where(Organization.id == org_id))
     branch_count = db.scalar(select(func.count(Branch.id)).where(Branch.organization_id == org_id)) or 0
     user_count = db.scalar(select(func.count(User.id)).where(User.organization_id == org_id)) or 0
+    plan_setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "subscription_plan",
+        )
+    )
+    active_tier = "Enterprise Multi-Branch License"
+    if plan_setting and isinstance(plan_setting.setting_value, dict) and plan_setting.setting_value.get("name"):
+        active_tier = str(plan_setting.setting_value["name"])
 
     return {
-        "tier": "Enterprise Multi-Branch License",
+        "tier": active_tier,
         "status": "ACTIVE" if (org and org.is_active) else "INACTIVE",
         "renewal_date": "2027-11-21",
         "branches_used": branch_count,
@@ -4466,6 +4475,170 @@ def get_admin_subscription(
         "database_backend": "PostgreSQL",
         "api_quota": "Unlimited Enterprise Transactions",
         "license_holder": (org.name if org else "Organization"),
+    }
+
+
+class ActivateSubscriptionPayload(BaseModel):
+    plan_name: str = Field(..., min_length=1, max_length=100)
+    price: float = Field(..., ge=0)
+    activation_code: str = Field(..., min_length=2, max_length=100)
+
+
+@router.post("/subscription/activate", dependencies=[Depends(require_admin_user)])
+def activate_admin_subscription(
+    payload: ActivateSubscriptionPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if not payload.activation_code.strip().upper().startswith("PK"):
+        raise HTTPException(status_code=400, detail="Invalid activation code format. Codes start with PK...")
+
+    org_id = current_user.organization_id
+    val = {
+        "name": payload.plan_name.strip(),
+        "price": float(payload.price),
+        "activation_code": payload.activation_code.strip(),
+        "activated_at": datetime.now(UTC).isoformat(),
+    }
+    existing = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "subscription_plan",
+        )
+    )
+    if existing:
+        existing.setting_value = val
+    else:
+        db.add(
+            OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                setting_key="subscription_plan",
+                setting_value=val,
+            )
+        )
+    db.commit()
+    return {"status": "ACTIVE", **val}
+
+
+_ACCOUNTS_MANUAL_TABLE_READY = False
+
+
+def _ensure_accounts_manual_table(db: Session) -> None:
+    global _ACCOUNTS_MANUAL_TABLE_READY
+    if _ACCOUNTS_MANUAL_TABLE_READY:
+        return
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS cash_bank_manual_entries (
+                id VARCHAR(36) PRIMARY KEY,
+                organization_id VARCHAR(36) NOT NULL,
+                entry_date VARCHAR(40) NOT NULL,
+                account_type VARCHAR(30) NOT NULL DEFAULT 'CASH',
+                entry_type VARCHAR(30) NOT NULL DEFAULT 'INFLOW',
+                particulars VARCHAR(255) NOT NULL,
+                amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                reference VARCHAR(120),
+                notes TEXT,
+                created_by VARCHAR(150),
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_cash_bank_manual_org ON cash_bank_manual_entries (organization_id, created_at DESC)"
+        )
+    )
+    db.commit()
+    _ACCOUNTS_MANUAL_TABLE_READY = True
+
+
+@router.get("/accounts/manual-entries", dependencies=[Depends(require_admin_user)])
+def list_accounts_manual_entries(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    _ensure_accounts_manual_table(db)
+    rows = db.execute(
+        text(
+            """
+            SELECT id, entry_date, account_type, entry_type, particulars, amount, reference, notes
+            FROM cash_bank_manual_entries
+            WHERE organization_id = :org_id
+            ORDER BY created_at DESC
+            LIMIT 300
+            """
+        ),
+        {"org_id": current_user.organization_id},
+    ).all()
+    return [
+        {
+            "id": r[0],
+            "date": r[1],
+            "account": r[2],
+            "type": r[3],
+            "particulars": r[4],
+            "amount": float(r[5] or 0),
+            "reference": r[6] or "",
+            "notes": r[7] or "",
+        }
+        for r in rows
+    ]
+
+
+class CreateManualAccountEntryPayload(BaseModel):
+    date: str
+    account: str = "CASH"
+    type: str = "INFLOW"
+    particulars: str = Field(..., min_length=1, max_length=255)
+    amount: float = Field(..., gt=0)
+    reference: str | None = None
+    notes: str | None = None
+
+
+@router.post("/accounts/manual-entries", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def create_accounts_manual_entry(
+    payload: CreateManualAccountEntryPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_accounts_manual_table(db)
+    eid = str(uuid.uuid4())
+    db.execute(
+        text(
+            """
+            INSERT INTO cash_bank_manual_entries
+                (id, organization_id, entry_date, account_type, entry_type, particulars, amount, reference, notes, created_by)
+            VALUES
+                (:id, :org_id, :entry_date, :account_type, :entry_type, :particulars, :amount, :reference, :notes, :created_by)
+            """
+        ),
+        {
+            "id": eid,
+            "org_id": current_user.organization_id,
+            "entry_date": payload.date,
+            "account_type": payload.account,
+            "entry_type": payload.type,
+            "particulars": payload.particulars.strip(),
+            "amount": float(payload.amount),
+            "reference": (payload.reference or "").strip(),
+            "notes": (payload.notes or "").strip(),
+            "created_by": current_user.email or current_user.phone or current_user.user_id,
+        },
+    )
+    db.commit()
+    return {
+        "id": eid,
+        "date": payload.date,
+        "account": payload.account,
+        "type": payload.type,
+        "particulars": payload.particulars.strip(),
+        "amount": float(payload.amount),
+        "reference": (payload.reference or "").strip(),
+        "notes": (payload.notes or "").strip(),
     }
 
 

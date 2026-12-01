@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, Copy, MessageCircle, ShieldCheck, Zap, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
+import { apiClient } from '@/lib/api/client';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
 import { PLANS, PlanDef } from './SubscriptionPlansPage';
 
@@ -24,11 +25,12 @@ export function PlanUpgradeCheckoutPage() {
     .slice(-10);
   const accountId = `${businessName}-${businessPhone}`;
 
-  // Merchant payment details from platform config or environment
-  const upiId = (typeof window !== 'undefined' && localStorage.getItem('pk_platform_merchant_upi')) || '9739396236@ybl';
-  const supportPhone = (typeof window !== 'undefined' && localStorage.getItem('pk_platform_support_phone')) || '9739396236';
+  // Merchant payment details
+  const upiId = '9739396236@ybl';
+  const supportPhone = '9739396236';
 
   const [activationCode, setActivationCode] = useState('');
+  const [activating, setActivating] = useState(false);
 
   // Find selected plan or fallback to PRO
   const currentPlan: PlanDef = useMemo(() => {
@@ -43,32 +45,34 @@ export function PlanUpgradeCheckoutPage() {
     toast.success(`${label} copied to clipboard`);
   };
 
-  const handleActivate = (e: React.FormEvent) => {
+  const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activationCode.trim()) {
       toast.error('Please enter your activation code');
       return;
     }
-    if (activationCode.trim().toUpperCase().startsWith('PK')) {
-      try {
-        localStorage.setItem(
-          'pk_subscription_plan',
-          JSON.stringify({
-            name: currentPlan.name,
-            price: currentPlan.price,
-            activatedAt: new Date().toISOString(),
-          })
-        );
-      } catch {}
+    if (!activationCode.trim().toUpperCase().startsWith('PK')) {
+      toast.error('Invalid activation code format. Codes start with PK...');
+      return;
+    }
+    try {
+      setActivating(true);
+      await apiClient.post('/api/v1/admin/subscription/activate', {
+        plan_name: currentPlan.name,
+        price: currentPlan.price,
+        activation_code: activationCode.trim(),
+      });
       toast.success(
-        `Congratulations! ${currentPlan.name} Plan activated successfully. Full access unlocked.`
+        `Congratulations! ${currentPlan.name} Plan activated in PostgreSQL. Full access unlocked.`
       );
       setActivationCode('');
       setTimeout(() => {
         navigate('/plans-billing');
       }, 1200);
-    } else {
-      toast.error('Invalid activation code format. Codes start with PK...');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to activate subscription');
+    } finally {
+      setActivating(false);
     }
   };
 
@@ -353,9 +357,10 @@ export function PlanUpgradeCheckoutPage() {
                 />
                 <button
                   type="submit"
-                  className="bg-[#0f2d59] hover:bg-slate-900 text-white px-5 py-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer active:scale-95"
+                  disabled={activating}
+                  className="bg-[#0f2d59] hover:bg-slate-900 text-white px-5 py-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer active:scale-95 disabled:opacity-60"
                 >
-                  <Zap className="w-3.5 h-3.5 text-amber-400" /> Activate
+                  <Zap className="w-3.5 h-3.5 text-amber-400" /> {activating ? 'Activating...' : 'Activate'}
                 </button>
               </div>
             </div>
