@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, func, or_, select
+from sqlalchemy import Date, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.security import hash_password
@@ -1768,6 +1768,250 @@ def admin_reset_user_password(
         "id": target_user.id,
         "full_name": target_user.full_name,
         "message": "Password updated successfully",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3b. Packing & Billing Rolls (PostgreSQL backed)
+# ---------------------------------------------------------------------------
+
+_ROLLS_TABLES_READY = False
+
+
+def _ensure_rolls_tables(db: Session) -> None:
+    global _ROLLS_TABLES_READY
+    if _ROLLS_TABLES_READY:
+        return
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS packaging_rolls (
+                id VARCHAR(36) PRIMARY KEY,
+                organization_id VARCHAR(36) NOT NULL,
+                name VARCHAR(200) NOT NULL,
+                category VARCHAR(50) NOT NULL DEFAULT 'packing',
+                total DOUBLE PRECISION NOT NULL DEFAULT 0,
+                used DOUBLE PRECISION NOT NULL DEFAULT 0,
+                min_threshold DOUBLE PRECISION NOT NULL DEFAULT 5,
+                unit VARCHAR(50) NOT NULL DEFAULT 'Rolls',
+                cost_per_roll DOUBLE PRECISION NOT NULL DEFAULT 0,
+                last_used_at VARCHAR(50),
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS packaging_roll_usage_logs (
+                id VARCHAR(36) PRIMARY KEY,
+                organization_id VARCHAR(36) NOT NULL,
+                roll_id VARCHAR(36) NOT NULL,
+                roll_name VARCHAR(200) NOT NULL,
+                qty DOUBLE PRECISION NOT NULL DEFAULT 0,
+                department VARCHAR(100) NOT NULL DEFAULT 'Warehouse Packing',
+                used_by VARCHAR(150) NOT NULL,
+                usage_date VARCHAR(50) NOT NULL,
+                notes TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+    )
+    db.execute(text("CREATE INDEX IF NOT EXISTS ix_packaging_rolls_org ON packaging_rolls (organization_id)"))
+    db.execute(text("CREATE INDEX IF NOT EXISTS ix_packaging_roll_logs_org ON packaging_roll_usage_logs (organization_id)"))
+    db.commit()
+    _ROLLS_TABLES_READY = True
+
+
+class CreateRollPayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    category: str = Field(default="packing", max_length=50)
+    total: float = Field(..., ge=0)
+    minThreshold: float = Field(default=5, ge=0)
+    unit: str = Field(default="Rolls", max_length=50)
+    costPerRoll: float = Field(default=0, ge=0)
+
+
+class LogRollUsagePayload(BaseModel):
+    qty: float = Field(..., gt=0)
+    department: str = Field(default="Warehouse Packing", max_length=100)
+    usedBy: str = Field(..., min_length=1, max_length=150)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/rolls", dependencies=[Depends(require_admin_user)])
+def list_admin_rolls(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_rolls_tables(db)
+    org_id = current_user.organization_id
+
+    roll_rows = db.execute(
+        text(
+            """
+            SELECT id, name, category, total, used, min_threshold, unit, cost_per_roll, last_used_at
+            FROM packaging_rolls
+            WHERE organization_id = :org_id
+            ORDER BY created_at DESC
+            """
+        ),
+        {"org_id": org_id},
+    ).all()
+
+    log_rows = db.execute(
+        text(
+            """
+            SELECT id, roll_id, roll_name, qty, department, used_by, usage_date, notes
+            FROM packaging_roll_usage_logs
+            WHERE organization_id = :org_id
+            ORDER BY created_at DESC
+            LIMIT 200
+            """
+        ),
+        {"org_id": org_id},
+    ).all()
+
+    return {
+        "rolls": [
+            {
+                "id": r[0],
+                "name": r[1],
+                "category": r[2],
+                "total": float(r[3] or 0),
+                "used": float(r[4] or 0),
+                "minThreshold": float(r[5] or 0),
+                "unit": r[6],
+                "costPerRoll": float(r[7] or 0),
+                "lastUsedAt": r[8],
+            }
+            for r in roll_rows
+        ],
+        "logs": [
+            {
+                "id": l[0],
+                "rollId": l[1],
+                "rollName": l[2],
+                "qty": float(l[3] or 0),
+                "department": l[4],
+                "usedBy": l[5],
+                "date": l[6],
+                "notes": l[7] or "",
+            }
+            for l in log_rows
+        ],
+    }
+
+
+@router.post("/rolls", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def create_admin_roll(
+    payload: CreateRollPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_rolls_tables(db)
+    roll_id = str(uuid.uuid4())
+    org_id = current_user.organization_id
+    db.execute(
+        text(
+            """
+            INSERT INTO packaging_rolls (id, organization_id, name, category, total, used, min_threshold, unit, cost_per_roll)
+            VALUES (:id, :org_id, :name, :category, :total, 0, :min_threshold, :unit, :cost_per_roll)
+            """
+        ),
+        {
+            "id": roll_id,
+            "org_id": org_id,
+            "name": payload.name.strip(),
+            "category": payload.category.strip() or "packing",
+            "total": float(payload.total),
+            "min_threshold": float(payload.minThreshold),
+            "unit": payload.unit.strip() or "Rolls",
+            "cost_per_roll": float(payload.costPerRoll),
+        },
+    )
+    db.commit()
+    return {
+        "id": roll_id,
+        "name": payload.name.strip(),
+        "category": payload.category.strip() or "packing",
+        "total": float(payload.total),
+        "used": 0.0,
+        "minThreshold": float(payload.minThreshold),
+        "unit": payload.unit.strip() or "Rolls",
+        "costPerRoll": float(payload.costPerRoll),
+        "lastUsedAt": None,
+    }
+
+
+@router.post("/rolls/{roll_id}/usage", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
+def log_admin_roll_usage(
+    roll_id: str,
+    payload: LogRollUsagePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_rolls_tables(db)
+    org_id = current_user.organization_id
+    roll = db.execute(
+        text(
+            "SELECT id, name, total, used FROM packaging_rolls WHERE id = :id AND organization_id = :org_id"
+        ),
+        {"id": roll_id, "org_id": org_id},
+    ).first()
+    if not roll:
+        raise HTTPException(status_code=404, detail="Roll item not found")
+
+    avail = float(roll[2] or 0) - float(roll[3] or 0)
+    if payload.qty > avail:
+        raise HTTPException(status_code=400, detail=f"Only {avail} available in stock")
+
+    ist_now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d/%m/%Y")
+    new_used = float(roll[3] or 0) + float(payload.qty)
+    log_id = f"LOG-{str(uuid.uuid4())[:8].upper()}"
+
+    db.execute(
+        text(
+            "UPDATE packaging_rolls SET used = :used, last_used_at = :last_used_at WHERE id = :id AND organization_id = :org_id"
+        ),
+        {"used": new_used, "last_used_at": ist_now, "id": roll_id, "org_id": org_id},
+    )
+    db.execute(
+        text(
+            """
+            INSERT INTO packaging_roll_usage_logs (id, organization_id, roll_id, roll_name, qty, department, used_by, usage_date, notes)
+            VALUES (:id, :org_id, :roll_id, :roll_name, :qty, :department, :used_by, :usage_date, :notes)
+            """
+        ),
+        {
+            "id": log_id,
+            "org_id": org_id,
+            "roll_id": roll_id,
+            "roll_name": roll[1],
+            "qty": float(payload.qty),
+            "department": payload.department.strip(),
+            "used_by": payload.usedBy.strip(),
+            "usage_date": ist_now,
+            "notes": (payload.notes or "").strip(),
+        },
+    )
+    db.commit()
+    return {
+        "rollId": roll_id,
+        "used": new_used,
+        "lastUsedAt": ist_now,
+        "log": {
+            "id": log_id,
+            "rollId": roll_id,
+            "rollName": roll[1],
+            "qty": float(payload.qty),
+            "department": payload.department.strip(),
+            "usedBy": payload.usedBy.strip(),
+            "date": ist_now,
+            "notes": (payload.notes or "").strip(),
+        },
     }
 
 

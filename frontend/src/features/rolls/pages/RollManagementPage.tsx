@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -8,28 +8,53 @@ import {
   Download,
   AlertTriangle,
   CheckCircle2,
+  Loader2,
 } from 'lucide-react';
 import { RollItem, RollUsageLog } from '../types';
-import {
-  getStoredRolls,
-  saveStoredRolls,
-  getStoredUsageLogs,
-  saveStoredUsageLogs,
-} from '../data/mockRollsData';
+import { apiClient } from '@/lib/api/client';
 import { AddNewRollModal } from '../components/AddNewRollModal';
 import { LogRollUsageModal } from '../components/LogRollUsageModal';
 import { toast } from 'sonner';
 
+let _rollsMemCache: { rolls: RollItem[]; logs: RollUsageLog[] } | null = null;
+
 export const RollManagementPage: React.FC = () => {
   const navigate = useNavigate();
-  const [rolls, setRolls] = useState<RollItem[]>(() => getStoredRolls());
-  const [logs, setLogs] = useState<RollUsageLog[]>(() => getStoredUsageLogs());
+  const [rolls, setRolls] = useState<RollItem[]>(_rollsMemCache?.rolls || []);
+  const [logs, setLogs] = useState<RollUsageLog[]>(_rollsMemCache?.logs || []);
+  const [loading, setLoading] = useState(!_rollsMemCache);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'inventory' | 'history'>('inventory');
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedRollForUsage, setSelectedRollForUsage] = useState<RollItem | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadRolls() {
+      try {
+        if (!_rollsMemCache) setLoading(true);
+        const res = await apiClient.get('/api/v1/admin/rolls');
+        if (cancelled) return;
+        const nextRolls: RollItem[] = Array.isArray(res.data?.rolls) ? res.data.rolls : [];
+        const nextLogs: RollUsageLog[] = Array.isArray(res.data?.logs) ? res.data.logs : [];
+        _rollsMemCache = { rolls: nextRolls, logs: nextLogs };
+        setRolls(nextRolls);
+        setLogs(nextLogs);
+      } catch {
+        if (!cancelled && !_rollsMemCache) {
+          toast.error('Failed to load rolls from server');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    loadRolls();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Stats
   const stats = useMemo(() => {
@@ -53,27 +78,52 @@ export const RollManagementPage: React.FC = () => {
     );
   }, [rolls, searchQuery]);
 
-  const handleAddRoll = (newRoll: RollItem) => {
-    const updated = [newRoll, ...rolls];
-    setRolls(updated);
-    saveStoredRolls(updated);
+  const handleAddRoll = async (newRoll: RollItem) => {
+    try {
+      const res = await apiClient.post('/api/v1/admin/rolls', {
+        name: newRoll.name,
+        category: newRoll.category,
+        total: newRoll.total,
+        minThreshold: newRoll.minThreshold,
+        unit: newRoll.unit,
+        costPerRoll: newRoll.costPerRoll,
+      });
+      const created: RollItem = res.data;
+      setRolls((prev) => {
+        const next = [created, ...prev];
+        _rollsMemCache = { rolls: next, logs };
+        return next;
+      });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to save roll to server');
+    }
   };
 
-  const handleConfirmUsage = (rollId: string | number, qtyUsed: number, newLog: RollUsageLog) => {
-    const updatedRolls = rolls.map((r) =>
-      r.id === rollId
-        ? {
-            ...r,
-            used: r.used + qtyUsed,
-            lastUsedAt: new Date().toLocaleDateString('en-IN'),
-          }
-        : r
-    );
-    const updatedLogs = [newLog, ...logs];
-    setRolls(updatedRolls);
-    setLogs(updatedLogs);
-    saveStoredRolls(updatedRolls);
-    saveStoredUsageLogs(updatedLogs);
+  const handleConfirmUsage = async (rollId: string | number, qtyUsed: number, newLog: RollUsageLog) => {
+    try {
+      const res = await apiClient.post(`/api/v1/admin/rolls/${rollId}/usage`, {
+        qty: qtyUsed,
+        department: newLog.department,
+        usedBy: newLog.usedBy,
+        notes: newLog.notes || '',
+      });
+      const savedLog: RollUsageLog = res.data.log;
+      setRolls((prev) => {
+        const nextRolls = prev.map((r) =>
+          r.id === rollId
+            ? { ...r, used: res.data.used, lastUsedAt: res.data.lastUsedAt }
+            : r
+        );
+        setLogs((prevLogs) => {
+          const nextLogs = [savedLog, ...prevLogs];
+          _rollsMemCache = { rolls: nextRolls, logs: nextLogs };
+          return nextLogs;
+        });
+        return nextRolls;
+      });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to log roll usage');
+    }
   };
 
   const handleExportCsv = () => {
@@ -219,7 +269,14 @@ export const RollManagementPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredRolls.map((r) => {
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-slate-400">
+                      <Loader2 className="w-5 h-5 animate-spin mx-auto mb-1" />
+                      Loading rolls from PostgreSQL...
+                    </td>
+                  </tr>
+                ) : filteredRolls.map((r) => {
                   const left = r.total - r.used;
                   const isLow = left <= r.minThreshold;
                   return (
