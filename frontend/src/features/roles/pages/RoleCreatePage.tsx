@@ -5,6 +5,18 @@ import { apiClient } from "@/lib/api/client";
 import { ASSIGNABLE_SCREENS, clearCachedRoles } from "../constants";
 import { toast } from "sonner";
 
+const ROLE_PRESETS: { name: string; description: string }[] = [
+  { name: "Driver", description: "Delivery driver & vehicle trips" },
+  { name: "Packer", description: "Order packing & dispatch prep" },
+  { name: "Telecaller / CRM", description: "Customer calling & order taking" },
+  { name: "Billing / Cashier", description: "POS billing & payment collection" },
+  { name: "Inventory Manager", description: "Stock audit, GRN & transfers" },
+  { name: "Sales TL", description: "Sales team lead & route targets" },
+  { name: "Store Helper", description: "Warehouse loading & stock handling" },
+  { name: "Accountant / CA", description: "Accounts, GST & CA reports" },
+  { name: "Branch Manager", description: "Full branch operations & approvals" },
+];
+
 export function RoleCreatePage() {
   const navigate = useNavigate();
   const [name, setName] = useState("");
@@ -74,6 +86,29 @@ export function RoleCreatePage() {
         onSubmit={handleSubmit}
         className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6"
       >
+        <div>
+          <label className="block text-xs font-bold text-slate-700 mb-1.5">
+            Quick-pick Common Role (optional)
+          </label>
+          <select
+            value={ROLE_PRESETS.some((p) => p.name === name) ? name : ""}
+            onChange={(e) => {
+              const preset = ROLE_PRESETS.find((p) => p.name === e.target.value);
+              if (!preset) return;
+              setName(preset.name);
+              setDescription(preset.description);
+            }}
+            className="w-full md:w-1/2 border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm bg-slate-50 text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
+          >
+            <option value="">-- Choose a preset or type custom below --</option>
+            {ROLE_PRESETS.map((preset) => (
+              <option key={preset.name} value={preset.name}>
+                {preset.name} — {preset.description}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
