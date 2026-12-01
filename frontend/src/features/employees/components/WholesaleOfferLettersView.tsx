@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -14,6 +14,7 @@ import {
   getStoredEmployees,
 } from '../data/mockEmployees';
 import { toast } from 'sonner';
+import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/stores/auth.store';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
 import { WholesaleOfferLetterDetailView } from './WholesaleOfferLetterDetailView';
@@ -26,6 +27,27 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
   const [employees] = useState<Employee[]>(() => getStoredEmployees());
   const [letters, setLetters] = useState<OfferLetterRecord[]>(() => getStoredOffers());
   const [searchTerm, setSearchTerm] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get('/api/v1/admin/offer-letters')
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setLetters(res.data);
+          saveStoredOffers(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const syncOffersToDb = (updated: OfferLetterRecord[]) => {
+    saveStoredOffers(updated);
+    apiClient.put('/api/v1/admin/offer-letters', { items: updated }).catch(() => {});
+  };
 
   // Date of letter form default
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -124,7 +146,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
           : l
       );
       setLetters(updated);
-      saveStoredOffers(updated);
+      syncOffersToDb(updated);
       toast.success('Letter updated successfully');
       const edited = updated.find((l) => l.id === editingId);
       if (edited) setViewLetter(edited);
@@ -160,7 +182,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
 
       const updated = [newLetter, ...letters];
       setLetters(updated);
-      saveStoredOffers(updated);
+      syncOffersToDb(updated);
       toast.success(`Generated letter ${newLetter.ref}`);
       setViewLetter(newLetter);
     }
@@ -216,7 +238,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
     if (confirm(`Delete offer letter ${ref}?`)) {
       const updated = letters.filter((l) => l.id !== id);
       setLetters(updated);
-      saveStoredOffers(updated);
+      syncOffersToDb(updated);
       toast.success(`Deleted ${ref}`);
     }
   };

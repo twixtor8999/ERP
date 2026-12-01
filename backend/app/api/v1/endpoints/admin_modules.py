@@ -8761,6 +8761,64 @@ def execute_stock_split_endpoint(
     return {"success": True, "voucher_id": voucher_id}
 
 
+# ---------------------------------------------------------------------------
+# Offer Letters Persistence (OrganizationSetting JSON store)
+# ---------------------------------------------------------------------------
+
+
+class SaveOfferLettersPayload(BaseModel):
+    items: list[dict[str, Any]] = []
+
+
+@router.get("/offer-letters", dependencies=[Depends(require_admin_user)])
+def list_admin_offer_letters(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "offer_letters_json",
+        )
+    )
+    if not row or not row.setting_value:
+        return []
+    try:
+        parsed = json.loads(row.setting_value)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+@router.put("/offer-letters", dependencies=[Depends(require_admin_user)])
+def save_admin_offer_letters(
+    payload: SaveOfferLettersPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    serialized = json.dumps(payload.items)
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "offer_letters_json",
+        )
+    )
+    if row:
+        row.setting_value = serialized
+    else:
+        db.add(
+            OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=current_user.organization_id,
+                setting_key="offer_letters_json",
+                setting_value=serialized,
+            )
+        )
+    db.commit()
+    return {"success": True, "count": len(payload.items)}
+
+
+
 
 
 
