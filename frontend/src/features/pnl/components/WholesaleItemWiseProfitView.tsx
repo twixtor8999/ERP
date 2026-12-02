@@ -205,76 +205,116 @@ export function WholesaleItemWiseProfitView({
         />
       </div>
 
-      {/* Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead>
-              <tr className="bg-[#2563eb] text-white font-bold whitespace-nowrap">
-                <th className="py-2.5 px-3 text-center">Sl</th>
-                <th className="py-2.5 px-3">Item / SKU Name</th>
-                <th className="py-2.5 px-3">Batch</th>
-                <th className="py-2.5 px-3 text-center">Orders</th>
-                <th className="py-2.5 px-3 text-right">Total Qty</th>
-                <th className="py-2.5 px-3 text-right">Avg Sale Rate</th>
-                <th className="py-2.5 px-3 text-right">Avg Cost Rate</th>
-                <th className="py-2.5 px-3 text-right">Total Sales (₹)</th>
-                <th className="py-2.5 px-3 text-right">Total Cost (₹)</th>
-                <th className="py-2.5 px-3 text-right">Gross Profit (₹)</th>
-                <th className="py-2.5 px-3 text-right">Margin %</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredRows.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="py-8 text-center text-slate-400">
-                    No delivered item profit records in this date range.
-                  </td>
-                </tr>
-              ) : (
-                filteredRows.map((r, idx) => {
-                  const rowCls = r.isGrandTotal
-                    ? 'bg-slate-100 font-extrabold text-slate-900'
-                    : r.isTotal
-                    ? 'bg-blue-50/60 font-bold text-slate-800'
-                    : 'hover:bg-slate-50/70 text-slate-700';
-                  return (
-                    <tr key={`${r.skuName}-${r.batch}-${idx}`} className={rowCls}>
-                      <td className="py-2 px-3 text-center font-mono">{r.sl}</td>
-                      <td className="py-2 px-3 font-semibold text-slate-900">{r.skuName}</td>
-                      <td className="py-2 px-3 text-slate-500">{r.batch || '—'}</td>
-                      <td className="py-2 px-3 text-center font-mono">
-                        {r.ordersCount > 0 ? r.ordersCount : '—'}
+      {/* Table (10 rows visible with internal scroll) */}
+      {(() => {
+        const bodyRows = filteredRows.filter((r) => !r.isGrandTotal);
+        const grandTotalRow = filteredRows.find((r) => r.isGrandTotal);
+        return (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+              <div className="max-h-[410px] overflow-y-auto overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="bg-[#2563eb] text-white font-bold whitespace-nowrap">
+                      <th className="py-2.5 px-3 text-center">Sl</th>
+                      <th className="py-2.5 px-3">Item / SKU Name</th>
+                      <th className="py-2.5 px-3">Batch</th>
+                      <th className="py-2.5 px-3 text-center">Orders</th>
+                      <th className="py-2.5 px-3 text-right">Total Qty</th>
+                      <th className="py-2.5 px-3 text-right">Avg Sale Rate</th>
+                      <th className="py-2.5 px-3 text-right">Avg Cost Rate</th>
+                      <th className="py-2.5 px-3 text-right">Total Sales (₹)</th>
+                      <th className="py-2.5 px-3 text-right">Total Cost (₹)</th>
+                      <th className="py-2.5 px-3 text-right">Gross Profit (₹)</th>
+                      <th className="py-2.5 px-3 text-right">Margin %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {bodyRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={11} className="py-8 text-center text-slate-400">
+                          No delivered item profit records in this date range.
+                        </td>
+                      </tr>
+                    ) : (
+                      bodyRows.map((r, idx) => {
+                        const rowCls = r.isTotal
+                          ? 'bg-blue-50/60 font-bold text-slate-800'
+                          : 'hover:bg-slate-50/70 text-slate-700';
+                        return (
+                          <tr key={`${r.skuName}-${r.batch}-${idx}`} className={rowCls}>
+                            <td className="py-2 px-3 text-center font-mono">{r.sl}</td>
+                            <td className="py-2 px-3 font-semibold text-slate-900">{r.skuName}</td>
+                            <td className="py-2 px-3 text-slate-500 whitespace-nowrap">{r.batch || '—'}</td>
+                            <td className="py-2 px-3 text-center font-mono">
+                              {r.ordersCount > 0 ? r.ordersCount : '—'}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono">{r.qty}</td>
+                            <td className="py-2 px-3 text-right font-mono">
+                              {r.sellingPrice > 0 ? `₹${formatMoney(r.sellingPrice)}` : '—'}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono">
+                              {r.grnPrice > 0 ? `₹${formatMoney(r.grnPrice)}` : '—'}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono">
+                              ₹{formatMoney(r.sales)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono">
+                              ₹{formatMoney(r.cost)}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-mono font-bold ${
+                                r.profit >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                              }`}
+                            >
+                              ₹{formatMoney(r.profit)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono">{r.margin}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {grandTotalRow && (
+              <div className="bg-slate-100 border border-slate-200 rounded-xl overflow-x-auto shadow-2xs">
+                <table className="w-full text-xs text-left">
+                  <tbody>
+                    <tr className="font-extrabold text-slate-900 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-center font-mono">{grandTotalRow.sl}</td>
+                      <td className="py-2.5 px-3">{grandTotalRow.skuName}</td>
+                      <td className="py-2.5 px-3">{grandTotalRow.batch || '—'}</td>
+                      <td className="py-2.5 px-3 text-center font-mono">
+                        {grandTotalRow.ordersCount > 0 ? grandTotalRow.ordersCount : '—'}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono">{r.qty}</td>
-                      <td className="py-2 px-3 text-right font-mono">
-                        {r.sellingPrice > 0 ? `₹${formatMoney(r.sellingPrice)}` : '—'}
+                      <td className="py-2.5 px-3 text-right font-mono">Qty: {grandTotalRow.qty}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">
+                        Sales: ₹{formatMoney(grandTotalRow.sales)}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono">
-                        {r.grnPrice > 0 ? `₹${formatMoney(r.grnPrice)}` : '—'}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono">
-                        ₹{formatMoney(r.sales)}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono">
-                        ₹{formatMoney(r.cost)}
+                      <td className="py-2.5 px-3 text-right font-mono">
+                        Cost: ₹{formatMoney(grandTotalRow.cost)}
                       </td>
                       <td
-                        className={`py-2 px-3 text-right font-mono font-bold ${
-                          r.profit >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                        className={`py-2.5 px-3 text-right font-mono ${
+                          grandTotalRow.profit >= 0 ? 'text-emerald-700' : 'text-rose-700'
                         }`}
                       >
-                        ₹{formatMoney(r.profit)}
+                        Gross Profit: ₹{formatMoney(grandTotalRow.profit)}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono">{r.margin}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">
+                        Margin: {grandTotalRow.margin}
+                      </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }
