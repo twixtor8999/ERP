@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredSkuProducts,
   saveStoredSkuProducts,
@@ -11,6 +14,8 @@ import {
 
 export function WholesaleCreateNewSkuView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canCreateSaveSku = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.CREATE_SAVE_SKU);
   const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
 
   // Form State
@@ -344,12 +349,14 @@ export function WholesaleCreateNewSkuView() {
             >
               Cancel
             </button>
+            {canCreateSaveSku && (
             <button
               type="submit"
               className="px-6 py-2 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold shadow-sm transition"
             >
               Save SKU
             </button>
+            )}
           </div>
         </form>
       </div>

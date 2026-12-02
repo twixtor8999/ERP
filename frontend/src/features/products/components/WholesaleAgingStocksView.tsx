@@ -2,6 +2,9 @@ import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Search } from "lucide-react";
 import { toast } from "sonner";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredSkuProducts,
   daysBetween,
@@ -10,6 +13,8 @@ import {
 
 export function WholesaleAgingStocksView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportAging = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.AGING_EXPORT);
   const [skus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -90,6 +95,7 @@ export function WholesaleAgingStocksView() {
           Back
         </button>
 
+        {canExportAging && (
         <button
           onClick={handleExport}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
@@ -97,6 +103,7 @@ export function WholesaleAgingStocksView() {
           <Download className="w-3.5 h-3.5" />
           Export
         </button>
+        )}
       </div>
 
       <div>

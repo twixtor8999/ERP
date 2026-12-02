@@ -11,9 +11,14 @@ import {
 import { CrmStaffOrdersDetailView } from "./CrmStaffOrdersDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getIstDateString } from "@/lib/utilities/istTime";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { CRM_REPORT_ACTION_CODES } from "@/features/roles/constants";
 
 export function CrmSalesView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportCrmSales = hasActionPermission(currentUser, CRM_REPORT_ACTION_CODES.SALES_EXPORT);
 
   const todayIso = getIstDateString();
 
@@ -178,6 +183,7 @@ export function CrmSalesView() {
           </form>
         </div>
 
+        {canExportCrmSales && (
         <button
           type="button"
           onClick={handleExport}
@@ -186,6 +192,7 @@ export function CrmSalesView() {
           <Download className="w-3.5 h-3.5" />
           Export
         </button>
+        )}
       </div>
 
       {/* Page Title */}

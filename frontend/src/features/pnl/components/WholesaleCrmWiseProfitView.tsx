@@ -5,6 +5,9 @@ import { computeCrmWiseProfit } from '../data/pnlEngine';
 import { CrmProfitRow, PnlOrder } from '../types';
 import { WholesaleCrmOrdersDetailView } from './WholesaleCrmOrdersDetailView';
 import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { PNL_ACTION_CODES } from '@/features/roles/constants';
 
 interface WholesaleCrmWiseProfitViewProps {
   fromDate: string;
@@ -22,6 +25,8 @@ export function WholesaleCrmWiseProfitView({
   onSubmit,
 }: WholesaleCrmWiseProfitViewProps) {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportCrmProfit = hasActionPermission(currentUser, PNL_ACTION_CODES.PLC_EXPORT);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCrmOrders, setSelectedCrmOrders] = useState<{
     title: string;
@@ -129,12 +134,14 @@ export function WholesaleCrmWiseProfitView({
           </div>
         </div>
 
+        {canExportCrmProfit && (
         <button
           onClick={exportCrmCsv}
           className="bg-[#0f2d59] hover:bg-slate-900 text-white px-3.5 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 transition shadow-2xs"
         >
           <Download className="w-3.5 h-3.5" /> ⬇ Export
         </button>
+        )}
       </div>
 
       {/* Page Title & Subtitle */}

@@ -2,6 +2,9 @@ import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Search, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
 import { getStoredSkuProducts, type SkuProduct } from "../data/mockProducts";
 import { getAllMergedPnlOrders } from "@/features/pnl/data/pnlEngine";
 import { fetchCrmOrders, type ApiCrmOrder } from "@/lib/api/apiService";
@@ -10,6 +13,8 @@ import { createSkuMatcher, type GenericOrderItem } from "../utils/skuMatching";
 
 export function WholesaleSkuWiseMarginView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportMargin = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.MARGIN_EXPORT);
   const today = getIstDateString();
   const [fromDate, setFromDate] = useState(() => `${today.slice(0, 7)}-01`);
   const [toDate, setToDate] = useState(() => today);
@@ -203,6 +208,7 @@ export function WholesaleSkuWiseMarginView() {
           </div>
         </div>
 
+        {canExportMargin && (
         <button
           onClick={handleExport}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
@@ -210,6 +216,7 @@ export function WholesaleSkuWiseMarginView() {
           <Download className="w-3.5 h-3.5" />
           Export
         </button>
+        )}
       </div>
 
       <div>

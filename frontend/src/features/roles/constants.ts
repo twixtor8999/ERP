@@ -119,6 +119,54 @@ export const EMPLOYEE_ACTION_CODES = {
   DELETE_OFFER_LETTER: "action:/employees?tab=offers:delete_letter",
 } as const;
 
+export const PRODUCT_ACTION_CODES = {
+  SAVE_SKU: "action:/products?tab=list:save_sku",
+  DELETE_SKU: "action:/products?tab=list:delete_sku",
+  PRINT_BARCODE: "action:/products?tab=list:print_barcode",
+  LIST_EXPORT: "action:/products?tab=list:export",
+  CREATE_SAVE_SKU: "action:/products?tab=create:save_sku",
+  AGING_EXPORT: "action:/products?tab=aging:export",
+  MARGIN_EXPORT: "action:/products?tab=margin:export",
+  CATEGORIES_EXPORT: "action:/products?tab=categories:export",
+} as const;
+
+export const CRM_REPORT_ACTION_CODES = {
+  SALES_EXPORT: "action:/crm-report?tab=sales:export",
+  ORDER_TOTAL_EXPORT: "action:/crm-report?tab=order-total:export",
+  ORDER_STATUS_EXPORT: "action:/crm-report?tab=order-status:export",
+  CANCELLED_EXPORT: "action:/crm-report?tab=cancelled:export",
+  TEAM_EXPORT: "action:/crm-report?tab=team:export",
+} as const;
+
+export const INCENTIVE_ACTION_CODES = {
+  SKU_SAVE: "action:/incentives?tab=sku:save",
+  SKU_DELETE: "action:/incentives?tab=sku:delete",
+  SALES_SAVE: "action:/incentives?tab=sales:save",
+  SALES_DELETE: "action:/incentives?tab=sales:delete",
+  CUSTOMER_SAVE: "action:/incentives?tab=customer:save",
+  CUSTOMER_DELETE: "action:/incentives?tab=customer:delete",
+  NEW_CUSTOMER_SAVE: "action:/incentives?tab=new-customer:save",
+  NEW_CUSTOMER_DELETE: "action:/incentives?tab=new-customer:delete",
+  VILLAGE_SAVE: "action:/incentives?tab=village:save",
+  VILLAGE_DELETE: "action:/incentives?tab=village:delete",
+  ORDER_SAVE: "action:/incentives?tab=order:save",
+  ORDER_DELETE: "action:/incentives?tab=order:delete",
+  STATUS_EXPORT: "action:/incentives?tab=status:export",
+  REPORT_EXPORT: "action:/incentives?tab=report:export",
+  POSTER_PRINT: "action:/incentives?tab=poster:print",
+} as const;
+
+export const PNL_ACTION_CODES = {
+  PL_EXPORT: "action:/p-and-l?tab=pl:export",
+  PLO_EXPORT: "action:/p-and-l?tab=plo:export",
+  PLC_EXPORT: "action:/p-and-l?tab=plc:export",
+  PLV_EXPORT: "action:/p-and-l?tab=plv:export",
+  PLS_SAVE_PARTNER: "action:/p-and-l?tab=pls:save_partner",
+  PLS_DELETE_PARTNER: "action:/p-and-l?tab=pls:delete_partner",
+  PLS_EXPORT: "action:/p-and-l?tab=pls:export",
+  PLI_EXPORT: "action:/p-and-l?tab=pli:export",
+} as const;
+
 const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
   "/orders?tab=packing": [
     { code: PACKING_ACTION_CODES.MOVE_TO_INVOICE, title: "Move to Invoice" },
@@ -237,6 +285,83 @@ const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
   "/employees?tab=offers": [
     { code: EMPLOYEE_ACTION_CODES.SAVE_OFFER_LETTER, title: "Create / Update Letter" },
     { code: EMPLOYEE_ACTION_CODES.DELETE_OFFER_LETTER, title: "Delete Letter" },
+  ],
+  "/products?tab=list": [
+    { code: PRODUCT_ACTION_CODES.SAVE_SKU, title: "Create / Edit SKU" },
+    { code: PRODUCT_ACTION_CODES.LIST_EXPORT, title: "Export" },
+  ],
+  "/products?tab=create": [
+    { code: PRODUCT_ACTION_CODES.CREATE_SAVE_SKU, title: "Save SKU" },
+  ],
+  "/products?tab=aging": [
+    { code: PRODUCT_ACTION_CODES.AGING_EXPORT, title: "Export" },
+  ],
+  "/products?tab=margin": [
+    { code: PRODUCT_ACTION_CODES.MARGIN_EXPORT, title: "Export" },
+  ],
+  "/products?tab=categories": [
+    { code: PRODUCT_ACTION_CODES.CATEGORIES_EXPORT, title: "Export" },
+  ],
+  "/crm-report?tab=sales": [
+    { code: CRM_REPORT_ACTION_CODES.SALES_EXPORT, title: "Export" },
+  ],
+  "/crm-report?tab=order-status": [
+    { code: CRM_REPORT_ACTION_CODES.ORDER_STATUS_EXPORT, title: "Export" },
+  ],
+  "/crm-report?tab=team": [
+    { code: CRM_REPORT_ACTION_CODES.TEAM_EXPORT, title: "Export" },
+  ],
+  "/incentives?tab=sku": [
+    { code: INCENTIVE_ACTION_CODES.SKU_SAVE, title: "Save / Edit Target" },
+    { code: INCENTIVE_ACTION_CODES.SKU_DELETE, title: "Delete Target" },
+  ],
+  "/incentives?tab=sales": [
+    { code: INCENTIVE_ACTION_CODES.SALES_SAVE, title: "Save / Edit Target" },
+    { code: INCENTIVE_ACTION_CODES.SALES_DELETE, title: "Delete Target" },
+  ],
+  "/incentives?tab=customer": [
+    { code: INCENTIVE_ACTION_CODES.CUSTOMER_SAVE, title: "Save / Edit Target" },
+    { code: INCENTIVE_ACTION_CODES.CUSTOMER_DELETE, title: "Delete Target" },
+  ],
+  "/incentives?tab=new-customer": [
+    { code: INCENTIVE_ACTION_CODES.NEW_CUSTOMER_SAVE, title: "Save / Edit Target" },
+    { code: INCENTIVE_ACTION_CODES.NEW_CUSTOMER_DELETE, title: "Delete Target" },
+  ],
+  "/incentives?tab=village": [
+    { code: INCENTIVE_ACTION_CODES.VILLAGE_SAVE, title: "Save / Edit Target" },
+    { code: INCENTIVE_ACTION_CODES.VILLAGE_DELETE, title: "Delete Target" },
+  ],
+  "/incentives?tab=order": [
+    { code: INCENTIVE_ACTION_CODES.ORDER_SAVE, title: "Save / Edit Target" },
+    { code: INCENTIVE_ACTION_CODES.ORDER_DELETE, title: "Delete Target" },
+  ],
+  "/incentives?tab=status": [
+    { code: INCENTIVE_ACTION_CODES.STATUS_EXPORT, title: "Export" },
+  ],
+  "/incentives?tab=report": [
+    { code: INCENTIVE_ACTION_CODES.REPORT_EXPORT, title: "Export" },
+  ],
+  "/incentives?tab=poster": [
+    { code: INCENTIVE_ACTION_CODES.POSTER_PRINT, title: "Print / Save PDF" },
+  ],
+  "/p-and-l?tab=pl": [
+    { code: PNL_ACTION_CODES.PL_EXPORT, title: "Export" },
+  ],
+  "/p-and-l?tab=plo": [
+    { code: PNL_ACTION_CODES.PLO_EXPORT, title: "Export" },
+  ],
+  "/p-and-l?tab=plc": [
+    { code: PNL_ACTION_CODES.PLC_EXPORT, title: "Export" },
+  ],
+  "/p-and-l?tab=plv": [
+    { code: PNL_ACTION_CODES.PLV_EXPORT, title: "Export" },
+  ],
+  "/p-and-l?tab=pls": [
+    { code: PNL_ACTION_CODES.PLS_SAVE_PARTNER, title: "Manage Partners & %" },
+    { code: PNL_ACTION_CODES.PLS_EXPORT, title: "Export" },
+  ],
+  "/p-and-l?tab=pli": [
+    { code: PNL_ACTION_CODES.PLI_EXPORT, title: "Export" },
   ],
 };
 

@@ -5,6 +5,9 @@ import { computeOrderWiseProfit, computePnlCore } from '../data/pnlEngine';
 import { OrderProfitRow, PnlOrder } from '../types';
 import { WholesaleOrderProfitDetailView } from './WholesaleOrderProfitDetailView';
 import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { PNL_ACTION_CODES } from '@/features/roles/constants';
 
 interface WholesaleOrderWiseProfitViewProps {
   fromDate: string;
@@ -22,6 +25,8 @@ export function WholesaleOrderWiseProfitView({
   onSubmit,
 }: WholesaleOrderWiseProfitViewProps) {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportOrderProfit = hasActionPermission(currentUser, PNL_ACTION_CODES.PLO_EXPORT);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<{
     order: PnlOrder;
@@ -150,12 +155,14 @@ export function WholesaleOrderWiseProfitView({
           </div>
         </div>
 
+        {canExportOrderProfit && (
         <button
           onClick={exportOrderCsv}
           className="bg-[#0f2d59] hover:bg-slate-900 text-white px-3.5 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 transition shadow-2xs"
         >
           <Download className="w-3.5 h-3.5" /> ⬇ Export
         </button>
+        )}
       </div>
 
       {/* Page Title & Subtitle */}

@@ -4,6 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { computePnlSkuBatches } from '../data/pnlEngine';
 import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { PNL_ACTION_CODES } from '@/features/roles/constants';
 
 interface WholesaleItemWiseProfitViewProps {
   fromDate: string;
@@ -23,6 +26,8 @@ export function WholesaleItemWiseProfitView({
   onSubmit,
 }: WholesaleItemWiseProfitViewProps) {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportItemProfit = hasActionPermission(currentUser, PNL_ACTION_CODES.PLI_EXPORT);
   const [searchQuery, setSearchQuery] = useState('');
 
   const itemData = useMemo(
@@ -148,6 +153,7 @@ export function WholesaleItemWiseProfitView({
           >
             Submit
           </button>
+          {canExportItemProfit && (
           <button
             type="button"
             onClick={handleExportXlsx}
@@ -156,6 +162,7 @@ export function WholesaleItemWiseProfitView({
             <Download className="w-3.5 h-3.5" />
             Export Excel
           </button>
+          )}
         </div>
       </div>
 

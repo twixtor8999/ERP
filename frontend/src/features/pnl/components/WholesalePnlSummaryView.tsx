@@ -3,6 +3,9 @@ import { ArrowLeft, Download, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { computePnlCore, computePnlSkuBatches } from '../data/pnlEngine';
 import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { PNL_ACTION_CODES } from '@/features/roles/constants';
 
 interface WholesalePnlSummaryViewProps {
   fromDate: string;
@@ -20,6 +23,8 @@ export function WholesalePnlSummaryView({
   onSubmit,
 }: WholesalePnlSummaryViewProps) {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportPnl = hasActionPermission(currentUser, PNL_ACTION_CODES.PL_EXPORT);
   const [subView, setSubView] = useState<'sum' | 'sku'>('sum');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -144,12 +149,14 @@ export function WholesalePnlSummaryView({
           </div>
         </div>
 
+        {canExportPnl && (
         <button
           onClick={exportSummaryCsv}
           className="bg-[#0f2d59] hover:bg-slate-900 text-white px-3.5 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 transition shadow-2xs"
         >
           <Download className="w-3.5 h-3.5" /> ⬇ Export
         </button>
+        )}
       </div>
 
       {/* Page Title & Subtitle */}

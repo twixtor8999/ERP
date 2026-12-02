@@ -13,12 +13,18 @@ import {
 import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 import { getIstDateString } from '@/lib/utilities/istTime';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { INCENTIVE_ACTION_CODES } from '@/features/roles/constants';
 
 interface Props {
   onBack?: () => void;
 }
 
 export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveSkuTarget = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.SKU_SAVE);
+  const canDeleteSkuTarget = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.SKU_DELETE);
   const [skuTargets, setSkuTargets] = useState<SkuTargetItem[]>(() => getStoredSkuTargets());
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyScheme, setOnlyScheme] = useState(false);
@@ -436,20 +442,24 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
                         </select>
 
                         {/* Edit Button */}
+                        {canSaveSkuTarget && (
                         <button
                           onClick={() => openEditModal(item)}
                           className="px-2.5 py-1 text-xs font-semibold bg-navy-900 text-white rounded hover:bg-navy-800 transition-colors shadow-sm cursor-pointer"
                         >
                           Edit
                         </button>
+                        )}
 
                         {/* Delete Button */}
+                        {canDeleteSkuTarget && (
                         <button
                           onClick={() => handleDelete(item.id, item.skuName)}
                           className="px-2.5 py-1 text-xs font-semibold bg-red-600 text-white rounded hover:bg-red-700 transition-colors shadow-sm cursor-pointer"
                         >
                           Delete
                         </button>
+                        )}
                       </div>
                     </td>
                   </tr>

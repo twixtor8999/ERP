@@ -4,6 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { computePnlCore } from '../data/pnlEngine';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { PNL_ACTION_CODES } from '@/features/roles/constants';
 
 interface WholesaleProfitSharingViewProps {
   fromDate: string;
@@ -33,6 +36,9 @@ export function WholesaleProfitSharingView({
   onSubmit,
 }: WholesaleProfitSharingViewProps) {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canManagePartners = hasActionPermission(currentUser, PNL_ACTION_CODES.PLS_SAVE_PARTNER);
+  const canExportSharing = hasActionPermission(currentUser, PNL_ACTION_CODES.PLS_EXPORT);
   const [partners, setPartners] = useState<PartnerConfig[]>(DEFAULT_PARTNERS);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [editPartners, setEditPartners] = useState<PartnerConfig[]>(partners);
@@ -256,6 +262,7 @@ export function WholesaleProfitSharingView({
             Submit
           </button>
 
+          {canManagePartners && (
           <button
             type="button"
             onClick={() => {
@@ -267,7 +274,9 @@ export function WholesaleProfitSharingView({
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Partners & %
           </button>
+          )}
 
+          {canExportSharing && (
           <button
             type="button"
             onClick={exportCsv}
@@ -276,6 +285,7 @@ export function WholesaleProfitSharingView({
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
+          )}
         </div>
       </div>
 

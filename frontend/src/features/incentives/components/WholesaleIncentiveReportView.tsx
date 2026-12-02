@@ -12,12 +12,17 @@ import { toast } from 'sonner';
 import { getOrdersInDateRange } from '@/features/crm/data/mockCrmReports';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { fetchIncentives, type ApiIncentive } from '@/lib/api/apiService';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { INCENTIVE_ACTION_CODES } from '@/features/roles/constants';
 
 interface Props {
   onBack?: () => void;
 }
 
 export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportReport = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.REPORT_EXPORT);
   const [apiIncentives, setApiIncentives] = useState<ApiIncentive[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState('');
@@ -244,6 +249,7 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
           >
             Submit
           </button>
+          {canExportReport && (
           <button
             onClick={handleExport}
             className="inline-flex items-center gap-1 px-3 py-1.5 bg-navy-900 text-white rounded-lg font-semibold hover:bg-navy-800 transition-colors"
@@ -251,6 +257,7 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
             <Download className="w-3.5 h-3.5" />
             <span>Export</span>
           </button>
+          )}
         </div>
       </div>
 

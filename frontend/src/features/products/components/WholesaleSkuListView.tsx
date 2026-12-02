@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredSkuProducts,
   saveStoredSkuProducts,
@@ -11,6 +14,9 @@ import {
 
 export function WholesaleSkuListView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveSku = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.SAVE_SKU);
+  const canExportSkus = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.LIST_EXPORT);
   const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
 
   const loadProductsFromApi = useCallback(() => {
@@ -352,6 +358,7 @@ export function WholesaleSkuListView() {
             <Scissors className="w-3.5 h-3.5" />
             Stock Split
           </button>
+          {canExportSkus && (
           <button
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition cursor-pointer"
@@ -359,6 +366,7 @@ export function WholesaleSkuListView() {
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
+          )}
         </div>
       </div>
 
@@ -424,6 +432,7 @@ export function WholesaleSkuListView() {
           </button>
         </div>
 
+        {canSaveSku && (
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -441,6 +450,7 @@ export function WholesaleSkuListView() {
             Create new SKU
           </button>
         </div>
+        )}
       </div>
 
       {/* Main Table with 7-8 visible rows internal scroll */}
@@ -560,6 +570,7 @@ export function WholesaleSkuListView() {
                       </td>
                       <td className="py-2 px-2.5 text-center">
                         <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                          {canSaveSku && (
                           <button
                             onClick={() => handleOpenEdit(s)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-xs font-semibold border border-slate-300 transition cursor-pointer"
@@ -568,6 +579,7 @@ export function WholesaleSkuListView() {
                             <Edit3 className="w-3 h-3" />
                             Edit
                           </button>
+                          )}
                           <button
                             onClick={() => navigate(`/stock-split?tab=add&skuId=${s.id}`)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded text-xs font-semibold border border-amber-300 transition cursor-pointer"

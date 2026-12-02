@@ -45,6 +45,26 @@ interface Props {
   onBack?: () => void;
 }
 
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { INCENTIVE_ACTION_CODES } from '@/features/roles/constants';
+
+const TYPE_TO_SAVE_CODE: Record<Props['type'], string> = {
+  sale: INCENTIVE_ACTION_CODES.SALES_SAVE,
+  cust: INCENTIVE_ACTION_CODES.CUSTOMER_SAVE,
+  newc: INCENTIVE_ACTION_CODES.NEW_CUSTOMER_SAVE,
+  vill: INCENTIVE_ACTION_CODES.VILLAGE_SAVE,
+  ord: INCENTIVE_ACTION_CODES.ORDER_SAVE,
+};
+
+const TYPE_TO_DELETE_CODE: Record<Props['type'], string> = {
+  sale: INCENTIVE_ACTION_CODES.SALES_DELETE,
+  cust: INCENTIVE_ACTION_CODES.CUSTOMER_DELETE,
+  newc: INCENTIVE_ACTION_CODES.NEW_CUSTOMER_DELETE,
+  vill: INCENTIVE_ACTION_CODES.VILLAGE_DELETE,
+  ord: INCENTIVE_ACTION_CODES.ORDER_DELETE,
+};
+
 const DEFAULT_CRM_STAFF = ['All CRM staff', 'Pushpa Patil', 'Dhruthi A S', 'Mahalaxmi Hiremath'];
 
 export const WholesaleTargetSectionView: React.FC<Props> = ({
@@ -53,6 +73,9 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
   targetUnitLabel,
   onBack,
 }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveTarget = hasActionPermission(currentUser, TYPE_TO_SAVE_CODE[type]);
+  const canDeleteTarget = hasActionPermission(currentUser, TYPE_TO_DELETE_CODE[type]);
   const [allTargets, setAllTargets] = useState<SchemeTarget[]>(() => getStoredSchemeTargets());
   const [allAchieved] = useState<AchievedTargetRecord[]>(() =>
     getStoredAchievedTargets()
@@ -576,18 +599,22 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
                       <option value="Active">Active</option>
                       <option value="Stopped">Stopped</option>
                     </select>
+                    {canSaveTarget && (
                     <button
                       onClick={() => openEditModal(sc)}
                       className="min-h-[44px] px-3 text-xs font-semibold bg-navy-900 text-white rounded-lg hover:bg-navy-800 shadow-sm"
                     >
                       Edit
                     </button>
+                    )}
+                    {canDeleteTarget && (
                     <button
                       onClick={() => handleDeleteScheme(sc.id, sc.name)}
                       className="min-h-[44px] px-3 text-xs font-semibold bg-red-600 text-white rounded-lg hover:bg-red-700 shadow-sm"
                     >
                       Delete
                     </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -654,18 +681,22 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
                               <option value="Active">Active</option>
                               <option value="Stopped">Stopped</option>
                             </select>
+                            {canSaveTarget && (
                             <button
                               onClick={() => openEditModal(sc)}
                               className="px-2.5 py-1 text-xs font-semibold bg-navy-900 text-white rounded hover:bg-navy-800 shadow-sm"
                             >
                               Edit
                             </button>
+                            )}
+                            {canDeleteTarget && (
                             <button
                               onClick={() => handleDeleteScheme(sc.id, sc.name)}
                               className="px-2.5 py-1 text-xs font-semibold bg-red-600 text-white rounded hover:bg-red-700 shadow-sm"
                             >
                               Delete
                             </button>
+                            )}
                           </div>
                         </td>
                       </tr>

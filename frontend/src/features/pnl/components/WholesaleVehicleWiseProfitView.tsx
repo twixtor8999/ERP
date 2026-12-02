@@ -14,6 +14,9 @@ import {
   type ExpenseRecord,
 } from '@/features/expenses/data/mockExpenses';
 import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { PNL_ACTION_CODES } from '@/features/roles/constants';
 
 interface Props {
   fromDate: string;
@@ -31,6 +34,8 @@ export const WholesaleVehicleWiseProfitView: React.FC<Props> = ({
   onSubmit,
 }) => {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportVehProfit = hasActionPermission(currentUser, PNL_ACTION_CODES.PLV_EXPORT);
   const [searchQuery, setSearchQuery] = useState('');
   const [liveVehicles, setLiveVehicles] = useState<VehicleRecord[]>([]);
   const [liveTrips, setLiveTrips] = useState<VehicleTripRecord[]>([]);
@@ -148,12 +153,14 @@ export const WholesaleVehicleWiseProfitView: React.FC<Props> = ({
           </button>
         </div>
 
+        {canExportVehProfit && (
         <button
           onClick={handleExportCsv}
           className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" /> Export
         </button>
+        )}
       </div>
 
       {/* Heading matching Reference App VW.plv */}

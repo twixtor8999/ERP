@@ -9,6 +9,9 @@ import {
   getStoredStatusRows,
 } from '../data/mockIncentives';
 import { toast } from 'sonner';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { INCENTIVE_ACTION_CODES } from '@/features/roles/constants';
 
 interface Props {
   onBack?: () => void;
@@ -24,6 +27,8 @@ const KIND_LABELS: Record<TargetStatusRow['kind'], string> = {
 };
 
 export const WholesaleTargetStatusView: React.FC<Props> = ({ onBack }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportStatus = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.STATUS_EXPORT);
   const [rows] = useState<TargetStatusRow[]>(() => getStoredStatusRows());
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState('');
@@ -103,6 +108,7 @@ export const WholesaleTargetStatusView: React.FC<Props> = ({ onBack }) => {
           </div>
         </div>
 
+        {canExportStatus && (
         <button
           onClick={handleExport}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-navy-900 text-white hover:bg-navy-800 text-sm font-semibold shadow-sm transition-colors"
@@ -110,6 +116,7 @@ export const WholesaleTargetStatusView: React.FC<Props> = ({ onBack }) => {
           <Download className="w-4 h-4" />
           <span>Export</span>
         </button>
+        )}
       </div>
 
       {/* Search Input Bar */}
