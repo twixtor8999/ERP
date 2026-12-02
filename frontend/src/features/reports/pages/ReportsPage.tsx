@@ -118,40 +118,40 @@ export function ReportsPage() {
           <div className="grid gap-4 sm:grid-cols-3">
             <div
               className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs hover:border-blue-400 transition cursor-pointer space-y-2"
-              onClick={() => toast.success('Exporting CA Sales Register to Excel...')}
+              onClick={() => navigate('/ca-reports?tab=carsal')}
             >
               <h3 className="text-sm font-bold text-slate-900">CA Sales Register</h3>
               <p className="text-xs text-slate-500">
                 Invoice-wise sales, customer GSTIN, taxable amount & GST split
               </p>
               <button className="w-full mt-2 py-1.5 border border-slate-300 rounded-md text-xs font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 flex items-center justify-center gap-1.5">
-                <Download className="w-3.5 h-3.5" /> Download Excel
+                <Download className="w-3.5 h-3.5" /> Open &amp; Export
               </button>
             </div>
 
             <div
               className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs hover:border-blue-400 transition cursor-pointer space-y-2"
-              onClick={() => toast.success('Exporting CA Purchase Register to Excel...')}
+              onClick={() => navigate('/ca-reports?tab=carpur')}
             >
               <h3 className="text-sm font-bold text-slate-900">CA Purchase Register</h3>
               <p className="text-xs text-slate-500">
                 Vendor GSTIN, purchase bills, ITC eligible taxes & HSN
               </p>
               <button className="w-full mt-2 py-1.5 border border-slate-300 rounded-md text-xs font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 flex items-center justify-center gap-1.5">
-                <Download className="w-3.5 h-3.5" /> Download Excel
+                <Download className="w-3.5 h-3.5" /> Open &amp; Export
               </button>
             </div>
 
             <div
               className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs hover:border-blue-400 transition cursor-pointer space-y-2"
-              onClick={() => toast.success('Exporting Credit & Debit Notes...')}
+              onClick={() => navigate('/ca-reports?tab=carcdn')}
             >
               <h3 className="text-sm font-bold text-slate-900">Credit & Debit Notes</h3>
               <p className="text-xs text-slate-500">
                 Sales returns, vendor return debits and ledger adjustments
               </p>
               <button className="w-full mt-2 py-1.5 border border-slate-300 rounded-md text-xs font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 flex items-center justify-center gap-1.5">
-                <Download className="w-3.5 h-3.5" /> Download Excel
+                <Download className="w-3.5 h-3.5" /> Open &amp; Export
               </button>
             </div>
           </div>

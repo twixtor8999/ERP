@@ -9,6 +9,7 @@ import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utili
 import { KA28AB3425_SETTLEMENT_ORDERS, SettlementInvoiceOrder } from "../data/mockSettlementOrders";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
+import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
 
 function isDeliveredPipelineOrder(po: any): boolean {
   if (!po) return false;
@@ -1059,13 +1060,86 @@ export function WholesaleSettlementView() {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => toast.info("Customer wise breakdown exported")}
+              onClick={() => {
+                if (vehicleOrders.length === 0) {
+                  toast.error("No orders to export for this vehicle");
+                  return;
+                }
+                const rows = vehicleOrders.map((ord, idx) => [
+                  idx + 1,
+                  ord.invoiceNo || "",
+                  ord.orderNo || "",
+                  ord.customerName || "",
+                  ord.village || "",
+                  Number(ord.invoiceAmount) || 0,
+                  Number(ord.returnAmount) || 0,
+                  Number(ord.qr) || 0,
+                  Number(ord.cash) || 0,
+                ]);
+                const totInv = vehicleOrders.reduce((s, o) => s + (Number(o.invoiceAmount) || 0), 0);
+                const totRet = vehicleOrders.reduce((s, o) => s + (Number(o.returnAmount) || 0), 0);
+                const totQr = vehicleOrders.reduce((s, o) => s + (Number(o.qr) || 0), 0);
+                const totCash = vehicleOrders.reduce((s, o) => s + (Number(o.cash) || 0), 0);
+                downloadExcelXlsx(
+                  `Settlement_${targetVeh}_Customer_${appliedFromDate}_to_${appliedToDate}.xlsx`,
+                  "Customer Wise",
+                  ["Sl No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Return Amount", "QR", "Cash"],
+                  rows,
+                  ["Total", "", `${rows.length} orders`, "", "", totInv, totRet, totQr, totCash],
+                  { plainNumbers: true }
+                );
+                toast.success(`Exported Customer wise (.xlsx · ${rows.length} orders)`);
+              }}
               className="inline-flex items-center gap-1 bg-[#0d1b4c] hover:bg-[#1a2d73] text-white px-3 py-1.5 rounded-full text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <span>⬇ Customer wise</span>
             </button>
             <button
-              onClick={() => toast.info("Item wise breakdown exported")}
+              onClick={() => {
+                if (vehicleOrders.length === 0) {
+                  toast.error("No items to export for this vehicle");
+                  return;
+                }
+                const rows: Array<Array<string | number>> = [];
+                let sl = 0;
+                let totalQty = 0;
+                let totalAmt = 0;
+                vehicleOrders.forEach((ord) => {
+                  const items = ord.items || [];
+                  items.forEach((it: any, idx: number) => {
+                    sl += 1;
+                    const qty = Number(it.qty ?? it.quantity) || 0;
+                    const rate = Number(it.rate ?? it.price) || 0;
+                    const amt = Number(it.amount ?? qty * rate) || 0;
+                    const unit = it.unit || String(it.name || "").split(" ").pop() || "Unit";
+                    totalQty += qty;
+                    totalAmt += amt;
+                    rows.push([
+                      sl,
+                      idx === 0 ? ord.customerName : "",
+                      idx === 0 ? ord.village : "",
+                      it.name || "Item",
+                      unit,
+                      qty,
+                      rate,
+                      amt,
+                    ]);
+                  });
+                });
+                if (rows.length === 0) {
+                  toast.error("No item details available to export");
+                  return;
+                }
+                downloadExcelXlsx(
+                  `Settlement_${targetVeh}_Items_${appliedFromDate}_to_${appliedToDate}.xlsx`,
+                  "Item Wise",
+                  ["Sl", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"],
+                  rows,
+                  ["Total", "", "", `${rows.length} items`, "", totalQty, "", totalAmt],
+                  { plainNumbers: true }
+                );
+                toast.success(`Exported Item wise (.xlsx · ${rows.length} items)`);
+              }}
               className="inline-flex items-center gap-1 bg-[#0d1b4c] hover:bg-[#1a2d73] text-white px-3 py-1.5 rounded-full text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <span>⬇ Item wise</span>
