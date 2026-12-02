@@ -11,6 +11,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PURCHASE_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredPurchases,
   saveStoredPurchases,
@@ -26,6 +29,10 @@ import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 
 export function WholesalePurchaseListView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canNewPurchase = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.NEW_PURCHASE);
+  const canExportPurchases = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.LIST_EXPORT);
+  const canDeletePurchase = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.LIST_DELETE);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => getStoredPurchases());
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
 
@@ -175,7 +182,7 @@ export function WholesalePurchaseListView() {
         purchase={selectedPurchase}
         onBack={() => setSelectedPurchase(null)}
         onApprove={handleApprove}
-        onDelete={handleDelete}
+        onDelete={canDeletePurchase ? handleDelete : undefined}
       />
     );
   }
@@ -229,6 +236,7 @@ export function WholesalePurchaseListView() {
           </div>
 
           {/* + New Purchase Button right beside Submit */}
+          {canNewPurchase && (
           <button
             type="button"
             onClick={() => navigate("/purchases?tab=new")}
@@ -237,10 +245,12 @@ export function WholesalePurchaseListView() {
             <Plus className="w-3.5 h-3.5" />
             New Purchase
           </button>
+          )}
         </div>
 
         {/* Right Action Buttons */}
         <div className="flex items-center gap-2">
+          {canExportPurchases && (
           <button
             type="button"
             onClick={handleExport}
@@ -249,6 +259,7 @@ export function WholesalePurchaseListView() {
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
+          )}
 
           <button
             type="button"

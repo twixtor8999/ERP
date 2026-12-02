@@ -15,6 +15,9 @@ import {
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { useBranchStore } from "@/stores/branch.store";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { CUSTOMER_ACTION_CODES } from "@/features/roles/constants";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
 import {
   getStoredCustomers,
@@ -27,6 +30,9 @@ import { CustomerDetailView } from "./CustomerDetailView";
 
 export function WholesaleCustomersListView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportCustomers = hasActionPermission(currentUser, CUSTOMER_ACTION_CODES.LIST_EXPORT);
+  const canDeleteCustomer = hasActionPermission(currentUser, CUSTOMER_ACTION_CODES.LIST_DELETE);
   const { activeBranch } = useBranchStore();
   const isSecondaryBranch = Boolean(activeBranch && !activeBranch.isHeadquarters && activeBranch.code !== "HQ-01");
   const [customers, setCustomers] = useState<CustomerRecord[]>(() => getStoredCustomers());
@@ -227,6 +233,7 @@ export function WholesaleCustomersListView() {
         </div>
 
         {/* Top Export Button */}
+        {canExportCustomers && (
         <div className="relative">
           <button
             type="button"
@@ -259,6 +266,7 @@ export function WholesaleCustomersListView() {
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* 4 KPI Metric Cards */}
@@ -486,6 +494,7 @@ export function WholesaleCustomersListView() {
                   <Eye className="w-3.5 h-3.5" />
                   <span>View</span>
                 </button>
+                {canDeleteCustomer && (
                 <button
                   type="button"
                   onClick={() => handleDelete(c.id, c.name)}
@@ -494,6 +503,7 @@ export function WholesaleCustomersListView() {
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
+                )}
               </div>
             </div>
           ))
@@ -625,6 +635,7 @@ export function WholesaleCustomersListView() {
                           <Eye className="w-3 h-3 text-slate-600" />
                           View
                         </button>
+                        {canDeleteCustomer && (
                         <button
                           type="button"
                           onClick={() => handleDelete(c.id, c.name)}
@@ -633,6 +644,7 @@ export function WholesaleCustomersListView() {
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                        )}
                       </div>
                     </td>
                   </tr>

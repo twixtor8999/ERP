@@ -17,9 +17,15 @@ import { WholesaleDenominationCountView } from './WholesaleDenominationCountView
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
 import { getIstDateString, isDateInRange, normalizeDateToIso } from '@/lib/utilities/istTime';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { SETTLEMENT_ACTION_CODES } from '@/features/roles/constants';
 
 export const WholesaleDenominationReportView: React.FC = () => {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportDenom = hasActionPermission(currentUser, SETTLEMENT_ACTION_CODES.DENOMINATION_EXPORT);
+  const canCountDenom = hasActionPermission(currentUser, SETTLEMENT_ACTION_CODES.DENOMINATION_COUNT);
   const [searchParams, setSearchParams] = useSearchParams();
   const voucherParam = searchParams.get('voucher') || searchParams.get('id');
 
@@ -414,12 +420,14 @@ export const WholesaleDenominationReportView: React.FC = () => {
           </form>
         </div>
 
+        {canExportDenom && (
         <button
           onClick={handleExportCsv}
           className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" /> Export Excel
         </button>
+        )}
       </div>
 
       {/* Title & Client Reference Subtitle */}
@@ -442,6 +450,7 @@ export const WholesaleDenominationReportView: React.FC = () => {
               {pendingList.map((p) => `${p.date} ${p.vehicleNo} (${p.driverName})`).join(', ')}
             </div>
           </div>
+          {canCountDenom && (
           <button
             onClick={() => {
               setSelectedRecord(pendingList[0] || null);
@@ -451,6 +460,7 @@ export const WholesaleDenominationReportView: React.FC = () => {
           >
             <Plus className="w-3 h-3" /> Count Now
           </button>
+          )}
         </div>
       )}
 

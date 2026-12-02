@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Camera, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { CUSTOMER_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredCustomers,
   saveStoredCustomers,
@@ -25,6 +28,8 @@ const BEAT_DAYS_LIST = [
 export function WholesaleNewCustomerView() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveCustomer = hasActionPermission(currentUser, CUSTOMER_ACTION_CODES.SAVE_CUSTOMER);
 
   const [mobile, setMobile] = useState("");
   const [aadhaar, setAadhaar] = useState("");
@@ -485,12 +490,14 @@ export function WholesaleNewCustomerView() {
             >
               Cancel
             </button>
+            {canSaveCustomer && (
             <button
               type="submit"
               className="px-6 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
             >
               Save customer
             </button>
+            )}
           </div>
         </form>
       </div>

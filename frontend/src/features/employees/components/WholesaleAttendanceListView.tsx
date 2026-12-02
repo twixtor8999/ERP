@@ -1,5 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { EMPLOYEE_ACTION_CODES } from '@/features/roles/constants';
 import {
   ArrowLeft,
   Download,
@@ -53,6 +56,9 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
   onOpenSalarySlip,
   onOpenAllSalarySlips,
 }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveAttendance = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.SAVE_ATTENDANCE);
+  const canExportAttList = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.ATT_LIST_EXPORT);
   const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStoredAttendance());
   const [salaries, setSalaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
@@ -642,12 +648,14 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
               </button>
             )}
 
+            {canSaveAttendance && (
             <button
               type="submit"
               className="px-5 py-2 bg-[#0d1b4c] hover:bg-[#132038] text-white rounded-lg text-xs font-semibold cursor-pointer shadow-xs"
             >
               Save Attendance
             </button>
+            )}
           </div>
         </form>
       </div>
@@ -740,6 +748,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
             </button>
           )}
 
+          {canExportAttList && (
           <button
             onClick={handleExportExcel}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors"
@@ -747,6 +756,7 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
             <Download className="w-3.5 h-3.5" />
             <span>Export Excel</span>
           </button>
+          )}
         </div>
       </div>
 

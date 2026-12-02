@@ -2,6 +2,9 @@ import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PURCHASE_ACTION_CODES } from "@/features/roles/constants";
 import { getIstDateString } from "@/lib/utilities/istTime";
 import {
   INITIAL_AUTO_PO,
@@ -10,6 +13,8 @@ import {
 
 export function WholesaleAutoPoView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canGenerateAutoPo = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.AUTO_PO_GENERATE);
   const [items] = useState<AutoPoItem[]>(INITIAL_AUTO_PO);
 
   const todayStr = getIstDateString();
@@ -110,6 +115,7 @@ export function WholesaleAutoPoView() {
       </div>
 
       {/* Action Button: Auto purchase entry (all) matching Screenshot 2 */}
+      {canGenerateAutoPo && (
       <div>
         <button
           type="button"
@@ -120,6 +126,7 @@ export function WholesaleAutoPoView() {
           Auto purchase entry (all)
         </button>
       </div>
+      )}
 
       {/* Royal Blue Table */}
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">

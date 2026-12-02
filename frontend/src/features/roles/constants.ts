@@ -77,6 +77,48 @@ export const INVENTORY_ACTION_CODES = {
   SUPER_AUDIT_EXPORT: "action:/super-stock-audit:export",
 } as const;
 
+export const SETTLEMENT_ACTION_CODES = {
+  SETTLEMENT_EXPORT: "action:/settlements:export",
+  SETTLEMENT_SAVE: "action:/settlements:save_settlement",
+  DENOMINATION_EXPORT: "action:/denomination-report:export",
+  DENOMINATION_COUNT: "action:/denomination-report:count_denomination",
+} as const;
+
+export const CUSTOMER_ACTION_CODES = {
+  SAVE_CUSTOMER: "action:/customers?tab=new:save_customer",
+  LIST_EXPORT: "action:/customers?tab=list:export",
+  LIST_DELETE: "action:/customers?tab=list:delete_customer",
+  MANAGE_ROUTES: "action:/customers?tab=routes:manage_routes",
+} as const;
+
+export const PURCHASE_ACTION_CODES = {
+  NEW_PURCHASE: "action:/purchases?tab=list:new_purchase",
+  LIST_EXPORT: "action:/purchases?tab=list:export",
+  LIST_DELETE: "action:/purchases?tab=list:delete_purchase",
+  AUTO_PO_GENERATE: "action:/purchases?tab=autopo:generate_po",
+  MANAGE_RETURN: "action:/purchases?tab=returns:manage_return",
+  SAVE_VENDOR: "action:/purchases?tab=vendor:save_vendor",
+  DELETE_VENDOR: "action:/purchases?tab=vendor:delete_vendor",
+} as const;
+
+export const EXPENSE_ACTION_CODES = {
+  ADD_EXPENSE: "action:/expenses?tab=expenses:add_expense",
+  EXPENSE_EXPORT: "action:/expenses?tab=expenses:export",
+  DELETE_EXPENSE: "action:/expenses?tab=expenses:delete_expense",
+  INWARD_EXPORT: "action:/expenses?tab=inward:export",
+} as const;
+
+export const EMPLOYEE_ACTION_CODES = {
+  SAVE_EMPLOYEE: "action:/employees?tab=list:save_employee",
+  DELETE_EMPLOYEE: "action:/employees?tab=list:delete_employee",
+  LIST_EXPORT: "action:/employees?tab=list:export",
+  SAVE_ATTENDANCE: "action:/employees?tab=attendance:save_attendance",
+  ATT_LIST_EXPORT: "action:/employees?tab=att-list:export",
+  PRINT_SALARY_SLIP: "action:/employees?tab=salary:print_slip",
+  SAVE_OFFER_LETTER: "action:/employees?tab=offers:save_letter",
+  DELETE_OFFER_LETTER: "action:/employees?tab=offers:delete_letter",
+} as const;
+
 const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
   "/orders?tab=packing": [
     { code: PACKING_ACTION_CODES.MOVE_TO_INVOICE, title: "Move to Invoice" },
@@ -136,6 +178,65 @@ const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
   "/super-stock-audit": [
     { code: INVENTORY_ACTION_CODES.SUPER_AUDIT_APPROVE, title: "Approve as Closing Stock" },
     { code: INVENTORY_ACTION_CODES.SUPER_AUDIT_EXPORT, title: "Export" },
+  ],
+  "/settlements": [
+    { code: SETTLEMENT_ACTION_CODES.SETTLEMENT_EXPORT, title: "Export" },
+    { code: SETTLEMENT_ACTION_CODES.SETTLEMENT_SAVE, title: "Save Settlement / Count" },
+  ],
+  "/denomination-report": [
+    { code: SETTLEMENT_ACTION_CODES.DENOMINATION_EXPORT, title: "Export Excel" },
+    { code: SETTLEMENT_ACTION_CODES.DENOMINATION_COUNT, title: "Count / Edit Denomination" },
+  ],
+  "/customers?tab=new": [
+    { code: CUSTOMER_ACTION_CODES.SAVE_CUSTOMER, title: "Save Customer" },
+  ],
+  "/customers?tab=list": [
+    { code: CUSTOMER_ACTION_CODES.LIST_EXPORT, title: "Export" },
+    { code: CUSTOMER_ACTION_CODES.LIST_DELETE, title: "Delete Customer" },
+  ],
+  "/customers?tab=routes": [
+    { code: CUSTOMER_ACTION_CODES.MANAGE_ROUTES, title: "Create Route / Assign CRM" },
+  ],
+  "/purchases?tab=list": [
+    { code: PURCHASE_ACTION_CODES.NEW_PURCHASE, title: "New Purchase" },
+    { code: PURCHASE_ACTION_CODES.LIST_EXPORT, title: "Export" },
+    { code: PURCHASE_ACTION_CODES.LIST_DELETE, title: "Delete Purchase" },
+  ],
+  "/purchases?tab=autopo": [
+    { code: PURCHASE_ACTION_CODES.AUTO_PO_GENERATE, title: "Generate Auto PO" },
+  ],
+  "/purchases?tab=returns": [
+    { code: PURCHASE_ACTION_CODES.MANAGE_RETURN, title: "Create / Approve Return" },
+  ],
+  "/purchases?tab=vendor": [
+    { code: PURCHASE_ACTION_CODES.SAVE_VENDOR, title: "Add / Edit Vendor" },
+    { code: PURCHASE_ACTION_CODES.DELETE_VENDOR, title: "Delete Vendor" },
+  ],
+  "/expenses?tab=expenses": [
+    { code: EXPENSE_ACTION_CODES.ADD_EXPENSE, title: "Add Expense" },
+    { code: EXPENSE_ACTION_CODES.EXPENSE_EXPORT, title: "Export" },
+    { code: EXPENSE_ACTION_CODES.DELETE_EXPENSE, title: "Delete Expense" },
+  ],
+  "/expenses?tab=inward": [
+    { code: EXPENSE_ACTION_CODES.INWARD_EXPORT, title: "Export" },
+  ],
+  "/employees?tab=list": [
+    { code: EMPLOYEE_ACTION_CODES.SAVE_EMPLOYEE, title: "Add / Edit Employee" },
+    { code: EMPLOYEE_ACTION_CODES.DELETE_EMPLOYEE, title: "Delete Employee" },
+    { code: EMPLOYEE_ACTION_CODES.LIST_EXPORT, title: "Export" },
+  ],
+  "/employees?tab=attendance": [
+    { code: EMPLOYEE_ACTION_CODES.SAVE_ATTENDANCE, title: "Save Attendance" },
+  ],
+  "/employees?tab=att-list": [
+    { code: EMPLOYEE_ACTION_CODES.ATT_LIST_EXPORT, title: "Export Excel" },
+  ],
+  "/employees?tab=salary": [
+    { code: EMPLOYEE_ACTION_CODES.PRINT_SALARY_SLIP, title: "Print / Save PDF" },
+  ],
+  "/employees?tab=offers": [
+    { code: EMPLOYEE_ACTION_CODES.SAVE_OFFER_LETTER, title: "Create / Update Letter" },
+    { code: EMPLOYEE_ACTION_CODES.DELETE_OFFER_LETTER, title: "Delete Letter" },
   ],
 };
 

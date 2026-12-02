@@ -9,6 +9,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PURCHASE_ACTION_CODES } from "@/features/roles/constants";
 import { fetchSuppliers } from "@/lib/api/apiService";
 import {
   getStoredVendors,
@@ -22,6 +25,9 @@ import { WholesaleVendorEditView } from "./WholesaleVendorEditView";
 
 export function WholesaleVendorsView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveVendor = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.SAVE_VENDOR);
+  const canDeleteVendor = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.DELETE_VENDOR);
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
   const purchases = getStoredPurchases();
 
@@ -356,6 +362,7 @@ export function WholesaleVendorsView() {
             />
           </div>
 
+          {canSaveVendor && (
           <div className="flex justify-end pt-1">
             <button
               type="submit"
@@ -364,6 +371,7 @@ export function WholesaleVendorsView() {
               Save vendor
             </button>
           </div>
+          )}
         </form>
       </div>
 
@@ -438,6 +446,7 @@ export function WholesaleVendorsView() {
                             <Eye className="w-3.5 h-3.5" />
                             View
                           </button>
+                          {canSaveVendor && (
                           <button
                             type="button"
                             onClick={() => setEditVendor(v)}
@@ -446,6 +455,8 @@ export function WholesaleVendorsView() {
                             <Edit2 className="w-3.5 h-3.5" />
                             Edit
                           </button>
+                          )}
+                          {canDeleteVendor && (
                           <button
                             type="button"
                             onClick={() => handleDeleteVendor(v.id, v.name)}
@@ -454,6 +465,7 @@ export function WholesaleVendorsView() {
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
+                          )}
                         </div>
                       </td>
                     </tr>

@@ -16,6 +16,8 @@ import {
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { EMPLOYEE_ACTION_CODES } from '@/features/roles/constants';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
 import { WholesaleOfferLetterDetailView } from './WholesaleOfferLetterDetailView';
 
@@ -24,6 +26,9 @@ interface Props {
 }
 
 export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveOfferLetter = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.SAVE_OFFER_LETTER);
+  const canDeleteOfferLetter = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.DELETE_OFFER_LETTER);
   const [employees] = useState<Employee[]>(() => getStoredEmployees());
   const [letters, setLetters] = useState<OfferLetterRecord[]>(() => getStoredOffers());
   const [searchTerm, setSearchTerm] = useState('');
@@ -586,12 +591,14 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
                 Cancel
               </button>
             )}
+            {canSaveOfferLetter && (
             <button
               type="submit"
               className="px-6 py-2.5 bg-[#132038] text-white rounded-lg text-sm font-semibold hover:bg-[#1c2e4f] transition-colors shadow-sm"
             >
               {editingId ? 'Update & View' : 'Save & View'}
             </button>
+            )}
           </div>
         </form>
       </div>
@@ -667,6 +674,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
                           <Eye className="w-3.5 h-3.5 text-amber-400" />
                           <span>View</span>
                         </button>
+                        {canSaveOfferLetter && (
                         <button
                           onClick={() => handleEdit(l)}
                           title="Edit"
@@ -675,6 +683,8 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
                           <Edit2 className="w-3.5 h-3.5" />
                           <span>Edit</span>
                         </button>
+                        )}
+                        {canDeleteOfferLetter && (
                         <button
                           onClick={() => handleDelete(l.id, l.ref)}
                           title="Delete"
@@ -682,6 +692,7 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                        )}
                       </div>
                     </td>
                   </tr>

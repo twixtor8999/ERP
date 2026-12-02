@@ -19,6 +19,9 @@ import {
 import { fetchEmployees, fetchAttendance, fetchSalarySlips } from '@/lib/api/apiService';
 import { toast } from 'sonner';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { EMPLOYEE_ACTION_CODES } from '@/features/roles/constants';
 
 interface Props {
   onBack?: () => void;
@@ -37,6 +40,8 @@ function getMinutesDiff(inTime?: string, outTime?: string): number {
 }
 
 export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmployeeId }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canPrintSalarySlip = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.PRINT_SALARY_SLIP);
   const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStoredAttendance());
   const [salaries, setSalaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
@@ -271,7 +276,7 @@ export const WholesaleSalarySlipView: React.FC<Props> = ({ onBack, initialEmploy
         </div>
 
         {/* Print / Save Button (Active when slip is ready or provisional) */}
-        {selectedEmp && (
+        {selectedEmp && canPrintSalarySlip && (
           <button
             onClick={handlePrint}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-xs font-semibold shadow-sm transition-colors"

@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { fetchSettlements, saveSettlementToApi, saveVehicleDenomination } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { SETTLEMENT_ACTION_CODES } from "@/features/roles/constants";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { KA28AB3425_SETTLEMENT_ORDERS, SettlementInvoiceOrder } from "../data/mockSettlementOrders";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
@@ -165,6 +167,9 @@ const DENOMINATION_NOTES = ["500", "200", "100", "50", "20", "10", "1"];
 export function WholesaleSettlementView() {
   const navigate = useNavigate();
   const location = useLocation();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportSettlement = hasActionPermission(currentUser, SETTLEMENT_ACTION_CODES.SETTLEMENT_EXPORT);
+  const canSaveSettlement = hasActionPermission(currentUser, SETTLEMENT_ACTION_CODES.SETTLEMENT_SAVE);
 
   useEffect(() => {
     setSelectedVehicleSettlement(null);
@@ -1227,6 +1232,7 @@ export function WholesaleSettlementView() {
         </div>
 
         {/* ⬇ Export Button */}
+        {canExportSettlement && (
         <div className="relative">
           <button
             onClick={() => setShowExportMenu(!showExportMenu)}
@@ -1253,6 +1259,7 @@ export function WholesaleSettlementView() {
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* ⚠️ Double Returns Warning Banner matching Production Screenshot */}
@@ -1369,7 +1376,7 @@ export function WholesaleSettlementView() {
                             <span className="text-amber-600">Excess ₹{(r.diff || 0).toLocaleString("en-IN")}</span>
                           )}
                         </div>
-                        {fromDate === toDate && (
+                        {fromDate === toDate && canSaveSettlement && (
                           <button
                             type="button"
                             onClick={() => openDenominationModal(r)}
@@ -1382,7 +1389,7 @@ export function WholesaleSettlementView() {
                     ) : (
                       <div className="flex flex-col items-center justify-center gap-1">
                         <span className="text-[#c53030] font-bold text-xs">Pending</span>
-                        {fromDate === toDate && (
+                        {fromDate === toDate && canSaveSettlement && (
                           <button
                             type="button"
                             onClick={() => openDenominationModal(r)}

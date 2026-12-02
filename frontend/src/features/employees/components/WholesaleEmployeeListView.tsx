@@ -17,6 +17,9 @@ import {
 } from '../data/mockEmployees';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { EMPLOYEE_ACTION_CODES } from '@/features/roles/constants';
 import { WholesaleEmployeeDocumentsView } from './WholesaleEmployeeDocumentsView';
 import { WholesaleEmployeeFormView } from './WholesaleEmployeeFormView';
 
@@ -46,6 +49,10 @@ const REQUIRED_DOCS = [
 
 export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
   const [searchParams, setSearchParams] = useSearchParams();
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveEmployee = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.SAVE_EMPLOYEE);
+  const canDeleteEmployee = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.DELETE_EMPLOYEE);
+  const canExportEmployees = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.LIST_EXPORT);
   const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
@@ -254,6 +261,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
         </div>
 
         <div className="flex items-center gap-2">
+          {canSaveEmployee && (
           <button
             onClick={openCreateModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors cursor-pointer"
@@ -261,6 +269,8 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
             <Plus className="w-4 h-4" />
             <span>Create New Employee</span>
           </button>
+          )}
+          {canExportEmployees && (
           <button
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#132038] text-white hover:bg-[#1c2e4f] text-sm font-semibold shadow-sm transition-colors cursor-pointer"
@@ -268,6 +278,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
             <Download className="w-4 h-4" />
             <span>Export</span>
           </button>
+          )}
         </div>
       </div>
 
@@ -343,6 +354,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                     <Paperclip className="w-3.5 h-3.5" />
                     <span>{docCount}/4</span>
                   </button>
+                  {canSaveEmployee && (
                   <button
                     onClick={() => openEditModal(emp)}
                     className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 rounded-lg text-xs font-semibold bg-[#132038] text-white hover:bg-[#1c2e4f] shadow-sm"
@@ -350,6 +362,8 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                     <Edit2 className="w-3.5 h-3.5" />
                     <span>Edit</span>
                   </button>
+                  )}
+                  {canDeleteEmployee && (
                   <button
                     onClick={() => handleDelete(emp.id, emp.name)}
                     className="min-h-[44px] inline-flex items-center justify-center gap-1 px-2 rounded-lg text-xs font-semibold bg-red-600 text-white hover:bg-red-700 shadow-sm"
@@ -357,6 +371,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Delete</span>
                   </button>
+                  )}
                 </div>
               </div>
             );
@@ -447,6 +462,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                           </button>
 
                           {/* Edit Button */}
+                          {canSaveEmployee && (
                           <button
                             onClick={() => openEditModal(emp)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-[#132038] text-white hover:bg-[#1c2e4f] transition-colors shadow-sm"
@@ -454,8 +470,10 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                             <Edit2 className="w-3 h-3" />
                             <span>Edit</span>
                           </button>
+                          )}
 
                           {/* Delete Button */}
+                          {canDeleteEmployee && (
                           <button
                             onClick={() => handleDelete(emp.id, emp.name)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors shadow-sm"
@@ -463,6 +481,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                             <Trash2 className="w-3 h-3" />
                             <span>Delete</span>
                           </button>
+                          )}
                         </div>
                       </td>
                     </tr>

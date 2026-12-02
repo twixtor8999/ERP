@@ -21,9 +21,15 @@ import {
 } from "../data/mockExpenses";
 import { WholesaleExpenseDetailView } from "./WholesaleExpenseDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { EXPENSE_ACTION_CODES } from "@/features/roles/constants";
 
 export function WholesaleExpensesView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canAddExpense = hasActionPermission(currentUser, EXPENSE_ACTION_CODES.ADD_EXPENSE);
+  const canExportExpense = hasActionPermission(currentUser, EXPENSE_ACTION_CODES.EXPENSE_EXPORT);
+  const canDeleteExpense = hasActionPermission(currentUser, EXPENSE_ACTION_CODES.DELETE_EXPENSE);
   const todayIso = getIstDateString();
   const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
@@ -295,13 +301,13 @@ export function WholesaleExpensesView() {
       <WholesaleExpenseDetailView
         expense={viewExpense}
         onBack={() => setViewExpense(null)}
-        onDelete={(id) => {
+        onDelete={canDeleteExpense ? (id) => {
           const next = expenses.filter((e) => e.id !== id);
           setExpenses(next);
           saveStoredExpenses(next);
           setViewExpense(null);
           toast.success("Expense voucher deleted");
-        }}
+        } : undefined}
       />
     );
   }
@@ -592,6 +598,7 @@ export function WholesaleExpensesView() {
           </form>
         </div>
 
+        {canExportExpense && (
         <button
           type="button"
           onClick={handleExport}
@@ -600,6 +607,7 @@ export function WholesaleExpensesView() {
           <Download className="w-3.5 h-3.5" />
           Export
         </button>
+        )}
       </div>
 
       {/* Page Title & Subtitle matching Screenshot 1 */}
@@ -695,6 +703,7 @@ export function WholesaleExpensesView() {
       </div>
 
       {/* Action Button: + Add expense matching Screenshot 1 */}
+      {canAddExpense && (
       <div>
         <button
           type="button"
@@ -705,6 +714,7 @@ export function WholesaleExpensesView() {
           Add expense
         </button>
       </div>
+      )}
 
       {/* Sub-section Title matching Screenshot 1 */}
       <div className="flex items-center gap-2 pt-1 border-l-4 border-[#2563eb] pl-2.5">

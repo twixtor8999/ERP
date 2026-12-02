@@ -7,7 +7,7 @@ interface Props {
   purchase: PurchaseRecord;
   onBack: () => void;
   onApprove: (id: number) => void;
-  onDelete: (id: number, invoiceNo: string) => void;
+  onDelete?: (id: number, invoiceNo: string) => void;
 }
 
 interface ComputedLine {
@@ -234,6 +234,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
             <Download className="w-3.5 h-3.5" />
             Export CSV
           </button>
+          {onDelete && (
           <button
             type="button"
             onClick={() => onDelete(purchase.id, purchase.invoiceNo)}
@@ -242,6 +243,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
             <Trash2 className="w-3.5 h-3.5" />
             Delete
           </button>
+          )}
         </div>
       </div>
 

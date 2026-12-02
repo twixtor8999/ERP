@@ -2,6 +2,9 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, UserPlus, Eye, Check } from "lucide-react";
 import { toast } from "sonner";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { CUSTOMER_ACTION_CODES } from "@/features/roles/constants";
 import { WholesaleVillageCustomersDetailView } from "./WholesaleVillageCustomersDetailView";
 import {
   getStoredRoutes,
@@ -114,6 +117,8 @@ function buildRoutesFromCustomers(
 
 export function WholesaleRoutePlannerView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canManageRoutes = hasActionPermission(currentUser, CUSTOMER_ACTION_CODES.MANAGE_ROUTES);
   const [customers, setCustomers] = useState<CustomerRecord[]>(() => getStoredCustomers());
   const [routes, setRoutes] = useState<RouteRecord[]>(() => {
     const storedCust = getStoredCustomers();
@@ -520,6 +525,7 @@ export function WholesaleRoutePlannerView() {
         </div>
 
         {/* Action Buttons */}
+        {canManageRoutes && (
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -539,6 +545,7 @@ export function WholesaleRoutePlannerView() {
             Assign CRM
           </button>
         </div>
+        )}
       </div>
 
       {/* Sub Tabs: Route / Village Key */}

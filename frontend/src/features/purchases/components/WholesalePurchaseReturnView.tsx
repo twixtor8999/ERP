@@ -11,6 +11,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { PURCHASE_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredPurchases,
   getStoredDebitNotes,
@@ -23,6 +26,8 @@ import { WholesaleDebitNoteDetailView } from "./WholesaleDebitNoteDetailView";
 
 export function WholesalePurchaseReturnView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canManageReturn = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.MANAGE_RETURN);
   const [debitNotes, setDebitNotes] = useState<DebitNoteRecord[]>(() => getStoredDebitNotes());
 
   // Search input state
@@ -410,6 +415,7 @@ export function WholesalePurchaseReturnView() {
                   ₹{totalReturnAmount.toLocaleString()}
                 </span>
               </div>
+              {canManageReturn && (
               <button
                 type="button"
                 onClick={handleSubmitReturn}
@@ -418,6 +424,7 @@ export function WholesalePurchaseReturnView() {
                 <RotateCcw className="w-4 h-4" />
                 Submit for approval
               </button>
+              )}
             </div>
           </div>
         )}
@@ -508,7 +515,7 @@ export function WholesalePurchaseReturnView() {
                             <Eye className="w-3.5 h-3.5" />
                             View
                           </button>
-                          {note.status === "pending" && (
+                          {note.status === "pending" && canManageReturn && (
                             <button
                               type="button"
                               onClick={() => handleApproveDebitNote(note.id)}

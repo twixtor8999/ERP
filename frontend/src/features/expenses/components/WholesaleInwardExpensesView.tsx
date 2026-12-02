@@ -20,9 +20,13 @@ import { getStoredPurchases, saveStoredPurchases } from "@/features/purchases/da
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { WholesaleInwardExpenseDetailView } from "./WholesaleInwardExpenseDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { EXPENSE_ACTION_CODES } from "@/features/roles/constants";
 
 export function WholesaleInwardExpensesView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canExportInward = hasActionPermission(currentUser, EXPENSE_ACTION_CODES.INWARD_EXPORT);
   const todayIso = getIstDateString();
   const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
@@ -212,6 +216,7 @@ export function WholesaleInwardExpensesView() {
           </form>
         </div>
 
+        {canExportInward && (
         <button
           type="button"
           onClick={handleExport}
@@ -220,6 +225,7 @@ export function WholesaleInwardExpensesView() {
           <Download className="w-3.5 h-3.5" />
           Export
         </button>
+        )}
       </div>
 
       {/* Page Title & Subtitle matching Screenshot 2 */}
