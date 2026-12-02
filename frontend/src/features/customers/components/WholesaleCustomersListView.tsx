@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
 import {
   getStoredCustomers,
   saveStoredCustomers,
@@ -111,15 +112,63 @@ export function WholesaleCustomersListView() {
 
   const handleExport = (type: "general" | "n") => {
     setIsExportMenuOpen(false);
-    toast.success(
-      type === "general"
-        ? "Exporting Customer list (Excel)..."
-        : "Exporting N Export with Kannada names & numbers (Excel)..."
+    if (filteredCustomers.length === 0) {
+      toast.error("No customers available in current view to export");
+      return;
+    }
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (type === "general") {
+      const rows = filteredCustomers.map((c, idx) => [
+        idx + 1,
+        c.beat || "",
+        c.route || "",
+        c.name || "",
+        c.shop || "",
+        c.ph || "",
+        c.village || "",
+        c.status || "",
+      ]);
+      downloadExcelXlsx(
+        `Customers_Export_${todayStr}.xlsx`,
+        "Customers",
+        ["Sl", "Beat Day", "Route", "Name", "Shop Name", "Phone", "Village", "Status"],
+        rows,
+        ["Total", "", "", `${rows.length} customers`, "", "", "", ""]
+      );
+      toast.success(`Downloaded Customer Export (.xlsx · ${rows.length} customers)`);
+      return;
+    }
+
+    const rows = filteredCustomers.map((c, idx) => [
+      idx + 1,
+      c.name || "",
+      c.nameKn || "",
+      c.shop || "",
+      c.ph || "",
+      c.village || "",
+      c.route || "",
+      c.beat || "",
+    ]);
+    downloadExcelXlsx(
+      `Customers_N_Export_${todayStr}.xlsx`,
+      "Customers N Export",
+      ["Sl", "Name", "Kannada Name", "Shop Name", "Phone", "Village", "Route", "Beat Day"],
+      rows,
+      ["Total", `${rows.length} customers`, "", "", "", "", "", ""]
     );
+    toast.success(`Downloaded N Export (.xlsx · ${rows.length} customers)`);
   };
 
   const handleDownloadTemplate = () => {
-    toast.success("Downloading Customer Bulk Import Excel Template...");
+    downloadExcelXlsx(
+      "Customer_Bulk_Import_Template.xlsx",
+      "Customer Template",
+      ["Name", "Kannada Name", "Shop Name", "Phone", "Village", "Route", "Beat Day"],
+      [
+        ["Ramesh Patil", "ರಮೇಶ್ ಪಾಟೀಲ್", "Patil Kirana Store", "9876543210", "Bijapur", "BIJAPUR", "Monday"],
+      ]
+    );
+    toast.success("Downloaded Customer Bulk Import Template (.xlsx)");
   };
 
   // Dedicated 2nd Page: When a customer is clicked for View
