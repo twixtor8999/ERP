@@ -50967,7 +50967,7 @@ export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
       id: c.id as unknown as number,
       name: c.full_name,
       nameKn: "",
-      shop: c.full_name,
+      shop: String(raw.shop_name || raw.company_name || c.full_name || "").trim(),
       ph: c.phone || "",
       adh: "",
       gstin: "",
