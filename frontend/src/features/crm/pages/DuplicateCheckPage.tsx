@@ -1,12 +1,8 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { ArrowLeft, Search, CheckCircle2, ShieldCheck, Trash2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { getStoredCustomers, loadCustomersFromApi, saveStoredCustomers } from '@/features/customers/data/mockCustomers';
-import { getStoredSkuProducts, saveStoredSkuProducts } from '@/features/products/data/mockProducts';
-import { getStoredEmployees, saveStoredEmployees } from '@/features/employees/data/mockEmployees';
-import { getStoredVendors, saveStoredVendors } from '@/features/purchases/data/mockPurchases';
-import { getStoredVehicles, loadVehiclesFromApi, saveStoredVehicles } from '@/features/vehicles/data/mockVehicles';
-import { getAllMergedPnlOrders } from '@/features/pnl/data/pnlEngine';
+import { loadCustomersFromApi, type CustomerRecord } from '@/features/customers/data/mockCustomers';
+import { loadVehiclesFromApi, type VehicleRecord } from '@/features/vehicles/data/mockVehicles';
 import { fetchEmployees, fetchSuppliers, fetchCrmOrders } from '@/lib/api/apiService';
 import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
@@ -22,14 +18,22 @@ interface DuplicateGroup {
   }>;
 }
 
-function scanRealDuplicates(): DuplicateGroup[] {
+interface LiveScanData {
+  customers: CustomerRecord[];
+  skus: Array<{ id: string | number; name: string; stock: number; price: number }>;
+  employees: Array<{ id: string | number; name: string; code?: string; ph: string }>;
+  vendors: Array<{ id: string | number; name: string; gstin: string; phone: string }>;
+  vehicles: VehicleRecord[];
+  ordersCount: number;
+}
+
+function scanRealDuplicates(data: LiveScanData): DuplicateGroup[] {
   const groups: DuplicateGroup[] = [];
 
   // 1. Scan Customer Mobile Numbers
-  const customers = getStoredCustomers();
-  const byPhone = new Map<string, typeof customers>();
-  customers.forEach((c) => {
-    const ph = (c.ph || '').replace(/\D/g, '').trim();
+  const byPhone = new Map<string, CustomerRecord[]>();
+  data.customers.forEach((c) => {
+    const ph = (c.ph || '').replace(/\D/g, '').slice(-10).trim();
     if (ph.length >= 8) {
       const list = byPhone.get(ph) || [];
       list.push(c);
@@ -51,9 +55,8 @@ function scanRealDuplicates(): DuplicateGroup[] {
   });
 
   // 2. Scan SKU Names
-  const skus = getStoredSkuProducts();
-  const bySkuName = new Map<string, typeof skus>();
-  skus.forEach((s) => {
+  const bySkuName = new Map<string, LiveScanData['skus']>();
+  data.skus.forEach((s) => {
     const nm = (s.name || '').trim().toLowerCase();
     if (nm) {
       const list = bySkuName.get(nm) || [];
@@ -76,10 +79,9 @@ function scanRealDuplicates(): DuplicateGroup[] {
   });
 
   // 3. Scan Employee Mobile Numbers
-  const employees = getStoredEmployees();
-  const byEmpPh = new Map<string, typeof employees>();
-  employees.forEach((e) => {
-    const ph = (e.ph || '').replace(/\D/g, '').trim();
+  const byEmpPh = new Map<string, LiveScanData['employees']>();
+  data.employees.forEach((e) => {
+    const ph = (e.ph || '').replace(/\D/g, '').slice(-10).trim();
     if (ph.length >= 8) {
       const list = byEmpPh.get(ph) || [];
       list.push(e);
@@ -94,16 +96,15 @@ function scanRealDuplicates(): DuplicateGroup[] {
         duplicateValue: ph,
         records: list.map((e) => ({
           id: e.id,
-          title: `${e.name} · ${e.code} · ${e.ph}`,
+          title: `${e.name} · ${e.code || '-'} · ${e.ph}`,
         })),
       });
     }
   });
 
   // 4. Scan Vendor GSTIN
-  const vendors = getStoredVendors();
-  const byGst = new Map<string, typeof vendors>();
-  vendors.forEach((v) => {
+  const byGst = new Map<string, LiveScanData['vendors']>();
+  data.vendors.forEach((v) => {
     const g = (v.gstin || '').trim().toUpperCase();
     if (g.length >= 10) {
       const list = byGst.get(g) || [];
@@ -125,100 +126,121 @@ function scanRealDuplicates(): DuplicateGroup[] {
     }
   });
 
+  // 5. Scan Vehicle Numbers
+  const byVehNo = new Map<string, VehicleRecord[]>();
+  data.vehicles.forEach((v) => {
+    const no = (v.no || '').replace(/\s+/g, '').toUpperCase();
+    if (no) {
+      const list = byVehNo.get(no) || [];
+      list.push(v);
+      byVehNo.set(no, list);
+    }
+  });
+  byVehNo.forEach((list, no) => {
+    if (list.length > 1) {
+      groups.push({
+        entityType: 'Vehicle',
+        field: 'Vehicle Number',
+        duplicateValue: no,
+        records: list.map((v) => ({
+          id: v.id,
+          title: `${v.no} · ${v.dr || 'Driver'}`,
+        })),
+      });
+    }
+  });
+
   return groups;
 }
 
 export function DuplicateCheckPage() {
   const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState('');
-  const [duplicates, setDuplicates] = useState<DuplicateGroup[]>(() => scanRealDuplicates());
-  const [liveInvoicesCount, setLiveInvoicesCount] = useState(0);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const [liveData, setLiveData] = useState<LiveScanData>({
+    customers: [],
+    skus: [],
+    employees: [],
+    vendors: [],
+    vehicles: [],
+    ordersCount: 0,
+  });
+  const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
+  const [scanning, setScanning] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    Promise.allSettled([
-      loadCustomersFromApi().then((list) => {
-        if (active && list.length > 0) saveStoredCustomers(list);
-      }),
-      apiClient.get<any[]>('/api/v1/admin/products').then((res) => {
-        if (active && Array.isArray(res.data) && res.data.length > 0) {
-          saveStoredSkuProducts(
-            res.data.map((p: any, i: number) => ({
-              id: i + 1,
-              name: p.display_name || p.name,
-              code: p.variants?.[0]?.sku || p.code || `SKU-${i + 1}`,
-              category: p.category || 'General',
-              hsn: p.hsn_code || '',
-              gst: Number(p.tax_rate ?? 5),
-              cost: Number(p.variants?.[0]?.cost_price ?? 0),
-              price: Number(p.variants?.[0]?.selling_price ?? 0),
-              mrp: Number(p.variants?.[0]?.mrp ?? 0),
-              stock: Number(p.variants?.[0]?.stock_on_hand ?? 0),
-              min: 5,
-              status: p.is_active === false ? 'Inactive' : 'Active',
-              added: '',
-            }))
-          );
+  const runLiveScan = useCallback(async (showToast = false) => {
+    setScanning(true);
+    try {
+      const [custRes, prodRes, empRes, supRes, vehRes, ordRes] = await Promise.allSettled([
+        loadCustomersFromApi(),
+        apiClient.get<any[]>('/api/v1/admin/products'),
+        fetchEmployees(),
+        fetchSuppliers(),
+        loadVehiclesFromApi(),
+        fetchCrmOrders(5000),
+      ]);
+
+      const nextData: LiveScanData = {
+        customers: custRes.status === 'fulfilled' && Array.isArray(custRes.value) ? custRes.value : [],
+        skus:
+          prodRes.status === 'fulfilled' && Array.isArray(prodRes.value?.data)
+            ? prodRes.value.data.map((p: any, i: number) => ({
+                id: p.id || i + 1,
+                name: p.display_name || p.name || '',
+                stock: Number(p.variants?.[0]?.stock_on_hand ?? 0),
+                price: Number(p.variants?.[0]?.selling_price ?? 0),
+              }))
+            : [],
+        employees:
+          empRes.status === 'fulfilled' && Array.isArray(empRes.value)
+            ? empRes.value.map((e, i) => ({
+                id: (e.id as unknown as number) || i + 1,
+                name: e.full_name,
+                code: (e as any).employee_code || '',
+                ph: e.phone || '',
+              }))
+            : [],
+        vendors:
+          supRes.status === 'fulfilled' && Array.isArray(supRes.value)
+            ? supRes.value.map((s, i) => ({
+                id: (s.id as unknown as number) || i + 1,
+                name: s.name,
+                gstin: s.gstin || '',
+                phone: s.phone || '',
+              }))
+            : [],
+        vehicles: vehRes.status === 'fulfilled' && Array.isArray(vehRes.value) ? vehRes.value : [],
+        ordersCount: ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value.length : 0,
+      };
+
+      setLiveData(nextData);
+      const found = scanRealDuplicates(nextData);
+      setDuplicates(found);
+      if (showToast) {
+        if (found.length === 0) {
+          toast.success('Full database scan complete: 0 duplicates found.');
+        } else {
+          toast.warning(`Found ${found.length} duplicate group(s) across live records.`);
         }
-      }),
-      fetchEmployees().then((emps) => {
-        if (active && Array.isArray(emps) && emps.length > 0) {
-          saveStoredEmployees(
-            emps.map((e, i) => ({
-              id: (e.id as unknown as number) || i + 1,
-              name: e.full_name,
-              ph: e.phone || '',
-              role: e.role || 'Staff',
-            })) as any
-          );
-        }
-      }),
-      fetchSuppliers().then((sups) => {
-        if (active && Array.isArray(sups) && sups.length > 0) {
-          saveStoredVendors(
-            sups.map((s, i) => ({
-              id: (s.id as unknown as number) || i + 1,
-              name: s.name,
-              gstin: s.gstin || '',
-              phone: s.phone || '',
-            })) as any
-          );
-        }
-      }),
-      loadVehiclesFromApi().then((vehs) => {
-        if (active && vehs.length > 0) saveStoredVehicles(vehs);
-      }),
-      fetchCrmOrders(500).then((ords) => {
-        if (active && Array.isArray(ords)) setLiveInvoicesCount(ords.length);
-      }),
-    ]).then(() => {
-      if (!active) return;
-      setDuplicates(scanRealDuplicates());
-      setRefreshTick((t) => t + 1);
-    });
-    return () => {
-      active = false;
-    };
+      }
+    } finally {
+      setScanning(false);
+    }
   }, []);
 
-  const stats = useMemo(() => {
-    const customers = getStoredCustomers();
-    const skus = getStoredSkuProducts();
-    const employees = getStoredEmployees();
-    const vendors = getStoredVendors();
-    const vehicles = getStoredVehicles();
-    const orders = getAllMergedPnlOrders();
+  useEffect(() => {
+    void runLiveScan(false);
+  }, [runLiveScan]);
 
+  const stats = useMemo(() => {
     return {
-      customers: customers.length,
-      skus: skus.length,
-      employees: employees.length,
-      vendors: vendors.length,
-      vehicles: vehicles.length,
-      invoices: liveInvoicesCount || orders.length,
+      customers: liveData.customers.length,
+      skus: liveData.skus.length,
+      employees: liveData.employees.length,
+      vendors: liveData.vendors.length,
+      vehicles: liveData.vehicles.length,
+      invoices: liveData.ordersCount,
     };
-  }, [liveInvoicesCount, refreshTick]);
+  }, [liveData]);
 
   const filteredDuplicates = useMemo(() => {
     if (!searchQuery.trim()) return duplicates;
@@ -248,13 +270,7 @@ export function DuplicateCheckPage() {
   };
 
   const handleRescan = () => {
-    const found = scanRealDuplicates();
-    setDuplicates(found);
-    if (found.length === 0) {
-      toast.success('Full database scan complete: 0 duplicates found.');
-    } else {
-      toast.warning(`Found ${found.length} duplicate group(s) across local records.`);
-    }
+    void runLiveScan(true);
   };
 
   return (
@@ -270,9 +286,11 @@ export function DuplicateCheckPage() {
 
         <button
           onClick={handleRescan}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded flex items-center gap-1.5 font-bold text-xs transition shadow-2xs"
+          disabled={scanning}
+          className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-3.5 py-1.5 rounded flex items-center gap-1.5 font-bold text-xs transition shadow-2xs cursor-pointer"
         >
-          <RefreshCw className="w-3.5 h-3.5" /> Re-scan Live Data
+          <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+          {scanning ? 'Scanning...' : 'Re-scan Live Data'}
         </button>
       </div>
 
