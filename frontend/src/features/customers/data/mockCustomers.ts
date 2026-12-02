@@ -50962,6 +50962,7 @@ export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
     const raw = c as any;
     const villageVal = String(raw.village || "Bijapur").trim() || "Bijapur";
     const routeVal = String(raw.route || villageVal || "BIJAPUR").trim() || "BIJAPUR";
+    const villageKeyVal = String(raw.village_key || "Nil").trim() || "Nil";
     return {
       id: c.id as unknown as number,
       name: c.full_name,
@@ -50975,6 +50976,7 @@ export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
       district: "Vijayapura",
       taluka: "Bijapur",
       village: villageVal,
+      villageKey: villageKeyVal,
       pincode: "586101",
       route: routeVal,
       beat: "Monday",

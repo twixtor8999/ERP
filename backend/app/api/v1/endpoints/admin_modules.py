@@ -2415,6 +2415,31 @@ def list_admin_customers(
     stmt = stmt.order_by(Customer.created_at.desc()).limit(limit)
     customers = db.scalars(stmt).unique().all()
 
+    vkey_lookup: dict[tuple[str, str], str] = {}
+    vkey_by_village: dict[str, str] = {}
+    vkey_setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "route_village_keys",
+        )
+    )
+    if vkey_setting and vkey_setting.setting_value:
+        try:
+            raw_vkey = json.loads(vkey_setting.setting_value)
+            if isinstance(raw_vkey, dict):
+                for r_name, v_map in raw_vkey.items():
+                    if not isinstance(v_map, dict):
+                        continue
+                    r_low = str(r_name).strip().lower()
+                    for v_name, v_code in v_map.items():
+                        v_low = str(v_name).strip().lower()
+                        code_str = str(v_code).strip()
+                        if code_str:
+                            vkey_lookup[(r_low, v_low)] = code_str
+                            vkey_by_village.setdefault(v_low, code_str)
+        except Exception:
+            pass
+
     res = []
     for c in customers:
         full_name = f"{c.first_name} {c.last_name or ''}".strip()
@@ -2428,6 +2453,7 @@ def list_admin_customers(
             village = "Bijapur"
         raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
         route = raw_route if raw_route and raw_route.lower() != "main" else village
+        village_key = vkey_lookup.get((route.lower(), village.lower())) or vkey_by_village.get(village.lower()) or "Nil"
 
         res.append({
             "id": c.id,
@@ -2438,6 +2464,7 @@ def list_admin_customers(
             "company_name": company,
             "shop_name": company,
             "village": village,
+            "village_key": village_key,
             "route": route,
             "phone": c.phone,
             "email": c.email,

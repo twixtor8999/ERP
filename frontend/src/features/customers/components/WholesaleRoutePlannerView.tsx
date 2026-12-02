@@ -78,6 +78,9 @@ function buildRoutesFromCustomers(
     const existingVil = rEntry.villages.get(vKey);
     if (existingVil) {
       existingVil.customerCount += 1;
+      if ((!existingVil.key || existingVil.key === "Nil") && c.villageKey && c.villageKey !== "Nil") {
+        existingVil.key = c.villageKey;
+      }
     } else {
       rEntry.villages.set(vKey, {
         name: vName,
