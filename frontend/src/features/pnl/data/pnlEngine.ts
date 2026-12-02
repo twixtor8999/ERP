@@ -20,6 +20,7 @@ import { getAllCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { getStoredExpenses, type ExpenseRecord } from '@/features/expenses/data/mockExpenses';
 import type { VehicleRecord, VehicleTripRecord } from '@/features/vehicles/data/mockVehicles';
 import { getStoredSkus } from '@/features/products/data/mockProducts';
+import { normalizeDateToIso } from '@/lib/utilities/istTime';
 
 // Lookup dictionaries
 const SKU_MAP = new Map<string | number, PnlSku>(
@@ -66,22 +67,7 @@ export function getPnlSkuName(skuId: string | number): string {
 // Standardize date into YYYY-MM-DD
 function normalizeDateStr(d: string): string {
   if (!d) return '';
-  if (d.includes('/')) {
-    const parts = d.split('/');
-    if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
-      if (parts[2].length === 4) {
-        return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-      }
-      return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-    }
-  }
-  if (d.includes('-')) {
-    const parts = d.split('-');
-    if (parts.length === 3 && parts[0] && parts[1] && parts[2] && parts[0].length === 2) {
-      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-    }
-  }
-  return d;
+  return normalizeDateToIso(d) || d.slice(0, 10);
 }
 
 // Get all orders by combining PNL_ORDERS with live CRM orders
@@ -132,7 +118,7 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
           : 'pending';
       const delDay =
         co.deliveredTimestamp && co.deliveredTimestamp !== '—'
-          ? normalizeDateStr(co.deliveredTimestamp) || normDate
+          ? normalizeDateToIso(co.deliveredTimestamp) || normDate
           : normDate;
 
       merged.push({
