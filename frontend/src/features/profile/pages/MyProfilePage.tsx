@@ -17,9 +17,12 @@ import {
   CheckCircle2,
   QrCode,
   Trash2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/auth.store';
+import { saveInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
 import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
@@ -52,6 +55,7 @@ export function MyProfilePage() {
   const [savedUpiId, setSavedUpiId] = useState<string>('');
   const [savingUpi, setSavingUpi] = useState(false);
   const [deletingUpi, setDeletingUpi] = useState(false);
+  const [showUpiId, setShowUpiId] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,6 +101,10 @@ export function MyProfilePage() {
       setUpiId(res.data.upi_id);
       setSavedUpiId(res.data.upi_id);
       setPayeeName(res.data.payee_name);
+      saveInvoiceTemplateConfig({
+        upiId: res.data.upi_id,
+        upiPayeeName: res.data.payee_name || '',
+      });
       toast.success(`UPI ID saved for ${res.data.branch_name}`);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Failed to save Branch UPI ID');
@@ -118,6 +126,7 @@ export function MyProfilePage() {
       setUpiId('');
       setSavedUpiId('');
       setPayeeName('');
+      saveInvoiceTemplateConfig({ upiId: '', upiPayeeName: '' });
       toast.success(`UPI ID deleted for ${res.data.branch_name || branchName || 'branch'}`);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Failed to delete Branch UPI ID');
@@ -348,13 +357,26 @@ export function MyProfilePage() {
               <label className="block font-semibold text-slate-700 mb-1">
                 Branch UPI ID *
               </label>
-              <input
-                type="text"
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                placeholder="e.g. siddeshwar@okicici"
-                className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
-              />
+              <div className="relative">
+                <input
+                  type={showUpiId ? 'text' : 'password'}
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  onFocus={() => setShowUpiId(true)}
+                  onBlur={() => setShowUpiId(false)}
+                  placeholder="e.g. siddeshwar@okicici"
+                  className="w-full pl-3 pr-9 py-1.5 border border-slate-300 rounded-md text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono"
+                />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setShowUpiId((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  title={showUpiId ? 'Hide UPI ID' : 'Show UPI ID'}
+                >
+                  {showUpiId ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">

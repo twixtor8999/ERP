@@ -8,6 +8,8 @@ import {
   Settings,
   Package,
   Download,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   InvoiceTemplateConfig,
@@ -159,6 +161,7 @@ export function CustomInvoiceTemplatePage() {
   });
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>('sample');
+  const [showUpiId, setShowUpiId] = useState(false);
 
   // Auto-pull Branch UPI ID from My Profile if invoice UPI ID is not yet set
   useEffect(() => {
@@ -633,13 +636,26 @@ export function CustomInvoiceTemplatePage() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     UPI ID (for Invoice QR)
                   </label>
-                  <input
-                    type="text"
-                    value={config.upiId || ''}
-                    onChange={(e) => setConfig({ ...config, upiId: e.target.value })}
-                    placeholder="e.g. 7353562776-2@ybl"
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showUpiId ? 'text' : 'password'}
+                      value={config.upiId || ''}
+                      onChange={(e) => setConfig({ ...config, upiId: e.target.value })}
+                      onFocus={() => setShowUpiId(true)}
+                      onBlur={() => setShowUpiId(false)}
+                      placeholder="e.g. 7353562776-2@ybl"
+                      className="w-full pl-3 pr-9 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setShowUpiId((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      title={showUpiId ? 'Hide UPI ID' : 'Show UPI ID'}
+                    >
+                      {showUpiId ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
