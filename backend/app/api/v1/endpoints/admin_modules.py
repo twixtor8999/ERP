@@ -9344,6 +9344,269 @@ def list_settlement_old_returns(
     ]
 
 
+@router.get("/hsn-gst/export-report", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_report(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return 49-column GST & HSN line-item rows for invoiced/delivered orders in [date_from, date_to]."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+
+    ist = ZoneInfo("Asia/Kolkata")
+    org_id = current_user.organization_id
+
+    orders = db.scalars(
+        select(Order)
+        .where(
+            Order.organization_id == org_id,
+            Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed"]),
+        )
+        .order_by(Order.order_date.asc(), Order.created_at.asc())
+    ).all()
+
+    def _to_ist_dt(dt_val: datetime | None) -> datetime | None:
+        if dt_val is None:
+            return None
+        return dt_val.astimezone(ist) if dt_val.tzinfo else dt_val.replace(tzinfo=UTC).astimezone(ist)
+
+    filtered_orders: list[tuple[Order, datetime | None]] = []
+    for o in orders:
+        eff_dt = _to_ist_dt(o.delivered_at or o.dispatched_at or o.placed_at or o.created_at)
+        eff_date = eff_dt.date() if eff_dt is not None else o.order_date
+        if eff_date and d_from <= eff_date <= d_to:
+            filtered_orders.append((o, eff_dt))
+
+    if not filtered_orders:
+        return []
+
+    order_ids = [o.id for o, _ in filtered_orders]
+    cust_ids = list({o.customer_id for o, _ in filtered_orders if o.customer_id})
+
+    inv_by_order: dict[str, Invoice] = {}
+    for inv in db.scalars(select(Invoice).where(Invoice.order_id.in_(order_ids))).all():
+        if inv.order_id:
+            inv_by_order[inv.order_id] = inv
+
+    cust_map: dict[str, Customer] = {}
+    addr_map: dict[str, CustomerAddress] = {}
+    if cust_ids:
+        for c in db.scalars(select(Customer).where(Customer.id.in_(cust_ids))).all():
+            cust_map[c.id] = c
+        for a in db.scalars(
+            select(CustomerAddress)
+            .where(CustomerAddress.customer_id.in_(cust_ids))
+            .order_by(CustomerAddress.is_default.desc(), CustomerAddress.created_at.asc())
+        ).all():
+            if a.customer_id not in addr_map:
+                addr_map[a.customer_id] = a
+
+    ret_by_order: dict[str, float] = {}
+    for oid, r_amt in db.execute(
+        select(SalesReturn.order_id, SalesReturn.total_amount).where(
+            SalesReturn.organization_id == org_id,
+            SalesReturn.order_id.in_(order_ids),
+        )
+    ).all():
+        if oid and r_amt:
+            ret_by_order[oid] = ret_by_order.get(oid, 0.0) + float(r_amt)
+
+    emp_by_name: dict[str, tuple[str, str]] = {}
+    for emp in db.scalars(select(Employee).where(Employee.organization_id == org_id)).all():
+        full_n = f"{emp.first_name} {emp.last_name or ''}".strip().lower()
+        if full_n:
+            emp_by_name[full_n] = (emp.employee_code or "", emp.email or "")
+
+    items_by_order: dict[str, list[OrderItem]] = {}
+    variant_ids: set[str] = set()
+    for oi in db.scalars(
+        select(OrderItem).where(OrderItem.order_id.in_(order_ids)).order_by(OrderItem.created_at.asc())
+    ).all():
+        items_by_order.setdefault(oi.order_id, []).append(oi)
+        if oi.product_variant_id:
+            variant_ids.add(oi.product_variant_id)
+
+    variant_map: dict[str, ProductVariant] = {}
+    product_map: dict[str, Product] = {}
+    cat_map: dict[str, ProductCategory] = {}
+    tax_map: dict[str, ProductTaxConfiguration] = {}
+    uom_map: dict[str, UnitOfMeasure] = {}
+
+    if variant_ids:
+        for v in db.scalars(select(ProductVariant).where(ProductVariant.id.in_(list(variant_ids)))).all():
+            variant_map[v.id] = v
+        prod_ids = list({v.product_id for v in variant_map.values() if v.product_id})
+        if prod_ids:
+            for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all():
+                product_map[p.id] = p
+            cat_ids = list({p.category_id for p in product_map.values() if p.category_id})
+            tax_ids = list({p.tax_config_id for p in product_map.values() if p.tax_config_id})
+            uom_ids = list({p.uom_id for p in product_map.values() if p.uom_id})
+            if cat_ids:
+                for cat in db.scalars(select(ProductCategory).where(ProductCategory.id.in_(cat_ids))).all():
+                    cat_map[cat.id] = cat
+            if tax_ids:
+                for tc in db.scalars(select(ProductTaxConfiguration).where(ProductTaxConfiguration.id.in_(tax_ids))).all():
+                    tax_map[tc.id] = tc
+            if uom_ids:
+                for u in db.scalars(select(UnitOfMeasure).where(UnitOfMeasure.id.in_(uom_ids))).all():
+                    uom_map[u.id] = u
+
+    def _fmt_dt(dt_val: datetime | None, fallback_d: date | None) -> str:
+        if dt_val is not None:
+            return dt_val.strftime("%d-%m-%Y %I:%M %p")
+        if fallback_d is not None:
+            return fallback_d.strftime("%d-%m-%Y 10:00 AM")
+        return ""
+
+    rows: list[dict[str, Any]] = []
+    for sl_idx, (o, eff_dt) in enumerate(filtered_orders, start=1):
+        inv = inv_by_order.get(o.id)
+        cust = cust_map.get(o.customer_id) if o.customer_id else None
+        addr = addr_map.get(o.customer_id) if o.customer_id else None
+
+        created_dt = _to_ist_dt(o.placed_at or o.created_at)
+        order_created_str = _fmt_dt(created_dt, o.order_date)
+        date_str = _fmt_dt(eff_dt, o.order_date)
+
+        order_no = (o.order_number or "").replace("-B", "")
+        invoice_no = inv.invoice_number if inv and inv.invoice_number else ""
+
+        taken_by = ""
+        if o.notes:
+            try:
+                parsed_notes = json.loads(o.notes)
+                if isinstance(parsed_notes, dict):
+                    taken_by = str(parsed_notes.get("by") or "").strip()
+            except Exception:
+                pass
+        emp_id, taken_email = emp_by_name.get(taken_by.lower(), ("", ""))
+
+        cust_name = (cust.display_name if cust else None) or o.shipping_recipient_name or ""
+        shop_name = (cust.company_name if cust else None) or cust_name
+        party_gstin = (cust.gstin if cust and cust.gstin else "") or ""
+        cust_uuid = (cust.customer_code if cust and cust.customer_code else None) or (o.customer_id or "")
+
+        village = (addr.city if addr and addr.city else None) or o.shipping_city or ""
+        if "http" in village or "maps" in village:
+            village = "Bijapur"
+        raw_route = (addr.address_line2 if addr and addr.address_line2 else "") or o.shipping_address_line2 or ""
+        route = raw_route.strip() if raw_route.strip() and raw_route.strip().lower() != "main" else village
+        pincode = (addr.postal_code if addr and addr.postal_code else None) or o.shipping_postal_code or ""
+        r_v = f"{route}-{village}" if (route or village) else ""
+        r_v_c = f"{route}-{village}-{cust_name}".strip("-") if (route or village or cust_name) else ""
+
+        # Payment & return summary for the order
+        pay_tag = _extract_delivery_note_tag(o.delivery_notes, "PAY")
+        o_cash = 0.0
+        o_qr = 0.0
+        o_ret = 0.0
+        if pay_tag:
+            parts = dict(kv.split("=", 1) for kv in pay_tag.split(";") if "=" in kv)
+            try:
+                o_cash = float(parts.get("cash", "0") or 0)
+                o_qr = float(parts.get("qr", "0") or 0)
+                o_ret = float(parts.get("ret", "0") or 0)
+            except ValueError:
+                o_cash = o_qr = o_ret = 0.0
+        total_ret = o_ret if o_ret > 0 else ret_by_order.get(o.id, 0.0)
+        order_tot = float(o.total_amount or 0)
+        if o_cash == 0 and o_qr == 0 and order_tot > 0:
+            pm = (o.payment_method or "").upper()
+            net_paid = max(0.0, order_tot - total_ret)
+            if "QR" in pm or "UPI" in pm or "BANK" in pm:
+                o_qr = net_paid
+            else:
+                o_cash = net_paid
+        bank_name = "QR/UPI" if o_qr > 0 else ""
+
+        is_full_ret = order_tot > 0 and total_ret >= order_tot
+        is_part_ret = 0 < total_ret < order_tot
+        part_ret_rem = str(round(total_ret, 2)) if is_part_ret else ""
+        full_ret_rem = str(round(total_ret, 2)) if is_full_ret else ""
+        source_val = "CRM" if o.order_type == "TELECALLER_CRM" else "STORE"
+
+        order_items = items_by_order.get(o.id, [])
+        for oi in order_items:
+            var = variant_map.get(oi.product_variant_id) if oi.product_variant_id else None
+            prod = product_map.get(var.product_id) if var and var.product_id else None
+            cat = cat_map.get(prod.category_id) if prod and prod.category_id else None
+            tc = tax_map.get(prod.tax_config_id) if prod and prod.tax_config_id else None
+            uom = uom_map.get(prod.uom_id) if prod and prod.uom_id else None
+
+            sku_no = oi.sku or (var.sku if var else "") or (prod.code if prod else "") or ""
+            item_name = oi.product_name or (prod.name if prod else "") or ""
+            qty = float(oi.quantity or 0)
+            net_amt = round(float(oi.total_amount or (qty * float(oi.unit_price or 0))), 2)
+
+            raw_gst = float(tc.tax_rate) if (tc and tc.tax_rate is not None) else float(oi.tax_rate or 0)
+            gst_rate = raw_gst / 100.0 if raw_gst > 100 else raw_gst
+            cess_rate = float(tc.cess_rate or 0) if tc else 0.0
+            taxable_val = round(net_amt / (1.0 + gst_rate / 100.0), 2) if gst_rate > 0 else net_amt
+            tax_amt = round(net_amt - taxable_val, 2)
+            half_tax = round(tax_amt / 2.0, 2)
+
+            rows.append({
+                "Sl No": sl_idx,
+                "Dc Name": "BJPR",
+                "Sku No": sku_no,
+                "Order Created On": order_created_str,
+                "UUID": cust_uuid,
+                "Date": date_str,
+                "Order No.": order_no,
+                "Invoice No.": invoice_no,
+                "E Way Bill Number": "",
+                "IRN Number": "",
+                "empID": emp_id,
+                "Order Taken By": taken_by,
+                "Order Taken Email": taken_email,
+                "Main Category": cat.name if cat else "",
+                "Brand": "",
+                "Customer Name": cust_name,
+                "Party GSTIN": party_gstin,
+                "HSN Code": (tc.hsn_sac_code if tc and tc.hsn_sac_code else "") or "",
+                "Item Name": item_name,
+                "Local Name": "",
+                "UOM": (uom.symbol or uom.name) if uom else "Unit",
+                "Quantity": qty,
+                "Move Back": "FALSE",
+                "Prime Qty": 1,
+                "Total Prime Qty": qty,
+                "GST Rate": gst_rate,
+                "CESS Rate": cess_rate,
+                "Tax Amount": tax_amt,
+                "Taxable Value": taxable_val,
+                "SGST Amount": half_tax,
+                "CGST Amount": half_tax,
+                "CESS": 0,
+                "IGST Amount": 0,
+                "Net Amount": net_amt,
+                "Cash Received": round(o_cash, 2),
+                "Bank Name": bank_name,
+                "Bank Paid": round(o_qr, 2),
+                "Partial Return Remarks": part_ret_rem,
+                "Reason for Partial Return Remarks": "",
+                "Full Return Remarks": full_ret_rem,
+                "Reason for Full Return Remarks": "",
+                "Route": route,
+                "Pincode": pincode,
+                "ShopName": shop_name,
+                "Village": village,
+                "Taluk": "",
+                "R-V": r_v,
+                "R-V-C": r_v_c,
+                "Source": source_val,
+            })
+
+    return rows
+
+
+
 
 
 

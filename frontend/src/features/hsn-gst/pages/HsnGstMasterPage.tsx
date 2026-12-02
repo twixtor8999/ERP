@@ -11,12 +11,68 @@ import { HsnGstRecord } from '../types';
 import { INITIAL_HSN_CODES } from '../data/mockHsnData';
 import { apiClient } from '@/lib/api/client';
 import { fetchTaxes } from '@/lib/api/apiService';
+import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
+
+const HSN_EXPORT_HEADERS = [
+  'Sl No',
+  'Dc Name',
+  'Sku No',
+  'Order Created On',
+  'UUID',
+  'Date',
+  'Order No.',
+  'Invoice No.',
+  'E Way Bill Number',
+  'IRN Number',
+  'empID',
+  'Order Taken By',
+  'Order Taken Email',
+  'Main Category',
+  'Brand',
+  'Customer Name',
+  'Party GSTIN',
+  'HSN Code',
+  'Item Name',
+  'Local Name',
+  'UOM',
+  'Quantity',
+  'Move Back',
+  'Prime Qty',
+  'Total Prime Qty',
+  'GST Rate',
+  'CESS Rate',
+  'Tax Amount',
+  'Taxable Value',
+  'SGST Amount',
+  'CGST Amount',
+  'CESS',
+  'IGST Amount',
+  'Net Amount',
+  'Cash Received',
+  'Bank Name',
+  'Bank Paid',
+  'Partial Return Remarks',
+  'Reason for Partial Return Remarks',
+  'Full Return Remarks',
+  'Reason for Full Return Remarks',
+  'Route',
+  'Pincode',
+  'ShopName',
+  'Village',
+  'Taluk',
+  'R-V',
+  'R-V-C',
+  'Source',
+];
 
 export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
   const [hsnList, setHsnList] = useState<HsnGstRecord[]>(() => INITIAL_HSN_CODES);
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportFromDate, setExportFromDate] = useState('2026-11-03');
+  const [exportToDate, setExportToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -151,17 +207,38 @@ export const HsnGstMasterPage: React.FC = () => {
     toast.success(`HSN code ${code} deleted from master`);
   };
 
-  const handleExportCsv = () => {
-    const headers = ['HSN Code', 'Description', 'GST Rate %', 'Active SKUs Count'];
-    const rows = filteredHsn.map((h) => [h.code, h.desc, `${h.gst}%`, h.skusCount || 0]);
-    const csv = [headers.join(','), ...rows.map((row) => row.map((cell) => `"${cell}"`).join(','))].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `hsn-gst-matrix-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    toast.success('HSN matrix exported to CSV');
+  const handleExportExcel = async () => {
+    if (!exportFromDate || !exportToDate) {
+      toast.error('Please select From and To dates');
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const res = await apiClient.get<Array<Record<string, any>>>('/api/v1/admin/hsn-gst/export-report', {
+        params: { date_from: exportFromDate, date_to: exportToDate },
+      });
+      const dataRows = Array.isArray(res.data) ? res.data : [];
+      if (dataRows.length === 0) {
+        toast.error(`No invoiced/delivered orders found between ${exportFromDate} and ${exportToDate}`);
+        return;
+      }
+      const rows = dataRows.map((rec) =>
+        HSN_EXPORT_HEADERS.map((h) => (rec[h] !== undefined && rec[h] !== null ? rec[h] : ''))
+      );
+      downloadExcelXlsx(
+        `BJPR_GST_HSN_REPORT_${exportFromDate}_TO_${exportToDate}.xlsx`,
+        'data',
+        HSN_EXPORT_HEADERS,
+        rows,
+        undefined,
+        { plainNumbers: true }
+      );
+      toast.success(`Exported GST HSN Report (.xlsx · ${rows.length} rows)`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to export GST HSN report');
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const filteredHsn = useMemo(() => {
@@ -183,12 +260,33 @@ export const HsnGstMasterPage: React.FC = () => {
           <ArrowLeft className="w-3.5 h-3.5" /> Back
         </button>
 
-        <button
-          onClick={handleExportCsv}
-          className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" /> Export Excel
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="font-bold text-slate-500">From</span>
+            <input
+              type="date"
+              value={exportFromDate}
+              onChange={(e) => setExportFromDate(e.target.value)}
+              className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-slate-800 font-semibold text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="font-bold text-slate-500">To</span>
+            <input
+              type="date"
+              value={exportToDate}
+              onChange={(e) => setExportToDate(e.target.value)}
+              className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-slate-800 font-semibold text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </div>
+          <button
+            onClick={handleExportExcel}
+            disabled={isExporting}
+            className="bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-300 text-slate-700 px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" /> {isExporting ? 'Exporting...' : 'Export Excel'}
+          </button>
+        </div>
       </div>
 
       {/* Page Title & Exact Subtitle from VW.hsnm */}
