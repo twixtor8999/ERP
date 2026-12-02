@@ -20,8 +20,6 @@ export interface RoleItem {
   screen_permissions?: string[];
 }
 
-const SUBTAB_PARENT_HREFS = new Set(["/orders", "/vehicles", "/inventory"]);
-
 export interface AssignableScreenAction {
   code: string;
   title: string;
@@ -154,13 +152,16 @@ export const ASSIGNABLE_SCREENS: AssignableScreen[] = navigationItems.map((item)
     title: item.title,
     href: item.href,
   };
-  if (SUBTAB_PARENT_HREFS.has(item.href) && item.children?.length) {
-    base.children = item.children.map((child) => ({
-      code: `screen:${child.href}`,
-      title: child.title,
-      href: child.href,
-      actions: CHILD_ACTIONS_BY_HREF[child.href],
-    }));
+  if (item.children?.length) {
+    const validChildren = item.children.filter((c) => c.href && !c.href.startsWith("#"));
+    if (validChildren.length > 0) {
+      base.children = validChildren.map((child) => ({
+        code: `screen:${child.href}`,
+        title: child.title,
+        href: child.href,
+        actions: CHILD_ACTIONS_BY_HREF[child.href],
+      }));
+    }
   }
   return base;
 });
