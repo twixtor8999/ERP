@@ -434,10 +434,10 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
             total: Number(po.total) || 0,
             items: Array.isArray(po.items)
               ? po.items.map((it: any) => ({
-                  name: it.name,
+                  name: it.name || it.product_name || "Item",
                   unit: it.unit || "Unit",
-                  qty: Number(it.qty) || 1,
-                  price: Number(it.price || it.rate) || 0,
+                  qty: Number(it.qty ?? it.quantity) || 1,
+                  price: Number(it.price ?? it.rate ?? it.unit_price) || 0,
                 }))
               : existing?.items || [],
           });
@@ -591,7 +591,7 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
 
   _inflightBackendCrmSync = (async () => {
     try {
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=250");
+      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
       _lastBackendCrmSyncAt = Date.now();
 
       if (Array.isArray(res.data) && res.data.length > 0) {

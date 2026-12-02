@@ -296,7 +296,18 @@ export function WholesaleSettlementView() {
             qrPaid: existing?.qrPaid ?? (typeof bo.qr_paid === "number" ? bo.qr_paid : undefined),
             returnAmount: existing?.returnAmount ?? (typeof bo.return_amount === "number" ? bo.return_amount : undefined),
             utrNumber: existing?.utrNumber || bo.utr_number || undefined,
-            items: existing?.items || (Array.isArray(bo.items) ? bo.items : []),
+            items:
+              existing?.items ||
+              (Array.isArray(bo.items)
+                ? bo.items.map((it: any) => ({
+                    name: it.product_name || it.name || "Item",
+                    unit: it.unit || "Unit",
+                    qty: Number(it.quantity ?? it.qty) || 1,
+                    price: Number(it.unit_price ?? it.price ?? it.rate) || 0,
+                    rate: Number(it.unit_price ?? it.rate ?? it.price) || 0,
+                    amount: Number(it.total_amount ?? it.amount) || 0,
+                  }))
+                : []),
           });
         }
       }
