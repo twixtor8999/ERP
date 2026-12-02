@@ -4,6 +4,7 @@ import { LogOut, ChevronLeft, ChevronRight } from "lucide-react";
 import { SidebarNav } from "@/components/navigation/SidebarNav";
 import { hasVisibleSidebar } from "@/lib/permissions/screenAccess";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { cn } from "@/lib/utilities/cn";
 
@@ -11,6 +12,7 @@ export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
   const [menuSearch, setMenuSearch] = useState("");
   const { user, logout } = useAuthStore();
+  const { activeBranch, availableBranches, setActiveBranch } = useBranchStore();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -72,6 +74,25 @@ export function Sidebar() {
                 {orgDisplayName}
               </span>
             </div>
+
+            {/* Branch Switcher below Organization Name */}
+            {availableBranches.length > 0 && (
+              <select
+                value={activeBranch?.id || availableBranches[0]?.id || ""}
+                onChange={(e) => {
+                  const found = availableBranches.find((b) => b.id === e.target.value);
+                  if (found) setActiveBranch(found);
+                }}
+                aria-label="Select branch"
+                className="w-full bg-[#142138] border border-[#2c4470] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-cyan-400 cursor-pointer truncate"
+              >
+                {availableBranches.map((b) => (
+                  <option key={b.id} value={b.id} className="bg-[#1c2b47] text-white">
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            )}
 
             {/* Search Menu Input with Cyan dot */}
             <div className="relative">
