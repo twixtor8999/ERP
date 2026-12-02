@@ -212,9 +212,26 @@ export function WholesaleSettlementView() {
   });
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [pipelineRevision, setPipelineRevision] = useState(0);
+  const [apiOldReturns, setApiOldReturns] = useState<Map<string, number>>(() => new Map());
 
   const syncDeliveredFromBackend = useCallback(async () => {
     try {
+      apiClient
+        .get<Array<{ date: string; vehicle_no: string; amount: number }>>("/api/v1/admin/settlements/old-returns")
+        .then((oldRes) => {
+          if (Array.isArray(oldRes.data)) {
+            const nextMap = new Map<string, number>();
+            for (const row of oldRes.data) {
+              if (row.date && row.vehicle_no) {
+                const k = `${row.date}_${row.vehicle_no}`;
+                nextMap.set(k, (nextMap.get(k) || 0) + (Number(row.amount) || 0));
+              }
+            }
+            setApiOldReturns(nextMap);
+          }
+        })
+        .catch(() => {});
+
       // Load saved settlements from Railway DB
       const dbSettlements = await fetchSettlements();
       if (dbSettlements.length > 0) {
@@ -267,6 +284,7 @@ export function WholesaleSettlementView() {
           (!existing.deliveredAt && bo.delivered && bo.delivered !== "—") ||
           (typeof bo.cash_paid === "number" && existing.cashPaid == null) ||
           (typeof bo.qr_paid === "number" && existing.qrPaid == null) ||
+          (typeof bo.return_amount === "number" && existing.returnAmount == null) ||
           (bo.utr_number && !existing.utrNumber) ||
           (bo.vehicle_no && existing.vehicleNo !== bo.vehicle_no)
         ) {
@@ -567,7 +585,7 @@ export function WholesaleSettlementView() {
       const saved = savedByKey.get(key);
 
       handledKeys.add(key);
-      const oldReturn = saved?.oldReturn || 0;
+      const oldReturn = saved?.oldReturn ?? (apiOldReturns.get(key) || 0);
       const bankPayment = saved?.bankPayment || 0;
       const totals = summarizeDeliveredGroup(orders, oldReturn, bankPayment);
       const qrPayment = totals.qrPayment > 0 ? totals.qrPayment : (saved?.qrPayment || 0);
@@ -607,7 +625,7 @@ export function WholesaleSettlementView() {
 
     // Re-number serials cleanly so keys are always unique
     return list.map((row, idx) => ({ ...row, sl: idx + 1 }));
-  }, [settlements, deliveredOrdersByGroup, todayStr]);
+  }, [settlements, deliveredOrdersByGroup, apiOldReturns, todayStr]);
 
   // Filtered rows: 1 aggregated row per Vehicle Number across the selected date range
   const filteredRows: SettlementRow[] = useMemo(() => {

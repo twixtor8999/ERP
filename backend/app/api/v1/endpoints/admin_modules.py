@@ -69,6 +69,7 @@ from app.models import (
     Role,
     RolePermission,
     SalarySlip,
+    SalesReturn,
     Settlement,
     VehicleSettlementDenomination,
     StockBalance,
@@ -6777,6 +6778,17 @@ def get_crm_orders_status(
         if oid and inv_no:
             inv_by_order[oid] = inv_no
 
+    ord_date_by_id = {o.id: o.order_date for o in orders}
+    same_day_ret_by_order: dict[str, float] = {}
+    for oid, ret_date, ret_amt in db.execute(
+        select(SalesReturn.order_id, SalesReturn.return_date, SalesReturn.total_amount).where(
+            SalesReturn.organization_id == org_id,
+            SalesReturn.order_id.in_(order_ids),
+        )
+    ).all():
+        if oid and ret_amt and ord_date_by_id.get(oid) == ret_date:
+            same_day_ret_by_order[oid] = same_day_ret_by_order.get(oid, 0.0) + float(ret_amt)
+
     items_by_order: dict[str, list[dict[str, Any]]] = {}
     for oid, it_id, p_name, sku, qty, u_price, t_amt in db.execute(
         select(
@@ -6943,7 +6955,7 @@ def get_crm_orders_status(
             "vehicle_no": parsed_vehicle_no,
             "cash_paid": parsed_cash,
             "qr_paid": parsed_qr,
-            "return_amount": parsed_ret,
+            "return_amount": parsed_ret if parsed_ret is not None else same_day_ret_by_order.get(o.id),
             "total_amount": float(o.total_amount or 0),
             "status": o.status,
             "order_placed": placed_str,
@@ -9182,6 +9194,40 @@ def generate_delivery_qr(
         "qr_svg_data_url": qr_svg_data_url,
         "expires_in_seconds": 150,
     }
+
+
+@router.get("/settlements/old-returns", dependencies=[Depends(require_admin_user)])
+def list_settlement_old_returns(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(
+            SalesReturn.return_date,
+            SalesReturn.total_amount,
+            Order.order_date,
+            Order.delivery_notes,
+        )
+        .join(Order, SalesReturn.order_id == Order.id)
+        .where(
+            SalesReturn.organization_id == current_user.organization_id,
+            SalesReturn.return_date != Order.order_date,
+        )
+    ).all()
+
+    grouped: dict[tuple[str, str], float] = {}
+    for ret_date, ret_amt, _ord_date, del_notes in rows:
+        if not ret_date or not ret_amt:
+            continue
+        veh = _extract_delivery_note_tag(del_notes, "VEH") or "KA28AA6256"
+        key = (ret_date.isoformat(), veh)
+        grouped[key] = grouped.get(key, 0.0) + float(ret_amt)
+
+    return [
+        {"date": d_iso, "vehicle_no": veh, "amount": round(amt, 2)}
+        for (d_iso, veh), amt in sorted(grouped.items())
+    ]
+
 
 
 
