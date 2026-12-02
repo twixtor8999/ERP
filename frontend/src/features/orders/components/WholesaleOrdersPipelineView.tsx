@@ -1385,32 +1385,39 @@ export function WholesaleOrdersPipelineView() {
     }
 
     if (type === "Item" || type === "Dispatch Excel") {
-      const itemMap = new Map<string, { name: string; unit: string; qty: number; ordersCount: number; amount: number }>();
+      const rows: Array<Array<string | number>> = [];
+      let rowSl = 0;
+      let totalQty = 0;
+      let totalAmt = 0;
       exportList.forEach((o) => {
-        o.items.forEach((it) => {
-          const prev = itemMap.get(it.name) || { name: it.name, unit: it.unit || "Unit", qty: 0, ordersCount: 0, amount: 0 };
-          prev.qty += Number(it.qty) || 0;
-          prev.ordersCount += 1;
-          prev.amount += Number(it.amount ?? it.qty * it.price) || 0;
-          itemMap.set(it.name, prev);
+        (o.items || []).forEach((it, itemIdx) => {
+          rowSl += 1;
+          const isFirst = itemIdx === 0;
+          const qty = Number(it.qty) || 0;
+          const rate = Number(it.rate ?? it.price) || 0;
+          const amount = Number(it.amount ?? qty * rate) || 0;
+          const rawUnit = it.unit && it.unit !== "Unit" ? it.unit : (it.name.split(" ").pop() || "Unit");
+          totalQty += qty;
+          totalAmt += amount;
+          rows.push([
+            rowSl,
+            isFirst ? o.customerName : "",
+            isFirst ? o.village : "",
+            isFirst ? o.route : "",
+            it.name,
+            rawUnit,
+            qty,
+            rate,
+            amount,
+          ]);
         });
       });
-      const rows = Array.from(itemMap.values()).map((it, idx) => [
-        idx + 1,
-        it.name,
-        it.unit,
-        it.qty,
-        it.ordersCount,
-        it.amount,
-      ]);
-      const totalQty = Array.from(itemMap.values()).reduce((s, it) => s + it.qty, 0);
-      const totalAmt = Array.from(itemMap.values()).reduce((s, it) => s + it.amount, 0);
       downloadExcelXlsx(
         `${type.replace(/\s+/g, "_")}_${fromDate}_to_${toDate}.xlsx`,
         `${type} Report`,
-        ["Sl", "Item Name", "Unit", "Total Qty", "Orders Count", "Total Amount (INR)"],
+        ["Sl", "Customer Name", "Village Name", "Route Name", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"],
         rows,
-        ["Total", `${rows.length} items`, "", totalQty, exportList.length, totalAmt]
+        ["Total", "", "", "", `${rows.length} items`, "", totalQty, "", totalAmt]
       );
       toast.success(`Downloaded ${type} Excel (.xlsx · ${rows.length} items)`);
       return;

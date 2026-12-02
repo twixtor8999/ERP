@@ -1,8 +1,9 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Plus, Search, Edit3, Scissors } from "lucide-react";
+import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { BulkAddSkuModal } from "./BulkAddSkuModal";
 import {
   getStoredSkuProducts,
   saveStoredSkuProducts,
@@ -12,8 +13,9 @@ import {
 export function WholesaleSkuListView() {
   const navigate = useNavigate();
   const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
 
-  useEffect(() => {
+  const loadProductsFromApi = useCallback(() => {
     let cancelled = false;
     apiClient
       .get<any[]>("/api/v1/admin/products")
@@ -49,6 +51,10 @@ export function WholesaleSkuListView() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    return loadProductsFromApi();
+  }, [loadProductsFromApi]);
   const [filterMode, setFilterMode] = useState<"active" | "inactive" | "all">("active");
   const [searchQuery, setSearchQuery] = useState("");
   const [unitIncentives, setUnitIncentives] = useState<Record<string, number>>(() => {
@@ -433,14 +439,30 @@ export function WholesaleSkuListView() {
           </button>
         </div>
 
-        <button
-          onClick={() => navigate("/products?tab=create")}
-          className="inline-flex items-center gap-1 px-3.5 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded-lg shadow-sm transition"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Create new SKU
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBulkModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 text-[#0f2d59] border border-[#0f2d59]/30 text-xs font-semibold rounded-lg shadow-xs transition cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Bulk Add
+          </button>
+          <button
+            onClick={() => navigate("/products?tab=create")}
+            className="inline-flex items-center gap-1 px-3.5 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded-lg shadow-sm transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Create new SKU
+          </button>
+        </div>
       </div>
+
+      <BulkAddSkuModal
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+        onImported={loadProductsFromApi}
+      />
 
       {/* Main Table with 7-8 visible rows internal scroll */}
       <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">

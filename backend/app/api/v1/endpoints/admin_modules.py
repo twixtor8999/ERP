@@ -1145,9 +1145,12 @@ def import_product_batch(
     created_count = 0
     updated_count = 0
 
-    for idx, row in enumerate(payload.rows):
+    for row in payload.rows:
         p_name = row.name.strip()
-        p_code = (row.code or f"IMP-{idx+1:04d}").strip().upper()
+        if not p_name:
+            continue
+        has_explicit_code = bool(row.code and row.code.strip())
+        p_code = row.code.strip().upper() if has_explicit_code else f"SKU-{uuid.uuid4().hex[:6].upper()}"
         p_sku = (row.sku or p_code).strip().upper()
         p_bc = (row.barcode or p_sku).strip()
 
@@ -1167,10 +1170,16 @@ def import_product_batch(
             if tax_match:
                 tax_id = tax_match.id
 
-        prod = db.scalar(select(Product).where(
-            Product.organization_id == current_user.organization_id,
-            (Product.code == p_code) | (Product.name == p_name),
-        ))
+        if has_explicit_code:
+            prod = db.scalar(select(Product).where(
+                Product.organization_id == current_user.organization_id,
+                (Product.code == p_code) | (Product.name == p_name),
+            ))
+        else:
+            prod = db.scalar(select(Product).where(
+                Product.organization_id == current_user.organization_id,
+                Product.name == p_name,
+            ))
 
         cost_val = Decimal(str(row.cost_price or 0.0))
         price_val = Decimal(str(row.selling_price))
@@ -6748,18 +6757,20 @@ def get_crm_orders_status(
         return []
 
     cust_ids = list({o.customer_id for o in orders if o.customer_id})
-    cust_rows: dict[str, tuple[str | None, str | None, str | None]] = {}
+    cust_rows: dict[str, tuple[str | None, str | None, str | None, str | None, str | None]] = {}
     addr_by_cust: dict[str, tuple[str | None, str | None, str | None]] = {}
     if cust_ids:
-        for cid, dname, cname, cphone in db.execute(
+        for cid, fname, lname, dname, cname, cphone in db.execute(
             select(
                 Customer.id,
+                Customer.first_name,
+                Customer.last_name,
                 Customer.display_name,
                 Customer.company_name,
                 Customer.phone,
             ).where(Customer.id.in_(cust_ids))
         ).all():
-            cust_rows[cid] = (dname, cname, cphone)
+            cust_rows[cid] = (fname, lname, dname, cname, cphone)
         for cid, line1, line2, acity in db.execute(
             select(
                 CustomerAddress.customer_id,
@@ -6840,13 +6851,16 @@ def get_crm_orders_status(
 
     for o in orders:
         c_row = cust_rows.get(o.customer_id) if o.customer_id else None
-        c_dname, c_cname, c_phone = c_row if c_row else (None, None, None)
-        if c_dname and " - " in c_dname:
+        c_fname, c_lname, c_dname, c_cname, c_phone = c_row if c_row else (None, None, None, None, None)
+        full_person_name = f"{(c_fname or '').strip()} {(c_lname or '').strip()}".strip()
+        if full_person_name:
+            contact_person = full_person_name
+        elif c_dname and " - " in c_dname:
             contact_person = c_dname.split(" - ")[-1].strip()
-        elif c_cname:
-            contact_person = c_cname.strip()
         elif c_dname:
             contact_person = c_dname.strip()
+        elif c_cname:
+            contact_person = c_cname.strip()
         else:
             contact_person = o.shipping_recipient_name or "Retail Store"
 
