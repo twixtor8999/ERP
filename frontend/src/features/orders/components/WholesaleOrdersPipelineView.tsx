@@ -12,7 +12,8 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { openPackingSlipWindow } from "@/features/orders/utils/packingSlipPrinter";
-import { getAllowedOrdersTabs } from "@/lib/permissions/screenAccess";
+import { getAllowedOrdersTabs, isWildcardAdmin } from "@/lib/permissions/screenAccess";
+import { PACKING_ACTION_CODES } from "@/features/roles/constants";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";
 import { useAuthStore } from "@/stores/auth.store";
@@ -220,6 +221,11 @@ export function WholesaleOrdersPipelineView() {
   const [searchParams] = useSearchParams();
   const currentUser = useAuthStore((s) => s.user);
   const allowedOrdersTabs = getAllowedOrdersTabs(currentUser);
+  const userPerms = currentUser?.permissions || [];
+  const isAdminUser = isWildcardAdmin(currentUser);
+  const canPackingMoveToInvoice = isAdminUser || userPerms.includes(PACKING_ACTION_CODES.MOVE_TO_INVOICE);
+  const canPackingCancelOrder = isAdminUser || userPerms.includes(PACKING_ACTION_CODES.CANCEL_ORDER);
+  const canPackingPrintDuplicate = isAdminUser || userPerms.includes(PACKING_ACTION_CODES.PRINT_DUPLICATE);
 
   // Active sub-tab: "packing" | "invoice" | "dispatch" | "delivery" | "report"
   const rawTab = searchParams.get("tab") || "packing";
@@ -2272,7 +2278,7 @@ export function WholesaleOrdersPipelineView() {
             </button>
           )}
 
-          {(viewingOrder.stage === 'packing' || viewingOrder.stage === 'placed') && (
+          {(viewingOrder.stage === 'packing' || viewingOrder.stage === 'placed') && canPackingPrintDuplicate && (
             <button
               onClick={() => handlePrintPackingSlip(viewingOrder)}
               className="px-5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
@@ -2281,7 +2287,7 @@ export function WholesaleOrdersPipelineView() {
             </button>
           )}
 
-          {['placed', 'packing'].includes(viewingOrder.stage) && (
+          {['placed', 'packing'].includes(viewingOrder.stage) && canPackingCancelOrder && (
             <button
               onClick={() => setCancellingOrder(viewingOrder)}
               className="px-5 py-2 bg-[#a9252b] hover:bg-[#8e1f24] text-white rounded-full text-xs font-semibold cursor-pointer shadow-xs transition-colors"
@@ -2290,7 +2296,7 @@ export function WholesaleOrdersPipelineView() {
             </button>
           )}
 
-          {(viewingOrder.stage === 'packing' || viewingOrder.stage === 'placed') && (
+          {(viewingOrder.stage === 'packing' || viewingOrder.stage === 'placed') && canPackingMoveToInvoice && (
             <button
               onClick={() => {
                 handleMoveToInvoice(viewingOrder.id);
@@ -2665,12 +2671,14 @@ export function WholesaleOrdersPipelineView() {
                               >
                                 View
                               </button>
-                              <button
-                                onClick={() => handlePrintPackingSlip(o)}
-                                className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
-                              >
-                                Print
-                              </button>
+                              {canPackingPrintDuplicate && (
+                                <button
+                                  onClick={() => handlePrintPackingSlip(o)}
+                                  className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer"
+                                >
+                                  Print
+                                </button>
+                              )}
                               {["invoice", "dispatch", "delivery", "completed"].includes(o.stage) ? (
                                 <button
                                   type="button"
@@ -2680,12 +2688,14 @@ export function WholesaleOrdersPipelineView() {
                                   Moved to invoice
                                 </button>
                               ) : (
-                                <button
-                                  onClick={() => handleMoveToInvoice(o.id)}
-                                  className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
-                                >
-                                  Move to invoice
-                                </button>
+                                canPackingMoveToInvoice && (
+                                  <button
+                                    onClick={() => handleMoveToInvoice(o.id)}
+                                    className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
+                                  >
+                                    Move to invoice
+                                  </button>
+                                )
                               )}
                             </div>
                           </td>

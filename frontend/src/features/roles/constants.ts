@@ -22,11 +22,31 @@ export interface RoleItem {
 
 const SUBTAB_PARENT_HREFS = new Set(["/orders", "/vehicles", "/inventory"]);
 
+export interface AssignableScreenAction {
+  code: string;
+  title: string;
+}
+
 export interface AssignableScreenChild {
   code: string;
   title: string;
   href: string;
+  actions?: AssignableScreenAction[];
 }
+
+export const PACKING_ACTION_CODES = {
+  MOVE_TO_INVOICE: "action:/orders?tab=packing:move_to_invoice",
+  CANCEL_ORDER: "action:/orders?tab=packing:cancel_order",
+  PRINT_DUPLICATE: "action:/orders?tab=packing:print_duplicate",
+} as const;
+
+const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
+  "/orders?tab=packing": [
+    { code: PACKING_ACTION_CODES.MOVE_TO_INVOICE, title: "Move to Invoice" },
+    { code: PACKING_ACTION_CODES.CANCEL_ORDER, title: "Cancel Order" },
+    { code: PACKING_ACTION_CODES.PRINT_DUPLICATE, title: "Print / Duplicate" },
+  ],
+};
 
 export interface AssignableScreen {
   code: string;
@@ -46,6 +66,7 @@ export const ASSIGNABLE_SCREENS: AssignableScreen[] = navigationItems.map((item)
       code: `screen:${child.href}`,
       title: child.title,
       href: child.href,
+      actions: CHILD_ACTIONS_BY_HREF[child.href],
     }));
   }
   return base;

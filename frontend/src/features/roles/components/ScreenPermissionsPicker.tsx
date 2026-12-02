@@ -14,7 +14,13 @@ export function ScreenPermissionsPicker({
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const scr of ASSIGNABLE_SCREENS) {
-      if (scr.children?.some((c) => selectedScreens.includes(c.code))) {
+      if (
+        scr.children?.some(
+          (c) =>
+            selectedScreens.includes(c.code) ||
+            c.actions?.some((a) => selectedScreens.includes(a.code))
+        )
+      ) {
         initial[scr.code] = true;
       }
     }
@@ -25,14 +31,18 @@ export function ScreenPermissionsPicker({
     setExpandedParents((prev) => ({ ...prev, [code]: !prev[code] }));
   };
 
+  const getAllActionCodes = (scr: AssignableScreen) =>
+    (scr.children || []).flatMap((c) => (c.actions || []).map((a) => a.code));
+
   const toggleParent = (scr: AssignableScreen) => {
     const childCodes = scr.children?.map((c) => c.code) || [];
+    const actionCodes = getAllActionCodes(scr);
     const hasParent = selectedScreens.includes(scr.code);
     const hasAnyChild = childCodes.some((c) => selectedScreens.includes(c));
 
-    // Remove parent and all its child codes first
+    // Remove parent, child tab codes, and nested action codes first
     const cleaned = selectedScreens.filter(
-      (c) => c !== scr.code && !childCodes.includes(c)
+      (c) => c !== scr.code && !childCodes.includes(c) && !actionCodes.includes(c)
     );
 
     if (hasParent || hasAnyChild) {
@@ -45,6 +55,8 @@ export function ScreenPermissionsPicker({
   const toggleChild = (scr: AssignableScreen, childCode: string) => {
     const children = scr.children || [];
     const childCodes = children.map((c) => c.code);
+    const targetChild = children.find((c) => c.code === childCode);
+    const targetActionCodes = (targetChild?.actions || []).map((a) => a.code);
     const hasParent = selectedScreens.includes(scr.code);
 
     // Effective list of currently enabled child codes for this parent
@@ -52,22 +64,41 @@ export function ScreenPermissionsPicker({
       ? [...childCodes]
       : childCodes.filter((c) => selectedScreens.includes(c));
 
-    const nextChildren = currentChildren.includes(childCode)
+    const removingChild = currentChildren.includes(childCode);
+    const nextChildren = removingChild
       ? currentChildren.filter((c) => c !== childCode)
       : [...currentChildren, childCode];
 
     const withoutParentOrChildren = selectedScreens.filter(
-      (c) => c !== scr.code && !childCodes.includes(c)
+      (c) =>
+        c !== scr.code &&
+        !childCodes.includes(c) &&
+        !(removingChild && targetActionCodes.includes(c))
     );
 
     if (nextChildren.length === 0) {
       onChange(withoutParentOrChildren);
     } else if (nextChildren.length === childCodes.length) {
-      // All sub-tabs ticked -> normalize to parent full-access code
+      // All sub-tabs ticked -> normalize to parent full-access code (preserving any selected actions)
       onChange([...withoutParentOrChildren, scr.code]);
     } else {
       onChange([...withoutParentOrChildren, ...nextChildren]);
     }
+  };
+
+  const toggleChildAction = (scr: AssignableScreen, childCode: string, actionCode: string) => {
+    const hasAction = selectedScreens.includes(actionCode);
+    if (hasAction) {
+      onChange(selectedScreens.filter((c) => c !== actionCode));
+      return;
+    }
+    const hasParent = selectedScreens.includes(scr.code);
+    const hasChild = selectedScreens.includes(childCode);
+    const next = [...selectedScreens, actionCode];
+    if (!hasParent && !hasChild) {
+      next.push(childCode);
+    }
+    onChange(next);
   };
 
   return (
@@ -129,18 +160,40 @@ export function ScreenPermissionsPicker({
                   const childChecked =
                     parentChecked || selectedScreens.includes(child.code);
                   return (
-                    <label
-                      key={child.code}
-                      className="flex items-center gap-2.5 py-1 px-1.5 rounded-md text-xs font-medium text-slate-700 hover:bg-blue-50/60 cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={childChecked}
-                        onChange={() => toggleChild(scr, child.code)}
-                        className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 shrink-0"
-                      />
-                      <span className="truncate">{child.title}</span>
-                    </label>
+                    <div key={child.code} className="space-y-1">
+                      <label
+                        className="flex items-center gap-2.5 py-1 px-1.5 rounded-md text-xs font-medium text-slate-700 hover:bg-blue-50/60 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={childChecked}
+                          onChange={() => toggleChild(scr, child.code)}
+                          className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                        />
+                        <span className="truncate">{child.title}</span>
+                      </label>
+                      {child.actions && child.actions.length > 0 && (
+                        <div className="ml-6 pl-2.5 border-l border-blue-200 space-y-1 py-0.5">
+                          {child.actions.map((act) => {
+                            const actChecked = selectedScreens.includes(act.code);
+                            return (
+                              <label
+                                key={act.code}
+                                className="flex items-center gap-2 py-0.5 px-1.5 rounded text-[11px] font-medium text-slate-600 hover:bg-blue-50/60 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={actChecked}
+                                  onChange={() => toggleChildAction(scr, child.code, act.code)}
+                                  className="w-3 h-3 rounded border-slate-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                                />
+                                <span className="truncate">{act.title}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
