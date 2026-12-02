@@ -5,7 +5,7 @@
  */
 
 import type { InvoiceFormat, InvoiceTemplateConfig } from "./invoiceTemplateConfig";
-import { getInvoiceTemplateConfig, generateThermalReceiptHtml } from "./invoiceTemplateConfig";
+import { getInvoiceTemplateConfig, generateThermalReceiptHtml, buildUpiQrSvg } from "./invoiceTemplateConfig";
 
 export interface TaxInvoiceItem {
   name: string;
@@ -248,9 +248,16 @@ export function generateTaxInvoiceInnerHtml(
         <div class="big font-bold"><span>Total Payable</span><span>${totalPayable.toFixed(2)}</span></div>
       </div>
 
+      ${cfg.showQrCode && cfg.upiId && cfg.upiId.trim() ? `
+        <div class="c" style="margin:8px 0 4px;">
+          <div style="font-weight:700;font-size:11px;margin-bottom:3px;">Scan &amp; Pay</div>
+          ${buildUpiQrSvg(cfg.upiId, cfg.upiPayeeName || companyName, totalPayable, invoiceNo || orderNo, 108)}
+        </div>
+      ` : ""}
+
       ${cfg.showGstSplit ? `
         <div class="c" style="margin-top:8px"><b>TAX SUMMARY</b></div>
-        <table class="ts">
+        <table class="ts" style="table-layout:fixed;width:100%;font-size:8.5px;">
           <thead>
             <tr>
               <th>Taxable</th>

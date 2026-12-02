@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import { TaxInvoiceOrder } from "./taxInvoicePrinter";
 
 export type InvoiceFormat =
@@ -23,7 +24,13 @@ export interface InvoiceTemplateConfig {
   showVehicle: boolean;
   showHsn: boolean;
   showGstSplit: boolean;
+  showQrCode: boolean;
+  upiId: string;
+  upiPayeeName: string;
 }
+
+export const DEFAULT_KANNADA_INVOICE_FOOTER =
+  "ವಸ್ತುಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ಸ್ವೀಕರಿಸಬೇಕು. ಬಿಲ್ ಮೇಲೆ ನಮೂದಿಸಿದ ವಸ್ತು, ಪ್ರಮಾಣ ಅಥವಾ ಬೆಲೆಗೆ ಸಂಬಂಧಿಸಿದ ಯಾವುದೇ ಆಕ್ಷೇಪಗಳನ್ನು 24 ಗಂಟೆಗಳೊಳಗೆ ಮಾತ್ರ ಸಲ್ಲಿಸಬೇಕು. ಅದಾದ ಮೇಲೆ ನಮ್ಮ ಸಂಸ್ಥೆಯು ಯಾವುದೇ ಹೊಣೆಗಾರಿಕೆಯನ್ನು ಸ್ವೀಕರಿಸುವುದಿಲ್ಲ. ಈ ಬಿಲ್ ನಮ್ಮ ಸಂಸ್ಥೆಯ ನಿಯಮಗಳಿಗೆ ಒಳಪಟ್ಟಿರುತ್ತದೆ.";
 
 export const DEFAULT_INVOICE_CONFIG: InvoiceTemplateConfig = {
   documentType: "invoice",
@@ -33,13 +40,50 @@ export const DEFAULT_INVOICE_CONFIG: InvoiceTemplateConfig = {
   gstin: "29FMEPK5524A1Z8",
   phone: "9880801735",
   title: "TAX INVOICE",
-  footerLine: "Thank you. Visit again.",
+  footerLine: DEFAULT_KANNADA_INVOICE_FOOTER,
   termsAndConditions: "",
   showCustomer: true,
   showVehicle: true,
   showHsn: true,
   showGstSplit: true,
+  showQrCode: true,
+  upiId: "",
+  upiPayeeName: "",
 };
+
+/**
+ * Generates a crisp inline SVG for a UPI `upi://pay?...` QR code synchronously.
+ */
+export function buildUpiQrSvg(
+  upiId: string,
+  payeeName: string,
+  amount: number,
+  note?: string,
+  sizePx = 112
+): string {
+  const cleanUpi = upiId.trim();
+  if (!cleanUpi) return "";
+  const pn = encodeURIComponent((payeeName || "Siddeshwar Enterprises").trim());
+  const am = Math.max(0, Number(amount) || 0).toFixed(2);
+  const tn = encodeURIComponent((note || "Invoice Payment").trim());
+  const upiUri = `upi://pay?pa=${encodeURIComponent(cleanUpi)}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+  try {
+    const qr = QRCode.create(upiUri, { errorCorrectionLevel: "M" });
+    const count = qr.modules.size;
+    const data = qr.modules.data;
+    const rects: string[] = [];
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (data[r * count + c]) {
+          rects.push(`<rect x="${c}" y="${r}" width="1" height="1" fill="#000"/>`);
+        }
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 ${count + 4} ${count + 4}" width="${sizePx}" height="${sizePx}" shape-rendering="crispEdges" style="display:block;margin:0 auto;background:#fff;">${rects.join("")}</svg>`;
+  } catch {
+    return "";
+  }
+}
 
 const INVOICE_CONFIG_STORAGE_KEY = "pk_custom_invoice_config_v2";
 

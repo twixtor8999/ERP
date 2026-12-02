@@ -14,6 +14,7 @@ import {
   InvoiceFormat,
   getInvoiceTemplateConfig,
   saveInvoiceTemplateConfig,
+  buildUpiQrSvg,
 } from '@/features/orders/utils/invoiceTemplateConfig';
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from '@/features/orders/utils/taxInvoicePrinter';
 import { openPackingSlipWindow, SAMPLE_PREVIEW_PACKING_ORDER, PackingSlipOrderData } from '@/features/orders/utils/packingSlipPrinter';
@@ -158,6 +159,35 @@ export function CustomInvoiceTemplatePage() {
   });
 
   const [selectedOrderId, setSelectedOrderId] = useState<string>('sample');
+
+  // Auto-pull Branch UPI ID from My Profile if invoice UPI ID is not yet set
+  useEffect(() => {
+    if (config.upiId) return;
+    let active = true;
+    apiClient
+      .get<{ upi_id?: string; payee_name?: string }>('/api/v1/admin/branch-upi-config')
+      .then((res) => {
+        if (!active) return;
+        const branchUpi = (res.data?.upi_id || '').trim();
+        const branchPayee = (res.data?.payee_name || '').trim();
+        if (branchUpi) {
+          setConfig((prev) => {
+            if (prev.upiId) return prev;
+            const next = {
+              ...prev,
+              upiId: branchUpi,
+              upiPayeeName: prev.upiPayeeName || branchPayee || prev.companyName,
+            };
+            saveInvoiceTemplateConfig(next);
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [config.upiId]);
 
   const selectedRealOrder = pipelineOrders.find(
     (o) => String(o.orderNo || o.id) === String(selectedOrderId)
@@ -583,7 +613,48 @@ export function CustomInvoiceTemplatePage() {
                 />
                 <span className="font-medium text-slate-800">Show GST Tax Split</span>
               </label>
+
+              <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={config.showQrCode !== false}
+                  onChange={(e) => setConfig({ ...config, showQrCode: e.target.checked })}
+                  className="rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="font-medium text-slate-800">
+                  Show Scan &amp; Pay UPI QR Code on Slip / Invoice
+                </span>
+              </label>
             </div>
+
+            {config.showQrCode !== false && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    UPI ID (for Invoice QR)
+                  </label>
+                  <input
+                    type="text"
+                    value={config.upiId || ''}
+                    onChange={(e) => setConfig({ ...config, upiId: e.target.value })}
+                    placeholder="e.g. 7353562776-2@ybl"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    UPI Payee Name
+                  </label>
+                  <input
+                    type="text"
+                    value={config.upiPayeeName || ''}
+                    onChange={(e) => setConfig({ ...config, upiPayeeName: e.target.value })}
+                    placeholder={config.companyName || 'Siddeshwar Enterprises'}
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </form>
 
@@ -934,20 +1005,45 @@ export function CustomInvoiceTemplatePage() {
                   </div>
                 </div>
 
+                {/* Scan & Pay UPI QR Code */}
+                {config.showQrCode !== false && config.upiId?.trim() && (
+                  <div className="text-center my-2">
+                    <div className="font-bold text-[10px] mb-1">Scan &amp; Pay</div>
+                    <div
+                      className="inline-block"
+                      dangerouslySetInnerHTML={{
+                        __html: buildUpiQrSvg(
+                          config.upiId,
+                          config.upiPayeeName || config.companyName,
+                          Math.round(
+                            previewTaxOrder.total ||
+                              previewTaxOrder.items.reduce(
+                                (s, i) => s + (i.total || i.qty * i.price),
+                                0
+                              )
+                          ),
+                          previewTaxOrder.invoiceNo || previewTaxOrder.orderNo,
+                          104
+                        ),
+                      }}
+                    />
+                  </div>
+                )}
+
                 {/* Tax Summary Table */}
                 {config.showGstSplit && (
                   <>
                     <div className="text-center font-bold text-[10px] mt-2 mb-1">TAX SUMMARY</div>
-                    <table className="w-full border-collapse border border-black text-[9px] text-center">
+                    <table className="w-full table-fixed border-collapse border border-black text-[8px] text-center">
                       <thead className="bg-[#cfe2f3]">
                         <tr>
-                          <th className="border border-black p-0.5">TAXABLE</th>
-                          <th className="border border-black p-0.5">Tax Rate (%)</th>
-                          <th className="border border-black p-0.5">CGST</th>
-                          <th className="border border-black p-0.5">SGST</th>
-                          <th className="border border-black p-0.5">IGST</th>
-                          <th className="border border-black p-0.5">CESS</th>
-                          <th className="border border-black p-0.5">NET</th>
+                          <th className="border border-black px-0.5 py-0.5">TAXABLE</th>
+                          <th className="border border-black px-0.5 py-0.5">Tax %</th>
+                          <th className="border border-black px-0.5 py-0.5">CGST</th>
+                          <th className="border border-black px-0.5 py-0.5">SGST</th>
+                          <th className="border border-black px-0.5 py-0.5">IGST</th>
+                          <th className="border border-black px-0.5 py-0.5">CESS</th>
+                          <th className="border border-black px-0.5 py-0.5">NET</th>
                         </tr>
                       </thead>
                       <tbody>
