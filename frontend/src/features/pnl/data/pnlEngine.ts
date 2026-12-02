@@ -91,18 +91,28 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
 
   try {
     const liveCrmOrders = getAllCrmOrders();
+    const catalogSkus = getStoredSkus();
+    const catalogByName = new Map(
+      catalogSkus.map((s) => [String(s.name || '').trim().toLowerCase(), s])
+    );
+
     for (const co of liveCrmOrders) {
       if (existingOrderNos.has(co.orderNo.toLowerCase())) continue;
 
       const normDate = normalizeDateStr(co.orderDate);
       const items = (co.items || []).map((it, idx) => {
-        // match sku by name if possible
+        const itNameLower = String(it.name || '').trim().toLowerCase();
         const matchedSku = PNL_SKUS.find((s) =>
-          s.name.toLowerCase().includes((it.name || '').toLowerCase()) ||
-          (it.name || '').toLowerCase().includes(s.name.toLowerCase())
+          s.name.toLowerCase().includes(itNameLower) ||
+          itNameLower.includes(s.name.toLowerCase())
         );
-        const skuId = matchedSku ? matchedSku.id : `sku-${idx + 1}`;
-        const unitCost = matchedSku ? matchedSku.cost : Math.round(it.price * 0.85);
+        const matchedCatalog = !matchedSku ? catalogByName.get(itNameLower) : undefined;
+        const skuId = matchedSku ? matchedSku.id : matchedCatalog ? matchedCatalog.id : `sku-${idx + 1}`;
+        const unitCost = matchedSku
+          ? matchedSku.cost
+          : matchedCatalog && Number(matchedCatalog.cost) > 0
+          ? Number(matchedCatalog.cost)
+          : Math.round(it.price * 0.85);
 
         return {
           s: skuId,
@@ -113,6 +123,18 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
       });
 
       const realVehNo = (co as any).vehicleNo || '';
+      const stLower = String(co.status || '').toLowerCase();
+      const pnlStatus =
+        stLower === 'cancelled'
+          ? 'cancelled'
+          : stLower === 'completed' || stLower === 'delivered'
+          ? 'delivered'
+          : 'pending';
+      const delDay =
+        co.deliveredTimestamp && co.deliveredTimestamp !== '—'
+          ? normalizeDateStr(co.deliveredTimestamp) || normDate
+          : normDate;
+
       merged.push({
         id: co.id || co.orderNo,
         no: co.orderNo,
@@ -120,8 +142,8 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
         cust: co.shopName || co.customerName || 'Customer',
         custName: `${co.customerName}${co.shopName ? ` (${co.shopName})` : ''}`,
         date: normDate,
-        dsp: normDate, // default dispatch/delivery to order date for live CRM orders
-        st: co.status === 'cancelled' ? 'cancelled' : 'delivered',
+        dsp: delDay,
+        st: pnlStatus,
         veh: realVehNo,
         vehNo: realVehNo,
         items,
