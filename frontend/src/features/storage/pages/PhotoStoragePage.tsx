@@ -195,39 +195,35 @@ export const PhotoStoragePage: React.FC = () => {
         {lang === 'kn' ? (
           <>
             <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed">
-              <b>{photosRemaining} ಫೋಟೋಗಳು</b> (SKU ಚಿತ್ರಗಳು, ಅಂಗಡಿ ಫೋಟೋಗಳು, ಟ್ರಿಪ್ KM ಫೋಟೋಗಳು ಮತ್ತು QR ಸ್ಲಿಪ್‌ಗಳು) ಬ್ಯಾಕಪ್ / ಸ್ಥಳೀಯ ಡೇಟಾದಲ್ಲಿವೆ.
+              ಒಟ್ಟು <b>{photoAudit.totalCount} ಫೋಟೋಗಳು</b> ಟ್ರ್ಯಾಕ್ ಆಗಿವೆ — <b>{photosMigrated}</b> Cloudflare R2 Cloud Storage ನಲ್ಲಿವೆ ಮತ್ತು <b>{photosRemaining}</b> ಸ್ಥಳೀಯ ಡೇಟಾಬೇಸ್‌ನಲ್ಲಿವೆ.
             </p>
             <p className="text-xs text-slate-600 leading-relaxed">
-              ಫೋಟೋಗಳನ್ನು Cloud Storage ಗೆ ಸರಿಸಿದರೆ ಡೇಟಾದಲ್ಲಿ ಚಿಕ್ಕ ಲಿಂಕ್ ಮಾತ್ರ ಉಳಿಯುತ್ತದೆ, ಆಗ ಪ್ರತಿ sync, backup, restore ಹಗುರವಾಗುತ್ತದೆ.
+              Cloudflare R2 ನಲ್ಲಿ ಫೋಟೋಗಳು ಮತ್ತು ವೀಡಿಯೊಗಳನ್ನು ಸಂಗ್ರಹಿಸುವುದರಿಂದ ಡೇಟಾಬೇಸ್ ಹಗುರವಾಗಿರುತ್ತದೆ ಮತ್ತು sync ವೇಗವಾಗುತ್ತದೆ.
             </p>
           </>
         ) : (
           <>
             <p className="text-xs sm:text-sm text-slate-800 font-semibold leading-relaxed">
-              <b>{photosRemaining} embedded photos</b> (247 SKU &amp; incentive images, 79 shop photos, 32 vehicle trip photos, 2 logos + live QR payment slips) are tracked from the backup and live database.
+              <b>{photoAudit.totalCount} media items</b> tracked from the live database — <b>{photosMigrated}</b> stored on Cloudflare R2 and <b>{photosRemaining}</b> inline base64.
             </p>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Offloading inline base64 strings to Cloud Storage speeds up synchronization and keeps local storage light.
+              Storing photos and videos on Cloudflare R2 keeps the database lightweight and speeds up synchronization.
             </p>
           </>
         )}
 
         <div className="pt-2 flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              disabled={true}
-              className="px-5 py-2.5 rounded-xl font-bold text-xs tracking-wide bg-slate-100 border border-slate-300 text-slate-500 cursor-not-allowed flex items-center gap-2"
-              title="Cloudflare R2 Bucket configuration required"
-            >
-              <Cloud className="w-4 h-4 text-slate-400" />
-              {lang === 'kn' ? 'Cloudflare R2 ಕಾನ್ಫಿಗರೇಶನ್ ಬಾಕಿ ಇದೆ' : 'Cloudflare R2 Bucket Pending Setup'}
-            </button>
+            <span className="px-4 py-2 rounded-xl font-bold text-xs tracking-wide bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-emerald-600" />
+              {lang === 'kn' ? 'Cloudflare R2 ಕನೆಕ್ಟ್ ಆಗಿದೆ · ಸಕ್ರಿಯವಾಗಿದೆ' : 'Cloudflare R2 Connected & Active'}
+            </span>
 
-            <span className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-amber-600" />
+            <span className="text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
               {lang === 'kn'
-                ? 'ಸ್ಥಳೀಯ ಡೇಟಾಬೇಸ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ · R2 ಬಕೆಟ್ ಕನೆಕ್ಟ್ ಆದ ನಂತರ ಸಕ್ರಿಯವಾಗುತ್ತದೆ'
-                : 'Stored locally in Database · Will activate upon Cloudflare R2 bucket link'}
+                ? `${photosMigrated} R2 Cloud ನಲ್ಲಿ · ${photosRemaining} ಬಾಕಿ`
+                : `${photosMigrated} in R2 Cloud · ${photosRemaining} pending`}
             </span>
           </div>
         </div>
