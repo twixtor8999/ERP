@@ -2,27 +2,14 @@ import { HsnGstRecord } from '../types';
 
 export const INITIAL_HSN_CODES: HsnGstRecord[] = [];
 
-const STORAGE_KEY = 'erp_hsn_gst_master_matrix_v3';
+let _memHsnCodes: HsnGstRecord[] = [];
 
 export function getStoredHsnCodes(): HsnGstRecord[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memHsnCodes;
 }
 
 export function saveStoredHsnCodes(codes: HsnGstRecord[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(codes));
-  } catch (e) {
-    console.error('Failed to save HSN codes', e);
-  }
+  _memHsnCodes = Array.isArray(codes) ? codes : [];
 }
 
 export function resolveGstForHsn(hsn: string, hsnList: HsnGstRecord[] = getStoredHsnCodes()): number {

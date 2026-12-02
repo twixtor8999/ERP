@@ -2,30 +2,14 @@ import { DeletedRecord } from '../types';
 
 export const INITIAL_DELETED_RECORDS: DeletedRecord[] = [];
 
-const STORAGE_KEY = 'erp_deleted_records_vault_v2';
+let _memDeletedRecords: DeletedRecord[] = INITIAL_DELETED_RECORDS;
 
 export function getStoredDeletedRecords(): DeletedRecord[] {
-  if (typeof window === 'undefined') return INITIAL_DELETED_RECORDS;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_DELETED_RECORDS));
-      return INITIAL_DELETED_RECORDS;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_DELETED_RECORDS;
-  } catch {
-    return INITIAL_DELETED_RECORDS;
-  }
+  return _memDeletedRecords;
 }
 
 export function saveStoredDeletedRecords(records: DeletedRecord[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-  } catch (e) {
-    console.error('Failed to save deleted records', e);
-  }
+  _memDeletedRecords = Array.isArray(records) ? records : [];
 }
 
 export function addDeletedRecord(

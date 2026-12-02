@@ -21,54 +21,27 @@ export function getInitialSuperAuditItems(): SuperAuditItem[] {
 
 export const INITIAL_SUPER_AUDIT_HISTORY: ApprovedSuperAuditReport[] = [];
 
-const AUDIT_STORAGE_KEY = 'erp_super_stock_audit_live_v3';
-const HISTORY_STORAGE_KEY = 'erp_super_stock_audit_history_v3';
+let _memSuperAuditItems: SuperAuditItem[] | null = null;
+let _memSuperAuditHistory: ApprovedSuperAuditReport[] | null = null;
 
 export function getStoredSuperAuditItems(): SuperAuditItem[] {
-  if (typeof window === 'undefined') return getInitialSuperAuditItems();
-  try {
-    const raw = localStorage.getItem(AUDIT_STORAGE_KEY);
-    if (!raw) {
-      const init = getInitialSuperAuditItems();
-      localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(init));
-      return init;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : getInitialSuperAuditItems();
-  } catch {
-    return getInitialSuperAuditItems();
+  if (!_memSuperAuditItems) {
+    _memSuperAuditItems = getInitialSuperAuditItems();
   }
+  return _memSuperAuditItems;
 }
 
 export function saveStoredSuperAuditItems(items: SuperAuditItem[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(items));
-  } catch (e) {
-    console.error('Failed to save super audit items', e);
-  }
+  _memSuperAuditItems = Array.isArray(items) ? items : [];
 }
 
 export function getStoredSuperAuditHistory(): ApprovedSuperAuditReport[] {
-  if (typeof window === 'undefined') return INITIAL_SUPER_AUDIT_HISTORY;
-  try {
-    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(INITIAL_SUPER_AUDIT_HISTORY));
-      return INITIAL_SUPER_AUDIT_HISTORY;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_SUPER_AUDIT_HISTORY;
-  } catch {
-    return INITIAL_SUPER_AUDIT_HISTORY;
+  if (!_memSuperAuditHistory) {
+    _memSuperAuditHistory = INITIAL_SUPER_AUDIT_HISTORY;
   }
+  return _memSuperAuditHistory;
 }
 
 export function saveStoredSuperAuditHistory(history: ApprovedSuperAuditReport[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
-  } catch (e) {
-    console.error('Failed to save audit history', e);
-  }
+  _memSuperAuditHistory = Array.isArray(history) ? history : [];
 }

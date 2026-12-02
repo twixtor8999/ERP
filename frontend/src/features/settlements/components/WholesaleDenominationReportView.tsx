@@ -54,84 +54,18 @@ export const WholesaleDenominationReportView: React.FC = () => {
     toast.info(`Filtered denominations for ${fromDate} to ${toDate}`);
   };
 
-  // Sync real-time orders from pipeline & settlements into Denomination records & pending list
+  // Keep records synced with in-memory/API denomination state
   useEffect(() => {
     const syncPipelineDenominations = () => {
-      try {
-        const storedRecords = getStoredDenominations();
-        setRecords(storedRecords);
-
-        const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-        if (!storedPipeline) return;
-        const pipelineOrders = JSON.parse(storedPipeline);
-        if (!Array.isArray(pipelineOrders) || pipelineOrders.length === 0) return;
-
-        const settledKeys = new Set(storedRecords.map((r) => `${r.date}_${r.vehicleNo}`));
-
-        // Format today's IST date in DD-MM-YYYY
-        const todayDmY = getIstDateString().split("-").reverse().join("-");
-
-        // Group delivered/completed orders by vehicle
-        const groups: Record<string, any[]> = {};
-        for (const po of pipelineOrders) {
-          if (po.stage === "completed" || (po.status && po.status.toLowerCase() === "delivered")) {
-            const iso = normalizeDateToIso(po.deliveredAt || po.orderDate);
-            if (!iso) continue;
-            const dateStr = iso.split("-").reverse().join("-");
-
-            // Only consider recent or today's pending trips for the action banner
-            if (dateStr === todayDmY || dateStr.endsWith("2026")) {
-              const veh = po.vehicleNo || "KA28AA6256";
-              const key = `${dateStr}_${veh}`;
-              if (!groups[key]) groups[key] = [];
-              groups[key].push(po);
-            }
-          }
-        }
-
-        const newPending: VehicleDenominationRecord[] = [];
-        Object.entries(groups).forEach(([key, orders]) => {
-          if (!settledKeys.has(key)) {
-            const [dateStr, veh] = key.split("_");
-            const netSales = orders.reduce((acc, o) => acc + (Number(o.total) || 0), 0);
-            const qrAmount = orders.reduce((acc, o) => {
-              const pm = (o.paymentMode || o.paymentMethod || "").toLowerCase();
-              return pm === "qr" || pm === "online" || pm === "upi" ? acc + (Number(o.total) || 0) : acc;
-            }, 0);
-            const driverName = veh === "KA28AA6256" ? "Arun Patil" : veh === "KA28AB3425" ? "Basavaraj Hiremath" : "Ramesh Biradar";
-
-            newPending.push({
-              id: `PEND-${key}`,
-              date: dateStr || todayDmY,
-              vehicleNo: veh || "KA28AA6256",
-              driverName,
-              ordersCount: orders.length,
-              netSales,
-              qrAmount,
-              cashAmount: 0,
-              diff: -(netSales - qrAmount),
-              counts: { n500: 0, n200: 0, n100: 0, n50: 0, n20: 0, n10: 0, coins: 0 },
-              settledBy: '',
-              settledAt: '',
-              status: 'pending',
-            });
-          }
-        });
-
-        setPendingList(newPending);
-      } catch (err) {
-        console.error("Error syncing pipeline denominations:", err);
-      }
+      setRecords(getStoredDenominations());
     };
 
     syncPipelineDenominations();
     window.addEventListener("crm_order_placed", syncPipelineDenominations);
     window.addEventListener("settlements_updated", syncPipelineDenominations);
-    window.addEventListener("storage", syncPipelineDenominations);
     return () => {
       window.removeEventListener("crm_order_placed", syncPipelineDenominations);
       window.removeEventListener("settlements_updated", syncPipelineDenominations);
-      window.removeEventListener("storage", syncPipelineDenominations);
     };
   }, []);
 
@@ -280,52 +214,7 @@ export const WholesaleDenominationReportView: React.FC = () => {
     const nextRecords = [updated, ...records.filter((r) => r.id !== updated.id && `${r.date}_${r.vehicleNo}` !== `${updated.date}_${updated.vehicleNo}`)];
     setRecords(nextRecords);
     saveStoredDenominations(nextRecords);
-
-    // Also update Vehicle Settlements storage so View 1 (Vehicle Settlement) updates immediately
-    try {
-      const rawSettlements = localStorage.getItem("ai_smart_bazar_settlements_v5");
-      if (rawSettlements) {
-        const settlements = JSON.parse(rawSettlements);
-        if (Array.isArray(settlements)) {
-          // Normalize updated.date to YYYY-MM-DD for settlements comparison
-          const dParts = updated.date.split("-");
-          const p0 = dParts[0];
-          const p1 = dParts[1];
-          const p2 = dParts[2];
-          const dateIso = dParts.length === 3 && p0 && p1 && p2 && p0.length === 2
-            ? `${p2}-${p1}-${p0}`
-            : updated.date;
-
-          const updatedSettlements = settlements.map((s: any) => {
-            const sDate = s.date;
-            if ((sDate === dateIso || sDate === updated.date) && s.vehicleNumber === updated.vehicleNo) {
-              return {
-                ...s,
-                countedCash: updated.cashAmount,
-                qrPayment: updated.qrAmount,
-                diff: updated.diff,
-                denominations: {
-                  "500": updated.counts.n500,
-                  "200": updated.counts.n200,
-                  "100": updated.counts.n100,
-                  "50": updated.counts.n50,
-                  "20": updated.counts.n20,
-                  "10": updated.counts.n10,
-                  "1": updated.counts.coins,
-                },
-                enteredBy: updated.settledBy || "Vijaykumar Shantagiri",
-              };
-            }
-            return s;
-          });
-          localStorage.setItem("ai_smart_bazar_settlements_v5", JSON.stringify(updatedSettlements));
-          window.dispatchEvent(new Event("storage"));
-          window.dispatchEvent(new Event("settlements_updated"));
-        }
-      }
-    } catch (e) {
-      console.error("Failed to sync settlement storage from denomination report:", e);
-    }
+    window.dispatchEvent(new Event("settlements_updated"));
   };
 
   const handleExportCsv = () => {

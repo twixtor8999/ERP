@@ -5001,115 +5001,42 @@ export const INITIAL_INVENTORY_SKUS: InventorySku[] = [
 
 export const INITIAL_PUNCH_ORDERS: PunchOrderItem[] = [];
 
-const INVENTORY_SKU_KEY = "ai_smart_bazar_inventory_skus_v5";
-const PUNCH_ORDERS_KEY = "ai_smart_bazar_punch_orders_v3";
-const SAVED_AUDITS_KEY = "ai_smart_bazar_saved_audits_v4";
-const AUDIT_DRAFT_KEY = "ai_smart_bazar_audit_draft_v4";
-const SUPER_AUDITS_KEY = "ai_smart_bazar_super_stock_audits_v4";
-
-// Return empty list when no live inventory is stored yet (no static mock seeding)
-function _migrateAndSeedInventory(): InventorySku[] {
-  const oldKeys = [
-    "erp_wholesale_inventory_skus",
-    "ai_smart_bazar_inventory_skus_v1",
-    "ai_smart_bazar_inventory_skus_v2",
-    "ai_smart_bazar_inventory_skus_v3",
-    "ai_smart_bazar_inventory_skus_v4",
-  ];
-  for (const k of oldKeys) {
-    try { localStorage.removeItem(k); } catch { /* ignore */ }
-  }
-  return [];
-}
-
-let _skuSeeded = false;
+let _memSkus: InventorySku[] = [];
+let _memPunchOrders: PunchOrderItem[] = [];
+let _memAuditDraft: Record<number, number | string> = {};
+let _memSavedAudits: SavedAudit[] = [];
+let _memSuperAudits: SavedAudit[] = [];
 
 export function getStoredSkus(): InventorySku[] {
-  try {
-    if (!_skuSeeded) {
-      _skuSeeded = true;
-      const raw = localStorage.getItem(INVENTORY_SKU_KEY);
-      if (!raw) {
-        return _migrateAndSeedInventory();
-      }
-      const parsed = JSON.parse(raw) as InventorySku[];
-      return Array.isArray(parsed) ? parsed : [];
-    }
-
-    const raw = localStorage.getItem(INVENTORY_SKU_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memSkus;
 }
 
 export function saveStoredSkus(skus: InventorySku[]): void {
-  try {
-    localStorage.setItem(INVENTORY_SKU_KEY, JSON.stringify(skus));
-  } catch (err) {
-    console.error("Failed to save inventory skus", err);
-  }
+  _memSkus = Array.isArray(skus) ? skus : [];
 }
 
 export function getStoredPunchOrders(): PunchOrderItem[] {
-  try {
-    const raw = localStorage.getItem(PUNCH_ORDERS_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memPunchOrders;
 }
 
 export function saveStoredPunchOrders(orders: PunchOrderItem[]): void {
-  try {
-    localStorage.setItem(PUNCH_ORDERS_KEY, JSON.stringify(orders));
-  } catch (err) {
-    console.error("Failed to save punch orders", err);
-  }
+  _memPunchOrders = Array.isArray(orders) ? orders : [];
 }
 
 export function getStoredAuditDraft(): Record<number, number | string> {
-  try {
-    const raw = localStorage.getItem(AUDIT_DRAFT_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+  return _memAuditDraft;
 }
 
 export function saveStoredAuditDraft(draft: Record<number, number | string>): void {
-  try {
-    localStorage.setItem(AUDIT_DRAFT_KEY, JSON.stringify(draft));
-  } catch (err) {
-    console.error("Failed to save audit draft:", err);
-  }
+  _memAuditDraft = draft || {};
 }
 
 export function getStoredSavedAudits(): SavedAudit[] {
-  try {
-    const raw = localStorage.getItem(SAVED_AUDITS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memSavedAudits;
 }
 
 export function saveStoredSavedAudits(audits: SavedAudit[]): void {
-  try {
-    localStorage.setItem(SAVED_AUDITS_KEY, JSON.stringify(audits));
-  } catch (err) {
-    console.error("Failed to save audit reports:", err);
-  }
+  _memSavedAudits = Array.isArray(audits) ? audits : [];
 }
 
 export function getStoredAudits(): SavedAudit[] {
@@ -5121,20 +5048,11 @@ export function saveStoredAudits(audits: SavedAudit[]): void {
 }
 
 export function getSuperStockAudits(): SavedAudit[] {
-  try {
-    const raw = localStorage.getItem(SUPER_AUDITS_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
+  return _memSuperAudits;
 }
 
 export function saveSuperStockAudits(audits: SavedAudit[]): void {
-  try {
-    localStorage.setItem(SUPER_AUDITS_KEY, JSON.stringify(audits));
-  } catch (err) {
-    console.error("Failed to save super stock audits:", err);
-  }
+  _memSuperAudits = Array.isArray(audits) ? audits : [];
 }
 
 export interface CategorySalesSummary {

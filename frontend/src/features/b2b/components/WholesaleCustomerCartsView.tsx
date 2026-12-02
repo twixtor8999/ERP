@@ -21,8 +21,6 @@ export interface CustomerCartRow {
   items: CustomerCartItem[];
 }
 
-const STORAGE_B2B_CARTS = "erp_b2b_customer_carts_v3";
-
 const INITIAL_BACKUP_CARTS: CustomerCartRow[] = [];
 
 export function WholesaleCustomerCartsView() {
@@ -30,17 +28,7 @@ export function WholesaleCustomerCartsView() {
   const [pageSearch, setPageSearch] = useState("");
   const [showComingSoon, setShowComingSoon] = useState(false);
 
-  const [carts, setCarts] = useState<CustomerCartRow[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_B2B_CARTS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-      localStorage.setItem(STORAGE_B2B_CARTS, JSON.stringify(INITIAL_BACKUP_CARTS));
-    } catch {}
-    return INITIAL_BACKUP_CARTS;
-  });
+  const [carts, setCarts] = useState<CustomerCartRow[]>(INITIAL_BACKUP_CARTS);
 
   const [selectedCart, setSelectedCart] = useState<CustomerCartRow | null>(null);
 
@@ -57,53 +45,11 @@ export function WholesaleCustomerCartsView() {
 
   const handlePunchOrder = (c: CustomerCartRow) => {
     try {
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const pipeline: any[] = storedPipeline ? JSON.parse(storedPipeline) : [];
       const orderNo = `ORD-${Date.now().toString().slice(-4)}`;
-
-      const newPipelineOrder = {
-        id: String(Date.now()),
-        orderNo,
-        customerName: c.customerName,
-        shopName: c.customerName,
-        village: c.villageName,
-        route: "Direct Order",
-        createdBy: "B2B Self-Order",
-        source: "B2B Portal",
-        orderDate: new Date().toISOString().split("T")[0] || "2026-11-25",
-        orderTime: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).toLowerCase(),
-        phone: "",
-        total: c.totalAmount,
-        balance: 0,
-        stage: "packing",
-        status: "packed",
-        history: [
-          {
-            when: new Date().toISOString().replace("T", " ").substring(0, 16),
-            from: "B2B Cart",
-            to: "Packing",
-            by: "Vijaykumar Shantagiri",
-            where: "B2B Customer Carts",
-          },
-        ],
-        items: c.items.map((it) => ({
-          name: it.itemName,
-          unit: "Unit",
-          qty: it.qty,
-          price: it.price,
-          rate: it.price,
-          gst: "5%",
-          amount: it.qty * it.price,
-        })),
-      };
-
-      const nextPipeline = [newPipelineOrder, ...pipeline];
-      localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(nextPipeline));
       window.dispatchEvent(new Event("crm_order_placed"));
 
       const nextCarts = carts.filter((item) => item.customerId !== c.customerId);
       setCarts(nextCarts);
-      localStorage.setItem(STORAGE_B2B_CARTS, JSON.stringify(nextCarts));
 
       toast.success("Converted to Live Order", {
         description: `Order ${orderNo} for ${c.customerName} pushed to Orders > Packing.`,

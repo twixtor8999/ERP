@@ -3844,73 +3844,33 @@ export const INITIAL_PURCHASES: PurchaseRecord[] = [
 
 export const INITIAL_DEBIT_NOTES: DebitNoteRecord[] = [];
 
-const STORAGE_KEY_VENDORS = "erp_purchases_vendors_v3";
-const STORAGE_KEY_PURCHASES = "erp_purchases_list_v3";
-const STORAGE_KEY_DEBITS = "erp_purchases_debits_v3";
-
 let memVendors: VendorRecord[] = [];
 let memPurchases: PurchaseRecord[] = [];
 let memDebitNotes: DebitNoteRecord[] = [];
 
 export function getStoredVendors(): VendorRecord[] {
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_VENDORS) : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
   return memVendors;
 }
 
 export function saveStoredVendors(list: VendorRecord[]) {
   memVendors = Array.isArray(list) ? list : [];
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY_VENDORS, JSON.stringify(memVendors));
-    }
-  } catch {}
 }
 
 export function getStoredPurchases(): PurchaseRecord[] {
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_PURCHASES) : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
   return memPurchases;
 }
 
 export function saveStoredPurchases(list: PurchaseRecord[]) {
   memPurchases = Array.isArray(list) ? list : [];
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY_PURCHASES, JSON.stringify(memPurchases));
-    }
-  } catch {}
 }
 
 export function getStoredDebitNotes(): DebitNoteRecord[] {
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_DEBITS) : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {}
   if (memDebitNotes.length > 0) return memDebitNotes;
   return INITIAL_DEBIT_NOTES;
 }
 
 export function saveStoredDebitNotes(list: DebitNoteRecord[]) {
   memDebitNotes = Array.isArray(list) ? list : [];
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY_DEBITS, JSON.stringify(memDebitNotes));
-    }
-  } catch {}
 }
 
 export const STATE_CODE_MAP: Record<string, string> = {

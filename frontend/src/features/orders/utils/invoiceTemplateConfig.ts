@@ -85,27 +85,15 @@ export function buildUpiQrSvg(
   }
 }
 
-const INVOICE_CONFIG_STORAGE_KEY = "pk_custom_invoice_config_v2";
+let _memInvoiceConfig: InvoiceTemplateConfig = { ...DEFAULT_INVOICE_CONFIG };
 
 export function getInvoiceTemplateConfig(): InvoiceTemplateConfig {
-  try {
-    const raw = localStorage.getItem(INVOICE_CONFIG_STORAGE_KEY);
-    if (!raw) return DEFAULT_INVOICE_CONFIG;
-    return { ...DEFAULT_INVOICE_CONFIG, ...JSON.parse(raw) };
-  } catch (e) {
-    return DEFAULT_INVOICE_CONFIG;
-  }
+  return _memInvoiceConfig;
 }
 
 export function saveInvoiceTemplateConfig(config: Partial<InvoiceTemplateConfig>): InvoiceTemplateConfig {
-  const current = getInvoiceTemplateConfig();
-  const updated = { ...current, ...config };
-  try {
-    localStorage.setItem(INVOICE_CONFIG_STORAGE_KEY, JSON.stringify(updated));
-  } catch (e) {
-    console.error("Failed to save invoice template config", e);
-  }
-  return updated;
+  _memInvoiceConfig = { ..._memInvoiceConfig, ...config };
+  return _memInvoiceConfig;
 }
 
 /**

@@ -25,26 +25,15 @@ export function WholesaleCreateTripModal({
   const [startKm, setStartKm] = useState<string>("");
   const [fixedRent, setFixedRent] = useState<string>("");
 
-  // Load live invoiced/dispatched orders from pipeline
-  const [invoicedOrders, setInvoicedOrders] = useState(() => {
-    try {
-      const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const list = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(list)) {
-        return list
-          .filter((o: any) => o.stage === "invoice" || o.stage === "dispatch")
-          .map((o: any) => ({
-            id: Number(o.id) || Date.now(),
-            no: o.invoiceNo || o.orderNo,
-            custName: o.customerName || o.shopName || "Customer",
-            village: o.village || "—",
-            amount: Number(o.total) || 0,
-            checked: false,
-          }));
-      }
-    } catch {}
-    return [];
-  });
+  // Load live invoiced/dispatched orders from API
+  const [invoicedOrders, setInvoicedOrders] = useState<Array<{
+    id: number;
+    no: string;
+    custName: string;
+    village: string;
+    amount: number;
+    checked: boolean;
+  }>>([]);
 
   if (!isOpen) return null;
 

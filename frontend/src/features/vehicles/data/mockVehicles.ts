@@ -478,72 +478,32 @@ export const INITIAL_DIESEL_RATES: DieselRateRecord[] = [
   }
 ];
 
-const STORAGE_KEY_VEHICLES = "erp_vehicles_list_v3";
-const STORAGE_KEY_TRIPS = "erp_vehicle_trips_v3";
-const STORAGE_KEY_DIESEL = "erp_diesel_rates_v3";
-
 let memVehicles: VehicleRecord[] = [];
 let memTrips: VehicleTripRecord[] = [];
 let memDieselRates: DieselRateRecord[] = [];
 
 export function getStoredVehicles(): VehicleRecord[] {
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_VEHICLES) : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
   return memVehicles;
 }
 
 export function saveStoredVehicles(list: VehicleRecord[]): void {
   memVehicles = Array.isArray(list) ? list : [];
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY_VEHICLES, JSON.stringify(memVehicles));
-    }
-  } catch {}
 }
 
 export function getStoredTrips(): VehicleTripRecord[] {
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_TRIPS) : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
   return memTrips;
 }
 
 export function saveStoredTrips(list: VehicleTripRecord[]): void {
   memTrips = Array.isArray(list) ? list : [];
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY_TRIPS, JSON.stringify(memTrips));
-    }
-  } catch {}
 }
 
 export function getStoredDieselRates(): DieselRateRecord[] {
-  try {
-    const raw = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY_DIESEL) : null;
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {}
   return memDieselRates;
 }
 
 export function saveStoredDieselRates(list: DieselRateRecord[]): void {
   memDieselRates = Array.isArray(list) ? list : [];
-  try {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_KEY_DIESEL, JSON.stringify(memDieselRates));
-    }
-  } catch {}
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────

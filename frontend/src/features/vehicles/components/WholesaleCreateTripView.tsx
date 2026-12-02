@@ -62,28 +62,8 @@ export function WholesaleCreateTripView() {
 
   const [searchOrderQuery, setSearchOrderQuery] = useState("");
 
-  // Invoiced orders loaded from live pipeline / API
-  const [invoicedOrders, setInvoicedOrders] = useState<LoadableOrder[]>(() => {
-    try {
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const list = storedPipeline ? JSON.parse(storedPipeline) : [];
-      if (Array.isArray(list) && list.length > 0) {
-        const filtered = list.filter(
-          (o: any) => o.stage === "invoice" || o.stage === "dispatch"
-        );
-        return filtered.map((o: any) => ({
-          id: o.id || o.orderNo,
-          no: o.invoiceNo || o.orderNo,
-          custName: o.customerName || o.shopName || "Customer",
-          village: o.village || "—",
-          amount: Number(o.total) || 0,
-          itemsCount: Array.isArray(o.items) ? o.items.length : 1,
-          checked: false,
-        }));
-      }
-    } catch {}
-    return [];
-  });
+  // Invoiced orders loaded from live Railway API
+  const [invoicedOrders, setInvoicedOrders] = useState<LoadableOrder[]>([]);
 
   React.useEffect(() => {
     if (invoicedOrders.length > 0) return;
@@ -201,27 +181,7 @@ export function WholesaleCreateTripView() {
       }
     });
 
-    // 2. Advance pipeline orders to "dispatch" with assigned vehicle
-    try {
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      if (storedPipeline) {
-        const pOrders = JSON.parse(storedPipeline);
-        const selectedOrderNos = new Set(selectedOrders.map((o) => o.no));
-        const updated = pOrders.map((po: any) => {
-          if (selectedOrderNos.has(po.invoiceNo) || selectedOrderNos.has(po.orderNo)) {
-            return {
-              ...po,
-              stage: "dispatch",
-              vehicleNo: selectedVehicle.no,
-              dispatchedAt: new Date().toISOString(),
-            };
-          }
-          return po;
-        });
-        localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(updated));
-        window.dispatchEvent(new Event("pipeline_orders_updated"));
-      }
-    } catch {}
+    window.dispatchEvent(new Event("pipeline_orders_updated"));
 
     window.dispatchEvent(new Event("vehicle_trips_updated"));
 

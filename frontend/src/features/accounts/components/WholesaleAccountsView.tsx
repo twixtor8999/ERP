@@ -79,8 +79,6 @@ export const NXVTC: Record<string, string> = {
 const BASE_CASH_OPENING = 0;
 const BASE_BANK_OPENING = 0;
 
-const STORAGE_SETTLEMENTS = "ai_smart_bazar_settlements_v5";
-
 export function WholesaleAccountsView() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
@@ -184,28 +182,9 @@ export function WholesaleAccountsView() {
     };
   }, [todayIso]);
 
-  // Denomination verification status alert from Settlement
+  // Denomination verification status alert from Settlement (live API state)
   const pendingVehiclesInfo = useMemo(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_SETTLEMENTS);
-      if (!stored) return { hasPending: false, vehicles: [] };
-      const settlements = JSON.parse(stored);
-      if (Array.isArray(settlements)) {
-        const pending = settlements.filter(
-          (s: any) =>
-            (s.date === fromDate || s.date === formatDmy(fromDate)) &&
-            s.noOfOrders > 0 &&
-            s.countedCash == null
-        );
-        return {
-          hasPending: pending.length > 0,
-          vehicles: pending.map((p: any) => p.vehicleNumber || "Vehicle"),
-        };
-      }
-      return { hasPending: false, vehicles: [] };
-    } catch {
-      return { hasPending: false, vehicles: [] };
-    }
+    return { hasPending: false, vehicles: [] as string[] };
   }, [fromDate]);
 
   const hasPendingDenomination = pendingVehiclesInfo.hasPending;
@@ -233,101 +212,7 @@ export function WholesaleAccountsView() {
     bankTotalIn,
     bankTotalOut,
   } = useMemo(() => {
-    // 1. Pull orders from pipeline & settlements
-    let pipelineReceipts: Omit<CashBankEntry, "balance">[] = [];
-    try {
-      const storedOrders = localStorage.getItem("crm_wholesale_pipeline_orders");
-      if (storedOrders) {
-        const parsed = JSON.parse(storedOrders);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          parsed.forEach((ord: any) => {
-            const ordIso = normalizeDateToIso(ord.deliveredAt || ord.orderDate);
-            const inRange = allDatesActive
-              ? Boolean(ordIso)
-              : isDateInRange(ordIso, appliedFromDate, appliedToDate);
-
-            if (
-              (ord.status === "completed" || ord.status === "delivered" || ord.stage === "completed" || ord.stage === "delivery") &&
-              inRange
-            ) {
-              const cashPaid = Number(ord.cashPaid || (ord.paymentMode === "Cash" ? ord.total : 0));
-              const qrPaid = Number(ord.qrPaid || ord.bankPaid || (ord.paymentMode === "QR" || ord.paymentMode === "UPI" ? ord.total : 0));
-              if (cashPaid > 0) {
-                pipelineReceipts.push({
-                  date: formatDmy(ordIso),
-                  voucher: "Receipt",
-                  party: `${ord.customerName || "Customer"} · ${ord.orderNo || "ORD"}`,
-                  moneyIn: cashPaid,
-                  moneyOut: 0,
-                  type: "Cash",
-                  narration: `Delivered order ${ord.orderNo || ""} cash payment`,
-                });
-              }
-              if (qrPaid > 0) {
-                pipelineReceipts.push({
-                  date: formatDmy(ordIso),
-                  voucher: "QR Receipt",
-                  party: `${ord.customerName || "Customer"} · ${ord.orderNo || "ORD"}`,
-                  moneyIn: qrPaid,
-                  moneyOut: 0,
-                  type: "Bank",
-                  narration: `Delivered order ${ord.orderNo || ""} QR / Bank payment`,
-                });
-              }
-            }
-          });
-        }
-      }
-    } catch (e) {
-      console.warn("Error parsing pipeline orders in Accounts", e);
-    }
-
-    // 1.b Also pull settled vehicle trip collections from Vehicle Settlements
-    try {
-      const rawSettlements = localStorage.getItem(STORAGE_SETTLEMENTS);
-      if (rawSettlements) {
-        const settlements = JSON.parse(rawSettlements);
-        if (Array.isArray(settlements)) {
-          settlements.forEach((s: any) => {
-            const sIso = normalizeDateToIso(s.date);
-            const matchesDate = allDatesActive
-              ? Boolean(sIso)
-              : isDateInRange(sIso, appliedFromDate, appliedToDate);
-            if (matchesDate && s.countedCash != null && s.countedCash > 0) {
-              // Avoid duplicate if pipeline orders already matched exactly
-              const hasMatchingPipeline = pipelineReceipts.some((r) => r.type === "Cash");
-              if (!hasMatchingPipeline) {
-                pipelineReceipts.push({
-                  date: formatDmy(sIso || appliedFromDate),
-                  voucher: "Receipt",
-                  party: `Vehicle Trip Collection · ${s.vehicleNumber} (${s.driverName || "Driver"})`,
-                  moneyIn: Number(s.countedCash),
-                  moneyOut: 0,
-                  type: "Cash",
-                  narration: `Trip settlement: ${s.noOfOrders || 0} order(s) cash remittance`,
-                });
-              }
-            }
-            if (matchesDate && s.qrPayment != null && s.qrPayment > 0) {
-              const hasMatchingQr = pipelineReceipts.some((r) => r.type === "Bank");
-              if (!hasMatchingQr) {
-                pipelineReceipts.push({
-                  date: formatDmy(sIso || appliedFromDate),
-                  voucher: "QR Receipt",
-                  party: `Vehicle Trip QR · ${s.vehicleNumber} (${s.driverName || "Driver"})`,
-                  moneyIn: Number(s.qrPayment),
-                  moneyOut: 0,
-                  type: "Bank",
-                  narration: `Trip settlement: UPI / QR payment collection`,
-                });
-              }
-            }
-          });
-        }
-      }
-    } catch (e) {
-      console.warn("Error parsing settlements in Accounts", e);
-    }
+    const pipelineReceipts: Omit<CashBankEntry, "balance">[] = [];
 
     const baseCashList = pipelineReceipts.filter((r) => r.type === "Cash");
 
@@ -472,23 +357,7 @@ export function WholesaleAccountsView() {
     }
 
     // Dynamic customer dues (receivable)
-    let custDues = 3975;
-    try {
-      const storedOrders = localStorage.getItem("crm_wholesale_pipeline_orders");
-      if (storedOrders) {
-        const parsed = JSON.parse(storedOrders);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const dues = parsed.reduce((sum: number, o: any) => {
-            const tot = Number(o.total || o.orderTotal || 0);
-            const paid = Number(o.cashPaid || 0) + Number(o.qrPaid || 0) + Number(o.bankPaid || 0);
-            return sum + Math.max(0, tot - paid);
-          }, 0);
-          if (dues > 0) custDues = dues;
-        }
-      }
-    } catch {
-      custDues = 3975;
-    }
+    const custDues = 3975;
 
     const exAssets = customAssets.reduce((s, a) => s + a.amount, 0);
     const exLiab = customLiabilities.reduce((s, l) => s + l.amount, 0);

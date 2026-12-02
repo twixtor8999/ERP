@@ -55,24 +55,11 @@ export function WholesaleSkuListView() {
   }, [loadProductsFromApi]);
   const [filterMode, setFilterMode] = useState<"active" | "inactive" | "all">("active");
   const [searchQuery, setSearchQuery] = useState("");
-  const [unitIncentives, setUnitIncentives] = useState<Record<string, number>>(() => {
-    try {
-      const raw = localStorage.getItem("pk_sku_unit_incentives");
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [unitIncentives, setUnitIncentives] = useState<Record<string, number>>({});
 
   const handleIncentiveChange = (skuKey: string, val: string) => {
     const num = Math.max(0, Number(val) || 0);
-    setUnitIncentives((prev) => {
-      const next = { ...prev, [skuKey]: num };
-      try {
-        localStorage.setItem("pk_sku_unit_incentives", JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    setUnitIncentives((prev) => ({ ...prev, [skuKey]: num }));
   };
 
   // Edit Modal State

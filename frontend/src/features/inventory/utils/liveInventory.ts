@@ -5,8 +5,6 @@ import { getStoredStockSplits } from "../data/mockStockSplit";
 import { type InventorySku } from "../data/mockInventory";
 import { normalizeDateToIso } from "@/lib/utilities/istTime";
 
-const ADJUSTMENTS_STORAGE_KEY = "erp_realtime_adjustments_v1";
-
 export interface StockMovementRow {
   date: string;
   skuId: number;
@@ -35,36 +33,24 @@ function normalizeNameKey(name?: string): string {
   return (name || "").toLowerCase().trim();
 }
 
-function getManualAdjustments(): Record<string, number> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(ADJUSTMENTS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
+let _manualAdjustmentsMem: Record<string, number> = {};
+let _pipelineOrdersMem: any[] = [];
 
 export function saveManualRealtimeAdjustment(dateIso: string, skuId: number, delta: number): void {
-  if (typeof window === "undefined") return;
-  try {
-    const map = getManualAdjustments();
-    const key = `${dateIso}_${skuId}`;
-    if (delta === 0) {
-      delete map[key];
-    } else {
-      map[key] = delta;
-    }
-    localStorage.setItem(ADJUSTMENTS_STORAGE_KEY, JSON.stringify(map));
+  const key = `${dateIso}_${skuId}`;
+  if (delta === 0) {
+    delete _manualAdjustmentsMem[key];
+  } else {
+    _manualAdjustmentsMem[key] = delta;
+  }
+  if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("inventory_updated"));
-  } catch (err) {
-    console.error("Failed to save inventory adjustment:", err);
   }
 }
 
 /**
  * Fetch CRM/Store orders from backend and merge missing/updated status or items
- * into `crm_wholesale_pipeline_orders` so inventory tabs reflect fresh orders.
+ * into in-memory pipeline state so inventory tabs reflect fresh orders.
  */
 export async function fetchAndMergeCrmPipelineOrders(fallbackDateIso: string): Promise<boolean> {
   if (typeof window === "undefined") return false;
@@ -72,9 +58,7 @@ export async function fetchAndMergeCrmPipelineOrders(fallbackDateIso: string): P
     const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
     if (!Array.isArray(res.data) || res.data.length === 0) return false;
 
-    const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-    const parsed = raw ? JSON.parse(raw) : [];
-    const existingList: any[] = Array.isArray(parsed) ? parsed : [];
+    const existingList: any[] = _pipelineOrdersMem;
     const byOrderNo = new Map<string, any>(existingList.map((o: any) => [o.orderNo, o]));
     let changed = false;
 
@@ -136,7 +120,7 @@ export async function fetchAndMergeCrmPipelineOrders(fallbackDateIso: string): P
     }
 
     if (changed) {
-      localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(Array.from(byOrderNo.values())));
+      _pipelineOrdersMem = Array.from(byOrderNo.values());
     }
     return changed;
   } catch {
@@ -156,11 +140,10 @@ interface UnifiedOrderLine {
 function collectUnifiedOrders(): UnifiedOrderLine[] {
   const byOrderNo = new Map<string, UnifiedOrderLine>();
 
-  // 1. Read pipeline orders first (most up-to-date stage/returns)
+  // 1. Read pipeline orders from RAM
   if (typeof window !== "undefined") {
     try {
-      const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const parsed = raw ? JSON.parse(raw) : [];
+      const parsed = _pipelineOrdersMem;
       if (Array.isArray(parsed)) {
         for (const po of parsed) {
           const orderNo = String(po.orderNo || po.id || "").trim();

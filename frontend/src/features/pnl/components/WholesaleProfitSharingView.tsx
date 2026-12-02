@@ -25,19 +25,6 @@ const DEFAULT_PARTNERS: PartnerConfig[] = [
   { id: 'p3', name: 'Vijaykumar Shantagiri', percent: 20 },
 ];
 
-const PARTNERS_STORAGE_KEY = 'erp_profit_sharing_partners';
-
-function getStoredPartners(): PartnerConfig[] {
-  try {
-    const raw = localStorage.getItem(PARTNERS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {}
-  return DEFAULT_PARTNERS;
-}
-
 export function WholesaleProfitSharingView({
   fromDate,
   toDate,
@@ -46,7 +33,7 @@ export function WholesaleProfitSharingView({
   onSubmit,
 }: WholesaleProfitSharingViewProps) {
   const navigate = useNavigate();
-  const [partners, setPartners] = useState<PartnerConfig[]>(getStoredPartners());
+  const [partners, setPartners] = useState<PartnerConfig[]>(DEFAULT_PARTNERS);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [editPartners, setEditPartners] = useState<PartnerConfig[]>(partners);
 
@@ -60,13 +47,10 @@ export function WholesaleProfitSharingView({
         if (Array.isArray(remote) && remote.length > 0) {
           setPartners(remote);
           setEditPartners(remote);
-          try {
-            localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(remote));
-          } catch {}
         }
       })
       .catch(() => {
-        // Keep local fallback when API is unreachable
+        // Keep default fallback when API is unreachable
       });
     return () => {
       cancelled = true;
@@ -168,9 +152,6 @@ export function WholesaleProfitSharingView({
       return;
     }
     setPartners(editPartners);
-    try {
-      localStorage.setItem(PARTNERS_STORAGE_KEY, JSON.stringify(editPartners));
-    } catch {}
     setIsConfigOpen(false);
     try {
       await apiClient.put('/api/v1/admin/profit-sharing', { items: editPartners });

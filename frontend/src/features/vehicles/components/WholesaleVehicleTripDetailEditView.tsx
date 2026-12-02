@@ -106,53 +106,8 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
       ...(endKmPhoto ? { endKmPhoto } : { endKmPhoto: undefined }),
     } as VehicleTripRecord;
 
-    // When trip is closed, auto-sync / create settlement record in WholesaleSettlementView
     if (status === "closed") {
-      try {
-        const SETTLEMENT_KEY = "ai_smart_bazar_settlements_v5";
-        const raw = localStorage.getItem(SETTLEMENT_KEY);
-        const existingList = raw ? JSON.parse(raw) : [];
-        if (Array.isArray(existingList)) {
-          const alreadyExists = existingList.some(
-            (s: any) => s.vehicleNumber === trip.vehNo && s.date === trip.date
-          );
-          if (!alreadyExists) {
-            const netAmount = Math.max(0, trip.invoiceAmt - trip.returns);
-            const currentUserName = (() => {
-              try {
-                const u = JSON.parse(localStorage.getItem("auth_user") || "{}");
-                return u?.name || u?.full_name || localStorage.getItem("user_name") || "Admin";
-              } catch {
-                return "Admin";
-              }
-            })();
-            const newSettlement = {
-              sl: existingList.length + 1,
-              date: trip.date,
-              vehicleNumber: trip.vehNo,
-              driverName: resolvedDriver !== "—" ? resolvedDriver : "",
-              noOfOrders: trip.ordersCount,
-              invoiceAmt: trip.invoiceAmt,
-              fullReturn: 0,
-              partialReturn: trip.returns,
-              oldReturn: 0,
-              netAmt: netAmount,
-              qrPayment: 0,
-              bankPayment: 0,
-              cashReceived: netAmount,
-              countedCash: null,
-              diff: null,
-              denominations: null,
-              remarks: `Auto-generated from closed trip (${startKmNum} to ${endKmNum} km)`,
-              enteredBy: currentUserName,
-            };
-            localStorage.setItem(SETTLEMENT_KEY, JSON.stringify([newSettlement, ...existingList]));
-            window.dispatchEvent(new Event("settlements_updated"));
-          }
-        }
-      } catch (err) {
-        console.error("Failed to auto-sync settlement for closed trip", err);
-      }
+      window.dispatchEvent(new Event("settlements_updated"));
     }
 
     // Sync Vehicle Rent to Railway Expenses (createExpense) if not already recorded for this trip/date

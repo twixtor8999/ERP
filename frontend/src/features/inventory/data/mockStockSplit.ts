@@ -581,27 +581,14 @@ export const INITIAL_STOCK_SPLITS: StockSplitRecord[] = [
   }
 ];
 
-const SPLIT_STORAGE_KEY = "erp_wholesale_stock_splits_v3";
+let _memStockSplits: StockSplitRecord[] = [];
 
 export function getStoredStockSplits(): StockSplitRecord[] {
-  try {
-    const raw = localStorage.getItem(SPLIT_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memStockSplits;
 }
 
 export function saveStoredStockSplits(splits: StockSplitRecord[]): void {
-  try {
-    localStorage.setItem(SPLIT_STORAGE_KEY, JSON.stringify(splits));
-  } catch (err) {
-    console.error("Failed to save stock splits", err);
-  }
+  _memStockSplits = Array.isArray(splits) ? splits : [];
 }
 
 export function extractKgFromName(name: string): number {

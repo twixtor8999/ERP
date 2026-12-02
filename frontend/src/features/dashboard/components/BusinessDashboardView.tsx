@@ -15,7 +15,6 @@ import {
   type CrmOrderRecord,
 } from "@/features/crm/data/mockCrmReports";
 import {
-  STORAGE_KEY_SETTLEMENTS,
   INITIAL_SETTLEMENTS,
   type SettlementRow,
 } from "@/features/settlements/components/WholesaleSettlementView";
@@ -474,16 +473,7 @@ export function BusinessDashboardView() {
     let qr = 0;
     let returnsAmt = 0;
 
-    let settlementRows: SettlementRow[] = INITIAL_SETTLEMENTS;
-    try {
-      const rawSet = localStorage.getItem(STORAGE_KEY_SETTLEMENTS);
-      if (rawSet) {
-        const parsed = JSON.parse(rawSet);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          settlementRows = parsed;
-        }
-      }
-    } catch {}
+    const settlementRows: SettlementRow[] = INITIAL_SETTLEMENTS;
 
     const settledVehDates = new Set<string>();
     for (const s of settlementRows) {

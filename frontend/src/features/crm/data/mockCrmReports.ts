@@ -310,98 +310,52 @@ export function getAllTelecallers(): Array<{ id: string; name: string; phone: st
 // All recognized CRM telecallers in Siddeshwar Enterprises (only telecallers)
 export const ALL_CRM_STAFF_BASE = INITIAL_CRM_STAFF_LIST;
 
-let _crmOrdersCacheRaw = new Map<string, string>();
+let _memMasterOrders: any[] = [];
+let _memPipelineOrders: any[] = [];
+let _crmOrdersCacheDirty = true;
 let _crmOrdersCacheData: CrmOrderRecord[] = [];
 
-// Helper: Get all orders across local storage (pipeline, CRM reports, master orders, and initial)
-// Cached by exact raw localStorage string equality so unchanged repeated calls return in <0.05ms.
+// Helper: Get all orders from in-memory state synced from Railway PostgreSQL
 export function getAllCrmOrders(): CrmOrderRecord[] {
-  let nextRawMap: Map<string, string> | null = null;
-  if (typeof window !== "undefined") {
-    try {
-      const relevantKeys: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (
-          key &&
-          (key === "crm_wholesale_pipeline_orders" ||
-            key.startsWith("crm_reports_") ||
-            key === "crm_orders_master")
-        ) {
-          relevantKeys.push(key);
-        }
-      }
-      nextRawMap = new Map<string, string>();
-      let matchesCache =
-        _crmOrdersCacheData.length > 0 && relevantKeys.length === _crmOrdersCacheRaw.size;
-      for (const k of relevantKeys) {
-        const v = localStorage.getItem(k) || "";
-        nextRawMap.set(k, v);
-        if (matchesCache && _crmOrdersCacheRaw.get(k) !== v) {
-          matchesCache = false;
-        }
-      }
-      if (matchesCache) {
-        return _crmOrdersCacheData;
-      }
-      _crmOrdersCacheRaw = nextRawMap;
-    } catch {}
+  if (!_crmOrdersCacheDirty && _crmOrdersCacheData.length > 0) {
+    return _crmOrdersCacheData;
   }
 
   const map = new Map<string, CrmOrderRecord>();
 
-  // 1. Read from crm_orders_master and crm_reports_*
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && (key.startsWith("crm_reports_") || key === "crm_orders_master")) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          const list = Array.isArray(parsed) ? parsed : parsed.my_orders || [];
-          if (Array.isArray(list)) {
-            for (const mo of list) {
-              const oNo = mo.order_number || mo.orderNo;
-              if (!oNo) continue;
-              map.set(oNo, {
-                id: mo.id || `ord-${oNo}`,
-                orderNo: oNo,
-                customerName: mo.customer_name || mo.customerName || "Customer",
-                customerPhone: mo.customer_phone || mo.phone || "",
-                shopName: mo.shop_name || mo.shopName || "",
-                village: mo.village || "Bijapur",
-                route: mo.route || "Bijapur Route",
-                staffName: cleanStaffName(mo.telecaller_name || mo.createdBy),
-                source: "CRM",
-                orderDate: mo.order_date || mo.orderDate || "24-11-2026",
-                orderTime: mo.order_placed ? mo.order_placed.split(" ")[1] || "10:30 am" : mo.orderTime || "10:30 am",
-                placedTimestamp: mo.order_placed || `${mo.order_date || "24-11-2026"} ${mo.orderTime || "10:30 am"}`,
-                status: mo.status || "placed",
-                statusDisplay: mo.status === "cancelled" ? "Cancelled" : "Order Placed",
-                total: Number(mo.total_amount || mo.total) || 0,
-                items: Array.isArray(mo.items)
-                  ? mo.items.map((it: any) => ({
-                      name: it.product_name || it.name,
-                      unit: it.unit || "Unit",
-                      qty: Number(it.quantity || it.qty) || 1,
-                      price: Number(it.unit_price || it.price) || 0,
-                    }))
-                  : [{ name: "Grocery Package", unit: "Pkg", qty: 1, price: Number(mo.total_amount) || 140 }],
-              });
-            }
-          }
-        }
-      }
-    }
-  } catch {}
+  // 1. Read from in-memory master orders
+  for (const mo of _memMasterOrders) {
+    const oNo = mo.order_number || mo.orderNo;
+    if (!oNo) continue;
+    map.set(oNo, {
+      id: mo.id || `ord-${oNo}`,
+      orderNo: oNo,
+      customerName: mo.customer_name || mo.customerName || "Customer",
+      customerPhone: mo.customer_phone || mo.phone || "",
+      shopName: mo.shop_name || mo.shopName || "",
+      village: mo.village || "Bijapur",
+      route: mo.route || "Bijapur Route",
+      staffName: cleanStaffName(mo.telecaller_name || mo.createdBy),
+      source: "CRM",
+      orderDate: mo.order_date || mo.orderDate || "24-11-2026",
+      orderTime: mo.order_placed ? mo.order_placed.split(" ")[1] || "10:30 am" : mo.orderTime || "10:30 am",
+      placedTimestamp: mo.order_placed || `${mo.order_date || "24-11-2026"} ${mo.orderTime || "10:30 am"}`,
+      status: mo.status || "placed",
+      statusDisplay: mo.status === "cancelled" ? "Cancelled" : "Order Placed",
+      total: Number(mo.total_amount || mo.total) || 0,
+      items: Array.isArray(mo.items)
+        ? mo.items.map((it: any) => ({
+            name: it.product_name || it.name,
+            unit: it.unit || "Unit",
+            qty: Number(it.quantity || it.qty) || 1,
+            price: Number(it.unit_price || it.price) || 0,
+          }))
+        : [{ name: "Grocery Package", unit: "Pkg", qty: 1, price: Number(mo.total_amount) || 140 }],
+    });
+  }
 
-  // 3. Read from authoritative pipeline orders (has up-to-date stages & tracking)
-  try {
-    const rawPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-    if (rawPipeline) {
-      const pOrders = JSON.parse(rawPipeline);
-      if (Array.isArray(pOrders)) {
-        for (const po of pOrders) {
+  // 2. Read from in-memory pipeline orders (has up-to-date stages & tracking)
+  for (const po of _memPipelineOrders) {
           const existing = map.get(po.orderNo);
           map.set(po.orderNo, {
             id: po.id || `ord-${po.orderNo}`,
@@ -449,32 +403,27 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
                 }))
               : existing?.items || [],
           });
-        }
-      }
-    }
-  } catch {}
+  }
 
   const purgedOrderNos = new Set(["ORD-0496", "ORD-0497", "ORD-0498"]);
   const result = Array.from(map.values()).filter(
     (o) => !purgedOrderNos.has(o.orderNo)
   );
+  _crmOrdersCacheDirty = false;
   _crmOrdersCacheData = result;
   return result;
 }
 
-// Helper: Merge live backend orders (/api/v1/admin/crm/orders) into crm_orders_master so Dashboard & Reports stay in sync across devices
+// Helper: Merge live backend orders (/api/v1/admin/crm/orders) into in-memory master orders
 export function syncBackendOrdersToLocalStore(backendOrders: any[]): void {
-  if (typeof window === "undefined" || !Array.isArray(backendOrders) || backendOrders.length === 0) {
+  if (!Array.isArray(backendOrders) || backendOrders.length === 0) {
     return;
   }
-  try {
-    const rawMaster = localStorage.getItem("crm_orders_master");
-    const masterArr: any[] = rawMaster ? JSON.parse(rawMaster) : [];
-    const masterMap = new Map<string, any>();
-    for (const m of masterArr) {
-      const no = m?.order_number || m?.orderNo;
-      if (no) masterMap.set(no, m);
-    }
+  const masterMap = new Map<string, any>();
+  for (const m of _memMasterOrders) {
+    const no = m?.order_number || m?.orderNo;
+    if (no) masterMap.set(no, m);
+  }
 
     for (const bo of backendOrders) {
       const orderNo = bo.order_number || bo.orderNo;
@@ -519,8 +468,8 @@ export function syncBackendOrdersToLocalStore(backendOrders: any[]): void {
       });
     }
 
-    localStorage.setItem("crm_orders_master", JSON.stringify(Array.from(masterMap.values())));
-  } catch {}
+    _memMasterOrders = Array.from(masterMap.values());
+    _crmOrdersCacheDirty = true;
 }
 
 // Helper: Filter orders by date range
@@ -603,15 +552,8 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
       _lastBackendCrmSyncAt = Date.now();
 
       if (Array.isArray(res.data) && res.data.length > 0) {
-        let existingPipeline: any[] = [];
-        try {
-          const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-          const parsed = raw ? JSON.parse(raw) : [];
-          if (Array.isArray(parsed)) existingPipeline = parsed;
-        } catch {}
-
         const prevMap = new Map<string, any>(
-          existingPipeline.map((o: any) => [o.orderNo, o])
+          _memPipelineOrders.map((o: any) => [o.orderNo, o])
         );
         const merged: any[] = [];
 
@@ -695,11 +637,8 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
           prevMap.delete(orderNo);
         }
 
-        const nextPipeline = [...merged, ...Array.from(prevMap.values())];
-        try {
-          localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(nextPipeline));
-        } catch {}
-        _crmOrdersCacheRaw = new Map<string, string>();
+        _memPipelineOrders = [...merged, ...Array.from(prevMap.values())];
+        _crmOrdersCacheDirty = true;
       }
     } catch {
       // Offline / unauthenticated fallback keeps cached orders

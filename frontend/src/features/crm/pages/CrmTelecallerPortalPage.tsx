@@ -58,7 +58,6 @@ import { Input } from "@/components/ui/input";
 import { KARNATAKA_VILLAGES } from "../data/karnatakaVillages";
 import realProductsData from "@/data/realProducts.json";
 import realCustomersData from "@/data/realCustomers.json";
-import { INITIAL_PIPELINE_ORDERS, type PipelineOrder } from "@/features/orders/components/WholesaleOrdersPipelineView";
 
 const TALUKAS = [
   "Vijayapura",
@@ -751,101 +750,9 @@ export function CrmTelecallerPortalPage() {
           }
         } catch { }
       }
-
-      // 2. Check crm_wholesale_pipeline_orders
-      const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-      const pipelineArr: PipelineOrder[] = storedPipeline
-        ? (() => {
-          try {
-            return JSON.parse(storedPipeline);
-          } catch {
-            return INITIAL_PIPELINE_ORDERS;
-          }
-        })()
-        : INITIAL_PIPELINE_ORDERS;
-
-      if (Array.isArray(pipelineArr)) {
-        for (const po of pipelineArr) {
-          if (!seenNos.has(po.orderNo)) {
-            seenNos.add(po.orderNo);
-            const stage = (po.stage || "packing").toLowerCase();
-            const isPackedOrBeyond = stage === "invoice" || stage === "dispatch" || stage === "delivery" || stage === "completed";
-            const isDispatchedOrBeyond = stage === "dispatch" || stage === "delivery" || stage === "completed";
-            const isDeliveryOrBeyond = stage === "delivery" || stage === "completed";
-            const isCompleted = stage === "completed";
-
-            let status = "PLACED";
-            if (stage === "invoice") status = "INVOICED";
-            else if (stage === "dispatch") status = "DISPATCHED";
-            else if (stage === "delivery") status = "OUT_FOR_DELIVERY";
-            else if (stage === "completed") status = "DELIVERED";
-
-            list.push({
-              id: po.id,
-              order_number: po.orderNo,
-              order_date: po.orderDate,
-              customer_name: po.customerName,
-              customer_phone: po.phone || "",
-              total_amount: po.total,
-              status: status,
-              telecaller_name: po.createdBy,
-              order_placed: po.orderTime ? `${po.orderDate} ${po.orderTime}` : `${po.orderDate} 10:00 am`,
-              packed_confirmed: isPackedOrBeyond ? (po.packedConfirmedAt || `${po.orderDate} 11:30 am`) : "—",
-              dispatched: isDispatchedOrBeyond ? (po.dispatchedAt || `${po.orderDate} 01:15 pm`) : "—",
-              out_for_delivery: isDeliveryOrBeyond ? (po.outForDeliveryAt || `${po.orderDate} 02:00 pm`) : "—",
-              delivered: isCompleted ? (po.deliveredAt || `${po.orderDate} 04:30 pm`) : "—",
-              payment_method: "CASH",
-              payment_status: "UNPAID",
-              items: po.items?.map((it) => ({
-                id: it.name,
-                product_name: it.name,
-                quantity: it.qty,
-                unit_price: it.price || it.rate || 0,
-                total_amount: it.amount || ((it.price || it.rate || 0) * it.qty),
-              })) || [],
-            });
-          }
-        }
-      }
-
-      // 3. Check crm_orders_master
-      const storedMaster = localStorage.getItem("crm_orders_master");
-      if (storedMaster) {
-        try {
-          const masterArr = JSON.parse(storedMaster);
-          if (Array.isArray(masterArr)) {
-            for (const mo of masterArr) {
-              const oNo = mo.order_number || mo.orderNo;
-              if (oNo && !seenNos.has(oNo)) {
-                seenNos.add(oNo);
-                list.push({
-                  id: mo.id || `ord-${oNo}`,
-                  order_number: oNo,
-                  order_date: mo.order_date || mo.orderDate || todayIso,
-                  customer_name: mo.customer_name || mo.customerName,
-                  customer_phone: mo.customer_phone || mo.phone || "",
-                  total_amount: mo.total_amount || mo.total || 0,
-                  status: (mo.status || "PLACED").toUpperCase(),
-                  telecaller_name: mo.telecaller_name || mo.createdBy || "Pushpa Patil",
-                  order_placed: mo.order_placed || `${mo.order_date || todayIso} 10:00 am`,
-                  packed_confirmed: mo.packed_confirmed || "—",
-                  dispatched: mo.dispatched || "—",
-                  out_for_delivery: mo.out_for_delivery || "—",
-                  delivered: mo.delivered || "—",
-                  payment_method: mo.payment_method || "CASH",
-                  payment_status: mo.payment_status || "UNPAID",
-                  items: mo.items || [],
-                });
-              }
-            }
-          }
-        } catch { }
-      }
     }
 
-    // Note: INITIAL_CRM_ORDERS mock data intentionally removed.
-    // Orders are loaded exclusively from live backend API or today's sessionStorage cache.
-
+    // Orders are loaded exclusively from live backend API.
     return list;
   };
 
@@ -1016,68 +923,25 @@ export function CrmTelecallerPortalPage() {
   const [attendancePunched, setAttendancePunched] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     const central = getCentralStaffRecord();
-    if (central?.inT) return true;
-    const todayIso = getTodayIsoDate();
-    const stored = localStorage.getItem(`crm_attendance_${todayIso}`);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        return Boolean(parsed.punched);
-      } catch { }
-    }
-    return false;
+    return Boolean(central?.inT);
   });
 
   const [attendanceCheckedOut, setAttendanceCheckedOut] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     const central = getCentralStaffRecord();
-    if (central?.outT) return true;
-    const todayIso = getTodayIsoDate();
-    const stored = localStorage.getItem(`crm_attendance_${todayIso}`);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        return Boolean(parsed.checkedOut);
-      } catch { }
-    }
-    return false;
+    return Boolean(central?.outT);
   });
 
   const [attendanceTime, setAttendanceTime] = useState<string>(() => {
     if (typeof window === "undefined") return "";
     const central = getCentralStaffRecord();
-    if (central?.inT) return central.inT;
-    const todayIso = getTodayIsoDate();
-    const stored = localStorage.getItem(`crm_attendance_${todayIso}`);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        // If stored time was bugged "05:01 AM" and timestamp exists, calculate from timestamp
-        if (parsed.timestamp) {
-          const dt = new Date(parsed.timestamp);
-          const hh = String(dt.getHours()).padStart(2, "0");
-          const mm = String(dt.getMinutes()).padStart(2, "0");
-          return `${hh}:${mm}`;
-        }
-        return parsed.time || "";
-      } catch { }
-    }
-    return "";
+    return central?.inT || "";
   });
 
   const [checkOutTime, setCheckOutTime] = useState<string>(() => {
     if (typeof window === "undefined") return "";
     const central = getCentralStaffRecord();
-    if (central?.outT) return central.outT;
-    const todayIso = getTodayIsoDate();
-    const stored = localStorage.getItem(`crm_attendance_${todayIso}`);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        return parsed.outTime || "";
-      } catch { }
-    }
-    return "";
+    return central?.outT || "";
   });
 
   const [attendanceDaysPresent, setAttendanceDaysPresent] = useState(22);
@@ -1089,16 +953,6 @@ export function CrmTelecallerPortalPage() {
       const now = new Date();
       const inDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h || 0, m || 0, 0);
       return Math.max(0, Math.floor((Date.now() - inDate.getTime()) / 1000));
-    }
-    const todayIso = getTodayIsoDate();
-    const stored = localStorage.getItem(`crm_attendance_${todayIso}`);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed.timestamp && !parsed.checkedOut) {
-          return Math.max(0, Math.floor((Date.now() - parsed.timestamp) / 1000));
-        }
-      } catch { }
     }
     return 0;
   });
@@ -1167,36 +1021,6 @@ export function CrmTelecallerPortalPage() {
 
   useEffect(() => {
     // Purge any stale deleted test orders from browser storage
-    try {
-      const ordersToPurge = new Set(["ORD-0496", "ORD-0497", "ORD-0498"]);
-      const isFakeFallbackOrder = (orderNo?: string) => {
-        if (!orderNo) return false;
-        return ordersToPurge.has(orderNo);
-      };
-      const pipeRaw = localStorage.getItem("crm_wholesale_pipeline_orders");
-      if (pipeRaw) {
-        const parsed = JSON.parse(pipeRaw);
-        if (Array.isArray(parsed)) {
-          const filtered = parsed.filter((p) => !isFakeFallbackOrder(p.orderNo));
-          if (filtered.length !== parsed.length) {
-            localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(filtered));
-          }
-        }
-      }
-      const masterRaw = localStorage.getItem("crm_orders_master");
-      if (masterRaw) {
-        const parsed = JSON.parse(masterRaw);
-        if (Array.isArray(parsed)) {
-          const filtered = parsed.filter((m) => !isFakeFallbackOrder(m.order_number || m.orderNo));
-          if (filtered.length !== parsed.length) {
-            localStorage.setItem("crm_orders_master", JSON.stringify(filtered));
-          }
-        }
-      }
-      sessionStorage.removeItem("crm_reports_2026-11-26");
-      sessionStorage.removeItem(`crm_reports_${getTodayIsoDate()}`);
-    } catch { }
-
     loadDashboardData(true);
     checkAttendanceStatus();
 
@@ -1913,7 +1737,6 @@ export function CrmTelecallerPortalPage() {
     const hh = String(now.getHours()).padStart(2, "0");
     const mm = String(now.getMinutes()).padStart(2, "0");
     const currentTime = `${hh}:${mm}`;
-    const punchTimestamp = Date.now();
 
     // 1. Sync to Central Attendance storage so Admin Attendance & List see it immediately
     try {
@@ -1948,12 +1771,6 @@ export function CrmTelecallerPortalPage() {
       setAttendancePunched(true);
       setAttendanceTime(currentTime);
       setPunchSeconds(0);
-      try {
-        localStorage.setItem(
-          `crm_attendance_${todayIso}`,
-          JSON.stringify({ punched: true, checkedOut: false, time: currentTime, timestamp: punchTimestamp })
-        );
-      } catch { }
       apiClient.post("/api/v1/admin/crm/punch-attendance").catch(() => { });
       toast.success("Check-In Recorded!", {
         description: `Check-in recorded at ${currentTime} for ${userName}`,
@@ -1961,14 +1778,6 @@ export function CrmTelecallerPortalPage() {
     } else {
       setAttendanceCheckedOut(true);
       setCheckOutTime(currentTime);
-      try {
-        const stored = localStorage.getItem(`crm_attendance_${todayIso}`);
-        const parsed = stored ? JSON.parse(stored) : {};
-        localStorage.setItem(
-          `crm_attendance_${todayIso}`,
-          JSON.stringify({ ...parsed, checkedOut: true, outTime: currentTime })
-        );
-      } catch { }
       toast.success("Check-Out Recorded!", {
         description: `Check-out recorded at ${currentTime} for ${userName}`,
       });

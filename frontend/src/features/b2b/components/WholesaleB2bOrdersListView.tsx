@@ -48,47 +48,6 @@ export function WholesaleB2bOrdersListView() {
         const liveOrders: B2bOrderRow[] = [];
         const seenNos = new Set<string>();
 
-        const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-        if (storedPipeline) {
-          const pipeline = JSON.parse(storedPipeline);
-          if (Array.isArray(pipeline)) {
-            pipeline.forEach((po: any, idx: number) => {
-              const ordNo = po.orderNo || `ORD-${1000 + idx}`;
-              seenNos.add(ordNo.toLowerCase());
-              const rawDate = (po.deliveredAt || po.orderDate || "").trim();
-              const iso = toIsoDate(rawDate);
-              const dParts = iso.split("-");
-              const dmy = dParts.length === 3 ? `${dParts[2]}-${dParts[1]}-${dParts[0]}` : iso;
-
-              let status: B2bOrderRow["status"] = "placed";
-              const stage = (po.stage || po.status || "").toLowerCase();
-              if (stage === "delivered" || stage === "completed") status = "delivered";
-              else if (stage === "dispatched" || stage === "dispatch") status = "dispatched";
-              else if (stage === "invoice" || stage === "invoiced") status = "invoiced";
-              else if (stage === "packed" || stage === "packing") status = "packed";
-
-              liveOrders.push({
-                sl: idx + 1,
-                id: String(po.id || ordNo),
-                orderNo: ordNo,
-                invoiceNo: po.invoiceNo || (po.orderNo ? po.orderNo.replace("ORD-", "INV-") : undefined),
-                date: dmy,
-                customerName: po.customerName || po.shopName || "Customer",
-                villageName: po.village || po.route || "Bijapur",
-                status,
-                total: Number(po.total || po.orderTotal || 0),
-                items: Array.isArray(po.items)
-                  ? po.items.map((it: any) => ({
-                      name: it.name || it.itemName || "Item",
-                      qty: Number(it.qty || 1),
-                      price: Number(it.price || it.rate || 0),
-                    }))
-                  : [],
-              });
-            });
-          }
-        }
-
         const backupMapped: B2bOrderRow[] = PNL_ORDERS.filter(
           (po) => !seenNos.has((po.no || "").toLowerCase()) && po.st !== "cancelled"
         ).map((po, idx) => {

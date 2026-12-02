@@ -2042,36 +2042,7 @@ export const BACKUP_SALES_RETURNS: BackupSalesReturn[] = [
 ];
 
 function getAllCombinedSalesReturns(): BackupSalesReturn[] {
-  const list: BackupSalesReturn[] = [...BACKUP_SALES_RETURNS];
-  try {
-    const raw = localStorage.getItem('crm_wholesale_pipeline_orders');
-    if (raw) {
-      const orders = JSON.parse(raw);
-      if (Array.isArray(orders)) {
-        orders.forEach((o: any) => {
-          (o.items || []).forEach((it: any, idx: number) => {
-            const rQty = Number(it.returnQty || 0);
-            if (rQty > 0) {
-              list.push({
-                id: `${o.id}-${idx}`,
-                date: (o.deliveredAt || o.orderDate || '').slice(0, 10),
-                orderNo: o.orderNo || '',
-                invoiceNo: o.invoiceNo || o.orderNo || '',
-                customerName: o.shopName || o.customerName || 'Customer',
-                gstin: o.gstin || 'URP',
-                skuId: it.skuId || it.s || '',
-                itemName: it.name || 'Item',
-                returnQty: rQty,
-                returnAmount: rQty * Number(it.price || it.rate || 0),
-                reason: it.returnReason || 'Return',
-              });
-            }
-          });
-        });
-      }
-    }
-  } catch {}
-  return list;
+  return [...BACKUP_SALES_RETURNS];
 }
 
 export const CA_REPORT_CONFIGS: Record<string, RegisterConfig> = {

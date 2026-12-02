@@ -92,21 +92,14 @@ export function isBrandPrefixMatch(parentName: string, candidateName: string): b
   return matchCount >= 1;
 }
 
-const SPLIT_LINKS_KEY = 'erp_stock_split_links';
+let _memSplitLinks: Record<string, string[]> = {};
 
 export function getStoredSplitLinks(): Record<string, string[]> {
-  try {
-    const raw = localStorage.getItem(SPLIT_LINKS_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+  return _memSplitLinks;
 }
 
 export function saveStoredSplitLinks(links: Record<string, string[]>) {
-  try {
-    localStorage.setItem(SPLIT_LINKS_KEY, JSON.stringify(links));
-  } catch {}
+  _memSplitLinks = links || {};
 }
 
 export function getMatchingChildVariations(

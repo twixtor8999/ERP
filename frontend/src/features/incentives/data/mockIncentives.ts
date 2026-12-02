@@ -1743,83 +1743,40 @@ export const INITIAL_TARGET_STATUS_ROWS: TargetStatusRow[] = [
   }
 ];
 
-// LocalStorage helpers
-const SKU_TGT_KEY = 'erp_incentives_sku_targets_v4';
-const SCH_TGT_KEY = 'erp_incentives_scheme_targets_v4';
-const ACH_TGT_KEY = 'erp_incentives_achieved_targets_v4';
-const STAT_TGT_KEY = 'erp_incentives_status_rows_v4';
+// In-memory state (source of truth is Railway PostgreSQL)
+let _memSkuTargets: SkuTargetItem[] = [];
+let _memSchemeTargets: SchemeTarget[] = [];
+let _memAchievedTargets: AchievedTargetRecord[] = [];
+let _memStatusRows: TargetStatusRow[] = [];
+
 export function getStoredSkuTargets(): SkuTargetItem[] {
-  try {
-    const raw = localStorage.getItem(SKU_TGT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memSkuTargets;
 }
 
 export function saveStoredSkuTargets(list: SkuTargetItem[]) {
-  try {
-    localStorage.setItem(SKU_TGT_KEY, JSON.stringify(list));
-  } catch (e) {
-    console.error('Error saving SKU targets:', e);
-  }
+  _memSkuTargets = Array.isArray(list) ? list : [];
 }
 
 export function getStoredSchemeTargets(): SchemeTarget[] {
-  try {
-    const raw = localStorage.getItem(SCH_TGT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memSchemeTargets;
 }
 
 export function saveStoredSchemeTargets(list: SchemeTarget[]) {
-  try {
-    localStorage.setItem(SCH_TGT_KEY, JSON.stringify(list));
-  } catch (e) {
-    console.error('Error saving scheme targets:', e);
-  }
+  _memSchemeTargets = Array.isArray(list) ? list : [];
 }
 
 export function getStoredAchievedTargets(): AchievedTargetRecord[] {
-  try {
-    const raw = localStorage.getItem(ACH_TGT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memAchievedTargets;
 }
 
 export function saveStoredAchievedTargets(list: AchievedTargetRecord[]) {
-  try {
-    localStorage.setItem(ACH_TGT_KEY, JSON.stringify(list));
-  } catch (e) {
-    console.error('Error saving achieved targets:', e);
-  }
+  _memAchievedTargets = Array.isArray(list) ? list : [];
 }
 
 export function getStoredStatusRows(): TargetStatusRow[] {
-  try {
-    const raw = localStorage.getItem(STAT_TGT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return _memStatusRows;
 }
 
 export function saveStoredStatusRows(list: TargetStatusRow[]) {
-  try {
-    localStorage.setItem(STAT_TGT_KEY, JSON.stringify(list));
-  } catch (e) {
-    console.error('Error saving status rows:', e);
-  }
+  _memStatusRows = Array.isArray(list) ? list : [];
 }

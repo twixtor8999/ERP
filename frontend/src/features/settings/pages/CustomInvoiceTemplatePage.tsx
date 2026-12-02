@@ -115,14 +115,7 @@ export function CustomInvoiceTemplatePage() {
   const [pipelineOrders] = useState<any[]>(() => {
     const custMap = new Map(getStoredCustomers().map((c) => [String(c.id), c]));
     const skuMap = new Map(getStoredSkuProducts().map((s) => [String(s.id), s]));
-    let live: any[] = [];
-    try {
-      const raw = localStorage.getItem('crm_wholesale_pipeline_orders');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) live = parsed;
-      }
-    } catch {}
+    const live: any[] = [];
     const backupMapped = getAllMergedPnlOrders()
       .filter((o) => o.st !== 'cancelled')
       .slice(0, 30)
