@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 interface WholesaleItemWiseProfitViewProps {
   fromDate: string;
   toDate: string;
+  syncTick?: number;
   onFromChange: (val: string) => void;
   onToChange: (val: string) => void;
   onSubmit: () => void;
@@ -16,6 +17,7 @@ interface WholesaleItemWiseProfitViewProps {
 export function WholesaleItemWiseProfitView({
   fromDate,
   toDate,
+  syncTick = 0,
   onFromChange,
   onToChange,
   onSubmit,
@@ -25,7 +27,7 @@ export function WholesaleItemWiseProfitView({
 
   const itemData = useMemo(
     () => computePnlSkuBatches(fromDate, toDate),
-    [fromDate, toDate]
+    [fromDate, toDate, syncTick]
   );
 
   const formatMoney = (val: number) =>

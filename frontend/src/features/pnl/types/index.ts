@@ -2,6 +2,8 @@ export type PnlTab = 'pl' | 'plo' | 'plc' | 'plv' | 'pls' | 'pli';
 
 export interface PnlOrderItem {
   s: number | string; // sku id
+  name?: string; // product name fallback when SKU_MAP doesn't contain live product
+  gst?: number;
   q: number; // quantity
   p: number; // selling price incl GST
   c?: number; // unit cost

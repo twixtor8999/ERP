@@ -102,6 +102,8 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
 
         return {
           s: skuId,
+          name: it.name || matchedSku?.name || matchedCatalog?.name || 'Item',
+          gst: matchedSku ? Number(matchedSku.gst || 0) : Number((matchedCatalog as any)?.gst || 0),
           q: it.qty || 1,
           p: it.price || 0,
           c: unitCost,
@@ -363,10 +365,18 @@ export function computePnlSkuBatches(
     }
   > = {};
 
+  const catalogById = new Map(getStoredSkus().map((s) => [String(s.id), s]));
+
   for (const o of deliveredOrders) {
     for (const item of o.items || []) {
-      const sku = SKU_MAP.get(String(item.s));
-      if (!sku) continue;
+      const cat = catalogById.get(String(item.s));
+      const fallbackName = item.name || cat?.name || `Item ${item.s}`;
+      const sku: PnlSku = SKU_MAP.get(String(item.s)) || {
+        id: item.name ? `name:${fallbackName.trim().toLowerCase()}` : item.s,
+        name: fallbackName,
+        gst: Number(item.gst ?? (cat as any)?.gst ?? 0),
+        cost: Number(item.c ?? cat?.cost ?? 0),
+      };
 
       const q = +(item.q || 0);
       if (!(q > 0)) continue;

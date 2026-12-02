@@ -193,6 +193,7 @@ export function PnlPage() {
         <WholesaleItemWiseProfitView
           fromDate={fromDate}
           toDate={toDate}
+          syncTick={pnlSyncTick}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}
