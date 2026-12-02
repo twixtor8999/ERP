@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -9,72 +9,96 @@ import {
   ImageIcon,
   ShieldCheck,
 } from 'lucide-react';
-import { getStoredSkuProducts } from '@/features/products/data/mockProducts';
-import { getStoredTrips } from '@/features/vehicles/data/mockVehicles';
+import { apiClient } from '@/lib/api/client';
+import { getIstDateString } from '@/lib/utilities/istTime';
 import { toast } from 'sonner';
+
+interface PhotoItem {
+  id: string;
+  title: string;
+  date: string;
+  size: string;
+  isLocal: boolean;
+}
 
 export const PhotoStoragePage: React.FC = () => {
   const navigate = useNavigate();
-  const [fromDate, setFromDate] = useState('2026-10-23');
-  const [toDate, setToDate] = useState('2026-11-30');
+  const todayIso = getIstDateString();
+  const [fromDate, setFromDate] = useState('2026-10-01');
+  const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState('');
   const [lang, setLang] = useState<'kn' | 'en'>('kn');
+  const [items, setItems] = useState<PhotoItem[]>([]);
+
+  const loadLivePhotos = useCallback(async () => {
+    try {
+      const [prodRes, ordRes] = await Promise.allSettled([
+        apiClient.get<any[]>('/api/v1/admin/products'),
+        apiClient.get<any[]>(`/api/v1/admin/crm/orders?limit=500&stage=settled&start_date=${fromDate}&end_date=${toDate}`),
+      ]);
+
+      const nextItems: PhotoItem[] = [];
+
+      if (ordRes.status === 'fulfilled' && Array.isArray(ordRes.value?.data)) {
+        ordRes.value.data.forEach((o: any) => {
+          const slipSrc = o.screenshot_url || '';
+          if (slipSrc) {
+            const isLocal = String(slipSrc).startsWith('data:image');
+            nextItems.push({
+              id: o.order_number || String(o.id),
+              title: `QR Payment Slip · ${o.customer_name || o.shop_name || 'Customer'} (UTR: ${o.utr_number || '—'})`,
+              date: (o.delivered && o.delivered !== '—' ? o.delivered : o.order_date || todayIso).slice(0, 10),
+              size: isLocal
+                ? `${Math.max(8, Math.round((String(slipSrc).length * 0.75) / 1024))} KB`
+                : 'Cloud URL',
+              isLocal,
+            });
+          }
+        });
+      }
+
+      if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value?.data)) {
+        prodRes.value.data.forEach((p: any, idx: number) => {
+          const img = p.image_url || p.variants?.[0]?.image_url || '';
+          if (img) {
+            const isLocal = String(img).startsWith('data:image');
+            nextItems.push({
+              id: p.variants?.[0]?.sku || p.code || `SKU-${idx + 1}`,
+              title: p.display_name || p.name || 'Product',
+              date: p.created_at ? String(p.created_at).slice(0, 10) : todayIso,
+              size: isLocal
+                ? `${Math.max(4, Math.round((String(img).length * 0.75) / 1024))} KB`
+                : 'Cloud URL',
+              isLocal,
+            });
+          }
+        });
+      }
+
+      setItems(nextItems);
+    } catch {
+      // ignore
+    }
+  }, [fromDate, toDate, todayIso]);
+
+  useEffect(() => {
+    void loadLivePhotos();
+  }, [loadLivePhotos]);
 
   const photoAudit = useMemo(() => {
-    const skus = getStoredSkuProducts();
-    const trips = getStoredTrips();
-
-    const skuImgItems = skus
-      .filter((s) => Boolean(s.image))
-      .map((s) => ({
-        id: `SKU-${String(s.id).slice(-4)}`,
-        title: s.name,
-        date: s.added || '2026-11-19',
-        size: s.image?.startsWith('data:image')
-          ? `${Math.max(4, Math.round((s.image.length * 0.75) / 1024))} KB`
-          : 'Cloud URL',
-        isLocal: Boolean(s.image?.startsWith('data:image')),
-      }));
-
-    let qrSlipCount = 0;
-    const liveSlipItems: typeof skuImgItems = [];
-    try {
-      const raw = localStorage.getItem('crm_wholesale_pipeline_orders');
-      if (raw) {
-        const orders = JSON.parse(raw);
-        if (Array.isArray(orders)) {
-          orders.forEach((o: any) => {
-            const slipSrc = o.paymentSlip || o.screenshotUrl;
-            if (slipSrc) {
-              qrSlipCount++;
-              liveSlipItems.push({
-                id: o.orderNo || String(o.id),
-                title: `QR Payment Slip · ${o.customerName || o.shopName || 'Customer'} (UTR: ${o.utrNumber || '—'})`,
-                date: o.deliveredAt || o.orderDate || '2026-11-27',
-                size: `${Math.max(8, Math.round((String(slipSrc).length * 0.75) / 1024))} KB`,
-                isLocal: String(slipSrc).startsWith('data:image'),
-              });
-            }
-          });
-        }
-      }
-    } catch {}
-
-    // Backup baseline: 237 SKU + 10 incentive + 79 customer + 32 trip + 2 logo = 360 embedded backup images
-    const tripPhotoCount = trips.reduce((sum, t) => sum + (t.kmPhotos?.length || 0), 0);
-    const totalEmbedded = Math.max(360, skuImgItems.length + tripPhotoCount + qrSlipCount + 81);
-    const localCount = skuImgItems.filter((x) => x.isLocal).length + liveSlipItems.filter((x) => x.isLocal).length;
-
+    const localCount = items.filter((x) => x.isLocal).length;
+    const cloudCount = items.filter((x) => !x.isLocal).length;
     return {
-      totalCount: totalEmbedded,
-      localCount: Math.max(localCount, 360 - qrSlipCount),
-      items: [...liveSlipItems, ...skuImgItems],
+      totalCount: items.length,
+      localCount,
+      cloudCount,
+      items,
     };
-  }, []);
+  }, [items]);
 
   const photosRemaining = photoAudit.localCount;
-  const photosMigrated = 0;
-  const dataSizeFreed = 0;
+  const photosMigrated = photoAudit.cloudCount;
+  const dataSizeFreed = (photosMigrated * 0.05).toFixed(1);
 
   const filteredPhotos = useMemo(() => {
     let list = photoAudit.items;
@@ -119,7 +143,10 @@ export const PhotoStoragePage: React.FC = () => {
             />
           </div>
           <button
-            onClick={() => toast.success('Date filter applied')}
+            onClick={() => {
+              void loadLivePhotos();
+              toast.success('Date filter applied');
+            }}
             className="bg-[#0f2d59] hover:bg-slate-900 text-white font-bold px-3 py-1 rounded text-xs transition"
           >
             Submit
