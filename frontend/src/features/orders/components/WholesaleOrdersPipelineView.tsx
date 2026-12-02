@@ -13,7 +13,12 @@ import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { openPackingSlipWindow } from "@/features/orders/utils/packingSlipPrinter";
 import { getAllowedOrdersTabs, isWildcardAdmin } from "@/lib/permissions/screenAccess";
-import { PACKING_ACTION_CODES } from "@/features/roles/constants";
+import {
+  PACKING_ACTION_CODES,
+  INVOICE_ACTION_CODES,
+  DISPATCH_ACTION_CODES,
+  DELIVERY_ACTION_CODES,
+} from "@/features/roles/constants";
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";
 import { useAuthStore } from "@/stores/auth.store";
@@ -226,6 +231,14 @@ export function WholesaleOrdersPipelineView() {
   const canPackingMoveToInvoice = isAdminUser || userPerms.includes(PACKING_ACTION_CODES.MOVE_TO_INVOICE);
   const canPackingCancelOrder = isAdminUser || userPerms.includes(PACKING_ACTION_CODES.CANCEL_ORDER);
   const canPackingPrintDuplicate = isAdminUser || userPerms.includes(PACKING_ACTION_CODES.PRINT_DUPLICATE);
+  const canInvoiceBackToPacking = isAdminUser || userPerms.includes(INVOICE_ACTION_CODES.BACK_TO_PACKING);
+  const canInvoicePrintAndDispatch = isAdminUser || userPerms.includes(INVOICE_ACTION_CODES.PRINT_AND_DISPATCH);
+  const canDispatchDuplicatePrint = isAdminUser || userPerms.includes(DISPATCH_ACTION_CODES.DUPLICATE_PRINT);
+  const canDispatchMoveToDelivery = isAdminUser || userPerms.includes(DISPATCH_ACTION_CODES.MOVE_TO_DELIVERY);
+  const canDeliveryBackToDispatch = isAdminUser || userPerms.includes(DELIVERY_ACTION_CODES.BACK_TO_DISPATCH);
+  const canDeliveryDuplicatePrint = isAdminUser || userPerms.includes(DELIVERY_ACTION_CODES.DUPLICATE_PRINT);
+  const canDeliveryMarkDelivered = isAdminUser || userPerms.includes(DELIVERY_ACTION_CODES.MARK_DELIVERED);
+  const canDeliveryPayment = isAdminUser || userPerms.includes(DELIVERY_ACTION_CODES.PAYMENT);
 
   // Active sub-tab: "packing" | "invoice" | "dispatch" | "delivery" | "report"
   const rawTab = searchParams.get("tab") || "packing";
@@ -1801,6 +1814,7 @@ export function WholesaleOrdersPipelineView() {
         </div>
 
         {/* Payment Section matching Image 2 */}
+        {canDeliveryPayment && (
         <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-2xs space-y-3">
           <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Payment</h4>
           <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -2043,6 +2057,7 @@ export function WholesaleOrdersPipelineView() {
             </div>
           )}
         </div>
+        )}
 
         {/* Bottom Actions Row matching Image 2 */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -2079,26 +2094,32 @@ export function WholesaleOrdersPipelineView() {
               Close
             </button>
 
-            <button
-              onClick={() => handleBackToDispatch(viewingOrder.id)}
-              className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
-            >
-              Back to Dispatch
-            </button>
+            {canDeliveryBackToDispatch && (
+              <button
+                onClick={() => handleBackToDispatch(viewingOrder.id)}
+                className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+              >
+                Back to Dispatch
+              </button>
+            )}
 
-            <button
-              onClick={() => handleDuplicatePrint(viewingOrder)}
-              className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
-            >
-              Duplicate Print
-            </button>
+            {canDeliveryDuplicatePrint && (
+              <button
+                onClick={() => handleDuplicatePrint(viewingOrder)}
+                className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+              >
+                Duplicate Print
+              </button>
+            )}
 
-            <button
-              onClick={handleCompleteDelivery}
-              className="px-4 py-1.5 bg-[#132038] hover:bg-[#1c2e4f] text-white rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
-            >
-              Mark delivered
-            </button>
+            {canDeliveryMarkDelivered && (
+              <button
+                onClick={handleCompleteDelivery}
+                className="px-4 py-1.5 bg-[#132038] hover:bg-[#1c2e4f] text-white rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+              >
+                Mark delivered
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -2269,7 +2290,12 @@ export function WholesaleOrdersPipelineView() {
             Close
           </button>
 
-          {['dispatch', 'delivery', 'completed'].includes(viewingOrder.stage) && (
+          {['dispatch', 'delivery', 'completed'].includes(viewingOrder.stage) &&
+            (viewingOrder.stage === 'dispatch'
+              ? canDispatchDuplicatePrint
+              : viewingOrder.stage === 'delivery'
+              ? canDeliveryDuplicatePrint
+              : true) && (
             <button
               onClick={() => handleDuplicatePrint(viewingOrder)}
               className="px-5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
@@ -2310,25 +2336,29 @@ export function WholesaleOrdersPipelineView() {
 
           {viewingOrder.stage === 'invoice' && (
             <>
-              <button
-                onClick={() => handleBackToPacking(viewingOrder.id)}
-                className="px-5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
-              >
-                Back to Packing
-              </button>
-              <button
-                onClick={() => {
-                  handlePrintAndDispatch(viewingOrder.id);
-                  setViewingOrder(null);
-                }}
-                className="px-5 py-2 bg-[#0d1b4c] hover:bg-[#081233] text-white rounded-full text-xs font-semibold cursor-pointer shadow-xs transition-colors"
-              >
-                Print & Dispatch
-              </button>
+              {canInvoiceBackToPacking && (
+                <button
+                  onClick={() => handleBackToPacking(viewingOrder.id)}
+                  className="px-5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+                >
+                  Back to Packing
+                </button>
+              )}
+              {canInvoicePrintAndDispatch && (
+                <button
+                  onClick={() => {
+                    handlePrintAndDispatch(viewingOrder.id);
+                    setViewingOrder(null);
+                  }}
+                  className="px-5 py-2 bg-[#0d1b4c] hover:bg-[#081233] text-white rounded-full text-xs font-semibold cursor-pointer shadow-xs transition-colors"
+                >
+                  Print & Dispatch
+                </button>
+              )}
             </>
           )}
 
-          {viewingOrder.stage === 'dispatch' && (
+          {viewingOrder.stage === 'dispatch' && canDispatchMoveToDelivery && (
             <button
               onClick={() => {
                 handleMoveToDelivery(viewingOrder.id);
@@ -2342,21 +2372,25 @@ export function WholesaleOrdersPipelineView() {
 
           {viewingOrder.stage === 'delivery' && (
             <>
-              <button
-                onClick={() => handleBackToDispatch(viewingOrder.id)}
-                className="px-5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
-              >
-                Back to Dispatch
-              </button>
-              <button
-                onClick={() => {
-                  handleMarkDelivered(viewingOrder.id);
-                  setViewingOrder(null);
-                }}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-semibold cursor-pointer shadow-xs transition-colors"
-              >
-                Mark delivered
-              </button>
+              {canDeliveryBackToDispatch && (
+                <button
+                  onClick={() => handleBackToDispatch(viewingOrder.id)}
+                  className="px-5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+                >
+                  Back to Dispatch
+                </button>
+              )}
+              {canDeliveryMarkDelivered && (
+                <button
+                  onClick={() => {
+                    handleMarkDelivered(viewingOrder.id);
+                    setViewingOrder(null);
+                  }}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-semibold cursor-pointer shadow-xs transition-colors"
+                >
+                  Mark delivered
+                </button>
+              )}
             </>
           )}
         </div>
@@ -2908,14 +2942,14 @@ export function WholesaleOrdersPipelineView() {
                             >
                               ✓ Moved to dispatch
                             </button>
-                          ) : (
+                          ) : canInvoicePrintAndDispatch ? (
                             <button
                               onClick={() => handlePrintAndDispatch(o.id)}
                               className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
                             >
                               Print & Dispatch
                             </button>
-                          )}
+                          ) : null}
                         </td>
                       </tr>
                     ))
@@ -3014,14 +3048,14 @@ export function WholesaleOrdersPipelineView() {
                               >
                                 ✓ Moved to delivery
                               </button>
-                            ) : (
+                            ) : canDispatchMoveToDelivery ? (
                               <button
                                 onClick={() => handleMoveToDelivery(o.id)}
                                 className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-2.5 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
                               >
                                 Move to Delivery
                               </button>
-                            )}
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -3132,14 +3166,14 @@ export function WholesaleOrdersPipelineView() {
                               >
                                 ✓ Delivered
                               </button>
-                            ) : (
+                            ) : canDeliveryMarkDelivered ? (
                               <button
                                 onClick={() => setViewingOrder(o)}
                                 className="bg-[#132038] hover:bg-[#1c2e4f] text-white text-[11px] font-bold px-3 py-1 rounded-md shadow-2xs cursor-pointer whitespace-nowrap"
                               >
                                 Mark delivered
                               </button>
-                            )}
+                            ) : null}
                           </div>
                         </td>
                       </tr>

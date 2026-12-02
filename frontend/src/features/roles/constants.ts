@@ -40,11 +40,42 @@ export const PACKING_ACTION_CODES = {
   PRINT_DUPLICATE: "action:/orders?tab=packing:print_duplicate",
 } as const;
 
+export const INVOICE_ACTION_CODES = {
+  BACK_TO_PACKING: "action:/orders?tab=invoice:back_to_packing",
+  PRINT_AND_DISPATCH: "action:/orders?tab=invoice:print_and_dispatch",
+} as const;
+
+export const DISPATCH_ACTION_CODES = {
+  DUPLICATE_PRINT: "action:/orders?tab=dispatch:duplicate_print",
+  MOVE_TO_DELIVERY: "action:/orders?tab=dispatch:move_to_delivery",
+} as const;
+
+export const DELIVERY_ACTION_CODES = {
+  BACK_TO_DISPATCH: "action:/orders?tab=delivery:back_to_dispatch",
+  DUPLICATE_PRINT: "action:/orders?tab=delivery:duplicate_print",
+  MARK_DELIVERED: "action:/orders?tab=delivery:mark_delivered",
+  PAYMENT: "action:/orders?tab=delivery:payment",
+} as const;
+
 const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
   "/orders?tab=packing": [
     { code: PACKING_ACTION_CODES.MOVE_TO_INVOICE, title: "Move to Invoice" },
     { code: PACKING_ACTION_CODES.CANCEL_ORDER, title: "Cancel Order" },
     { code: PACKING_ACTION_CODES.PRINT_DUPLICATE, title: "Print / Duplicate" },
+  ],
+  "/orders?tab=invoice": [
+    { code: INVOICE_ACTION_CODES.BACK_TO_PACKING, title: "Back to Packing" },
+    { code: INVOICE_ACTION_CODES.PRINT_AND_DISPATCH, title: "Print & Dispatch" },
+  ],
+  "/orders?tab=dispatch": [
+    { code: DISPATCH_ACTION_CODES.DUPLICATE_PRINT, title: "Duplicate Print" },
+    { code: DISPATCH_ACTION_CODES.MOVE_TO_DELIVERY, title: "Move to Delivery" },
+  ],
+  "/orders?tab=delivery": [
+    { code: DELIVERY_ACTION_CODES.BACK_TO_DISPATCH, title: "Back to Dispatch" },
+    { code: DELIVERY_ACTION_CODES.DUPLICATE_PRINT, title: "Duplicate Print" },
+    { code: DELIVERY_ACTION_CODES.MARK_DELIVERED, title: "Mark Delivered" },
+    { code: DELIVERY_ACTION_CODES.PAYMENT, title: "Payment" },
   ],
 };
 
