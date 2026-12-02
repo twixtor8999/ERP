@@ -2423,10 +2423,11 @@ def list_admin_customers(
             continue
         company = c.company_name or disp_name
         addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
-        village = (addr.address_line1 if addr and addr.address_line1 else "Bijapur").strip()
+        village = (addr.city if addr and addr.city else "Bijapur").strip()
         if "http" in village or "maps" in village:
             village = "Bijapur"
-        route = (addr.city if addr and addr.city else "Bijapur").strip()
+        raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
+        route = raw_route if raw_route and raw_route.lower() != "main" else village
 
         res.append({
             "id": c.id,
@@ -2511,12 +2512,13 @@ def create_admin_customer(
     if "bijapur" in city_val.lower():
         city_val = "Bijapur"
 
+    route_val = (payload.address_line2 or payload.route or "Main").strip()
     addr = CustomerAddress(
         id=str(uuid.uuid4()),
         customer_id=cust.id,
         address_type="shipping",
         address_line1=payload.address_line1 or "Vijayapura",
-        address_line2=payload.address_line2 or "Main",
+        address_line2=route_val,
         city=city_val,
         state=payload.state or "Karnataka",
         postal_code=payload.postal_code or "586101",
@@ -2524,7 +2526,7 @@ def create_admin_customer(
         is_default=True,
         recipient_name=disp_name,
         phone=phone_clean,
-        landmark=payload.address_line2,
+        landmark=route_val,
     )
     db.add(addr)
     db.commit()

@@ -50958,27 +50958,32 @@ import { fetchCustomers as _fetchCustomers, createCustomer as _createCustomer } 
  */
 export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
   const apiData = await _fetchCustomers();
-  return apiData.map((c) => ({
-    id: c.id as unknown as number,
-    name: c.full_name,
-    nameKn: "",
-    shop: c.full_name,
-    ph: c.phone || "",
-    adh: "",
-    gstin: "",
-    lm: c.email || "",
-    state: "Karnataka",
-    district: "Vijayapura",
-    taluka: "Bijapur",
-    village: "Bijapur",
-    pincode: "586101",
-    route: "BIJAPUR",
-    beat: "Monday",
-    status: c.is_active ? "active" : "inactive",
-    lastBillDate: null,
-    lastBillDays: null,
-    createdAt: c.created_at ? c.created_at.slice(0, 10) : new Date().toISOString().slice(0, 10),
-  }));
+  return apiData.map((c) => {
+    const raw = c as any;
+    const villageVal = String(raw.village || "Bijapur").trim() || "Bijapur";
+    const routeVal = String(raw.route || villageVal || "BIJAPUR").trim() || "BIJAPUR";
+    return {
+      id: c.id as unknown as number,
+      name: c.full_name,
+      nameKn: "",
+      shop: c.full_name,
+      ph: c.phone || "",
+      adh: "",
+      gstin: "",
+      lm: c.email || "",
+      state: "Karnataka",
+      district: "Vijayapura",
+      taluka: "Bijapur",
+      village: villageVal,
+      pincode: "586101",
+      route: routeVal,
+      beat: "Monday",
+      status: c.is_active ? "active" : "inactive",
+      lastBillDate: null,
+      lastBillDays: null,
+      createdAt: c.created_at ? c.created_at.slice(0, 10) : new Date().toISOString().slice(0, 10),
+    };
+  });
 }
 
 export async function addCustomerToApi(payload: Partial<CustomerRecord>): Promise<CustomerRecord | null> {
