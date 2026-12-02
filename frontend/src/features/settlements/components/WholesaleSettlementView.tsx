@@ -283,7 +283,7 @@ export function WholesaleSettlementView() {
             createdBy: existing?.createdBy || bo.created_by || "Staff",
             orderDate: existing?.orderDate || bo.order_date || todayStr,
             orderTime: existing?.orderTime || "10:00 am",
-            vehicleNo: existing?.vehicleNo || bo.vehicle_no || "KA28AA6256",
+            vehicleNo: bo.vehicle_no || existing?.vehicleNo || "",
             total: typeof existing?.total === "number" ? existing.total : Number(bo.total_amount || 0),
             balance: 0,
             stage: targetStage,

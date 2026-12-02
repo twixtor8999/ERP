@@ -29,6 +29,7 @@ export interface CrmOrderItem {
 export interface CrmOrderRecord {
   id: string;
   orderNo: string;
+  vehicleNo?: string;
   customerName: string;
   customerPhone: string;
   shopName: string;
@@ -412,6 +413,7 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
             source: po.source === "APP" || po.source === "B2B" ? "APP" : "CRM",
             orderDate: po.orderDate,
             orderTime: po.orderTime,
+            vehicleNo: po.vehicleNo || (existing as any)?.vehicleNo || "",
             placedTimestamp: existing?.placedTimestamp || `${po.orderDate} ${po.orderTime}`,
             packedTimestamp: po.packedConfirmedAt,
             dispatchedTimestamp: po.dispatchedAt,
@@ -638,7 +640,7 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
               bo.order_placed && bo.order_placed !== "—"
                 ? bo.order_placed.split(" ").slice(1).join(" ") || "10:00 am"
                 : existing?.orderTime || "10:00 am",
-            vehicleNo: existing?.vehicleNo || "KA28AA6256",
+            vehicleNo: bo.vehicle_no || existing?.vehicleNo || "",
             total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
             balance:
               bo.payment_status === "PAID"

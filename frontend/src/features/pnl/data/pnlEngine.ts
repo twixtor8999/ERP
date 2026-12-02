@@ -112,6 +112,7 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
         };
       });
 
+      const realVehNo = (co as any).vehicleNo || '';
       merged.push({
         id: co.id || co.orderNo,
         no: co.orderNo,
@@ -121,8 +122,8 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
         date: normDate,
         dsp: normDate, // default dispatch/delivery to order date for live CRM orders
         st: co.status === 'cancelled' ? 'cancelled' : 'delivered',
-        veh: '1',
-        vehNo: 'KA28AA6256',
+        veh: realVehNo,
+        vehNo: realVehNo,
         items,
         by: co.staffName || (co as any).createdBy || 'Staff',
         route: co.route || 'Bijapur Route',
