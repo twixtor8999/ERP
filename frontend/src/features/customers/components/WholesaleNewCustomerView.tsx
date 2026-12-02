@@ -155,11 +155,14 @@ export function WholesaleNewCustomerView() {
     };
 
     try {
+      const parts = newCust.name.trim().split(/\s+/);
       const res = await apiClient.post("/api/v1/admin/customers", {
-        display_name: newCust.name,
+        first_name: parts[0] || newCust.name,
+        last_name: parts.slice(1).join(" ") || undefined,
         company_name: newCust.shop || newCust.name,
+        name_kannada: newCust.nameKn || undefined,
         phone: newCust.ph,
-        village: newCust.village,
+        city: newCust.village,
         route: newCust.route,
       });
       if (res.data?.id) newCust.id = res.data.id;

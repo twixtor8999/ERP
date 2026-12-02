@@ -50958,15 +50958,22 @@ import { fetchCustomers as _fetchCustomers, createCustomer as _createCustomer } 
  */
 export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
   const apiData = await _fetchCustomers();
+  const kannadaByPhone = new Map<string, string>();
+  for (const mc of INITIAL_CUSTOMERS) {
+    const ph = String(mc.ph || "").replace(/\D/g, "").slice(-10);
+    if (ph && mc.nameKn) kannadaByPhone.set(ph, mc.nameKn);
+  }
   return apiData.map((c) => {
     const raw = c as any;
     const villageVal = String(raw.village || "Bijapur").trim() || "Bijapur";
     const routeVal = String(raw.route || villageVal || "BIJAPUR").trim() || "BIJAPUR";
     const villageKeyVal = String(raw.village_key || "Nil").trim() || "Nil";
+    const phoneDigits = String(c.phone || "").replace(/\D/g, "").slice(-10);
+    const nameKnVal = String(raw.name_kannada || raw.name_kn || raw.nameKn || kannadaByPhone.get(phoneDigits) || "").trim();
     return {
       id: c.id as unknown as number,
       name: c.full_name,
-      nameKn: "",
+      nameKn: nameKnVal,
       shop: String(raw.shop_name || raw.company_name || c.full_name || "").trim(),
       ph: c.phone || "",
       adh: "",

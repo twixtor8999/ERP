@@ -2440,6 +2440,21 @@ def list_admin_customers(
         except Exception:
             pass
 
+    kname_by_phone: dict[str, str] = {}
+    kname_setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "customer_kannada_names",
+        )
+    )
+    if kname_setting and kname_setting.setting_value:
+        try:
+            raw_k = json.loads(kname_setting.setting_value)
+            if isinstance(raw_k, dict):
+                kname_by_phone = {str(k).strip(): str(v).strip() for k, v in raw_k.items() if str(v).strip()}
+        except Exception:
+            pass
+
     res = []
     for c in customers:
         full_name = f"{c.first_name} {c.last_name or ''}".strip()
@@ -2454,6 +2469,7 @@ def list_admin_customers(
         raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
         route = raw_route if raw_route and raw_route.lower() != "main" else village
         village_key = vkey_lookup.get((route.lower(), village.lower())) or vkey_by_village.get(village.lower()) or "Nil"
+        phone_key = (c.phone or "").strip().replace(" ", "")
 
         res.append({
             "id": c.id,
@@ -2461,6 +2477,7 @@ def list_admin_customers(
             "name": disp_name,
             "display_name": disp_name,
             "full_name": full_name,
+            "name_kannada": kname_by_phone.get(phone_key, ""),
             "company_name": company,
             "shop_name": company,
             "village": village,
@@ -2556,6 +2573,34 @@ def create_admin_customer(
         landmark=route_val,
     )
     db.add(addr)
+
+    kname_val = (payload.name_kannada or "").strip()
+    if kname_val:
+        kname_setting = db.scalar(
+            select(OrganizationSetting).where(
+                OrganizationSetting.organization_id == org_id,
+                OrganizationSetting.setting_key == "customer_kannada_names",
+            )
+        )
+        kmap: dict[str, str] = {}
+        if kname_setting and kname_setting.setting_value:
+            try:
+                parsed_k = json.loads(kname_setting.setting_value)
+                if isinstance(parsed_k, dict):
+                    kmap = parsed_k
+            except Exception:
+                pass
+        kmap[phone_clean] = kname_val
+        if kname_setting:
+            kname_setting.setting_value = json.dumps(kmap, ensure_ascii=False)
+        else:
+            db.add(OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                setting_key="customer_kannada_names",
+                setting_value=json.dumps(kmap, ensure_ascii=False),
+            ))
+
     db.commit()
 
     return {
