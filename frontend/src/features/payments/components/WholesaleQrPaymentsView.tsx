@@ -39,7 +39,7 @@ export function WholesaleQrPaymentsView() {
   const [toDate, setToDate] = useState(todayIso);
   const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
-  const [filterType, setFilterType] = useState<"all" | "qr">("all");
+  const [filterType, setFilterType] = useState<"all" | "qr" | "cash">("all");
   const [pageSearch, setPageSearch] = useState("");
 
   // Invoice QR customer amount change toggle
@@ -147,6 +147,7 @@ export function WholesaleQrPaymentsView() {
     return allPayments.filter((r) => {
       if (!isDateInRange(r.date, appliedFromDate, appliedToDate)) return false;
       if (filterType === "qr" && r.qrReceived <= 0) return false;
+      if (filterType === "cash" && r.cash <= 0) return false;
       if (!pageSearch.trim()) return true;
       const q = pageSearch.toLowerCase();
       return (
@@ -210,7 +211,7 @@ export function WholesaleQrPaymentsView() {
     setAppliedFromDate(fromDate);
     setAppliedToDate(toDate);
     toast.info("Filter Applied", {
-      description: `Showing ${filterType === "all" ? "all payments" : "QR payments only"} from ${fromDate} to ${toDate}`,
+      description: `Showing ${filterType === "all" ? "all payments" : filterType === "qr" ? "QR payments only" : "Cash payments only"} from ${fromDate} to ${toDate}`,
     });
   };
 
@@ -304,6 +305,7 @@ export function WholesaleQrPaymentsView() {
             >
               <option value="all">All payments</option>
               <option value="qr">QR payments only</option>
+              <option value="cash">Cash payments only</option>
             </select>
           </div>
 
