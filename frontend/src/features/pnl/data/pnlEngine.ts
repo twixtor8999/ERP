@@ -730,6 +730,19 @@ export function computeVehicleWiseProfit(
   const liveTrips = live?.trips || [];
   const liveExpenses = live?.expenses && live.expenses.length > 0 ? live.expenses : getStoredExpenses();
 
+  // Map each order ID / orderNo to its trip's vehicle so an order is never double-counted across two vehicles
+  const tripOrderToVeh = new Map<string, string>();
+  for (const t of liveTrips) {
+    if (!inRange(t.date)) continue;
+    const tVeh = normVeh(t.vehNo);
+    if (!tVeh) continue;
+    for (const o of t.orders || []) {
+      if (o.id) tripOrderToVeh.set(String(o.id), tVeh);
+      if (o.no) tripOrderToVeh.set(String(o.no).trim().toUpperCase(), tVeh);
+    }
+  }
+  const countedOrderKeys = new Set<string>();
+
   for (const v of vehiclesSource) {
     const vNoNorm = normVeh(v.no);
     // Trips in range: combine live API trips (matched by vehicle number) and legacy PNL_TRIPS
@@ -766,18 +779,26 @@ export function computeVehicleWiseProfit(
       }
     }
 
-    // Delivered orders for this vehicle in range
-    const vOrders = allOrders.filter(
-      (o) =>
-        (tripOrderIds.has(String(o.id)) ||
-          tripOrderNos.has(String(o.no || '').trim().toUpperCase()) ||
+    // Delivered orders for this vehicle in range (each order counted once: trip vehicle takes priority)
+    const vOrders = allOrders.filter((o) => {
+      if (!isOrderDelivered(o) || !inRange(getDeliveryDay(o))) return false;
+      const oIdKey = String(o.id);
+      const oNoKey = String(o.no || '').trim().toUpperCase();
+      const assignedTripVeh = tripOrderToVeh.get(oIdKey) || tripOrderToVeh.get(oNoKey);
+      const matchesVehicle = assignedTripVeh
+        ? assignedTripVeh === vNoNorm
+        : tripOrderIds.has(oIdKey) ||
+          tripOrderNos.has(oNoKey) ||
           normVeh(o.veh) === vNoNorm ||
           String(o.veh) === String(v.id) ||
           normVeh(o.vehNo) === vNoNorm ||
-          normVeh((o as any).vehicleNo) === vNoNorm) &&
-        isOrderDelivered(o) &&
-        inRange(getDeliveryDay(o))
-    );
+          normVeh((o as any).vehicleNo) === vNoNorm;
+      if (!matchesVehicle) return false;
+      const dedupKey = oNoKey || oIdKey;
+      if (countedOrderKeys.has(dedupKey)) return false;
+      countedOrderKeys.add(dedupKey);
+      return true;
+    });
 
     let sales = 0;
     let cost = 0;
