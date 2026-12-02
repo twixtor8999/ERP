@@ -43,7 +43,7 @@ function renderFormattedText(text: string): React.ReactNode {
 
 function RobotAvatar() {
   return (
-    <svg viewBox="0 0 64 64" className="w-8 h-8" fill="none" aria-hidden="true">
+    <svg viewBox="0 0 64 64" className="w-11 h-11 sm:w-14 sm:h-14" fill="none" aria-hidden="true">
       {/* Antenna */}
       <line x1="32" y1="6" x2="32" y2="14" stroke="#A5F3FC" strokeWidth="3" strokeLinecap="round" />
       <circle cx="32" cy="5" r="3.5" fill="#22D3EE" />
@@ -141,10 +141,10 @@ export const FloatingAiAssistant: React.FC = () => {
           className="group flex items-center gap-2 focus:outline-none cursor-pointer"
           aria-label="Open PK AI Assistant"
         >
-          <span className="px-2.5 py-1 rounded-full bg-white border border-indigo-200 shadow-md text-xs font-black text-indigo-700 animate-bounce">
+          <span className="px-3.5 py-1.5 rounded-full bg-white border border-indigo-300 shadow-lg text-sm font-black text-indigo-700 animate-bounce">
             Hi!
           </span>
-          <div className="w-13 h-13 rounded-full bg-gradient-to-br from-[#0f2d59] to-indigo-600 shadow-lg hover:shadow-xl border-2 border-cyan-300/70 flex items-center justify-center transition-transform group-hover:scale-105">
+          <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-[#0f2d59] to-indigo-600 shadow-2xl hover:shadow-xl border-2 border-cyan-300/80 flex items-center justify-center transition-transform group-hover:scale-105">
             <RobotAvatar />
           </div>
         </button>
