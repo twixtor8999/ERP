@@ -894,6 +894,17 @@ def delete_admin_product(
     product.is_active = False
     for v in product.variants:
         v.is_active = False
+    _log_deleted_record(
+        db=db,
+        org_id=current_user.organization_id,
+        original_id=product.id,
+        entity_type="sku",
+        title=product.name,
+        identifier=product.sku_code or product.id[:8],
+        details=f"SKU {product.sku_code or '-'} deactivated",
+        amount=0.0,
+        deleted_by=current_user.email or current_user.phone or "Admin",
+    )
     db.commit()
 
     return {
@@ -2226,6 +2237,44 @@ def _ensure_deleted_records_table(db: Session) -> None:
     _DELETED_RECORDS_TABLE_READY = True
 
 
+def _log_deleted_record(
+    db: Session,
+    org_id: str,
+    original_id: str,
+    entity_type: str,
+    title: str,
+    identifier: str,
+    details: str,
+    amount: float,
+    deleted_by: str,
+    reason: str | None = None,
+) -> None:
+    _ensure_deleted_records_table(db)
+    ist_now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %I:%M %p")
+    db.execute(
+        text(
+            """
+            INSERT INTO deleted_records_vault
+            (id, organization_id, original_id, entity_type, title, identifier, details, amount, deleted_at, deleted_by, reason, status)
+            VALUES (:id, :org_id, :original_id, :entity_type, :title, :identifier, :details, :amount, :deleted_at, :deleted_by, :reason, 'deleted')
+            """
+        ),
+        {
+            "id": str(uuid.uuid4()),
+            "org_id": org_id,
+            "original_id": str(original_id),
+            "entity_type": entity_type,
+            "title": (title or "Record")[:255],
+            "identifier": (identifier or "-")[:120],
+            "details": details or "",
+            "amount": float(amount or 0),
+            "deleted_at": ist_now,
+            "deleted_by": (deleted_by or "Admin")[:150],
+            "reason": reason,
+        },
+    )
+
+
 @router.get("/deleted-records", dependencies=[Depends(require_admin_user)])
 def list_deleted_records(
     current_user: AuthContext = Depends(get_current_user),
@@ -2296,6 +2345,14 @@ def restore_deleted_record(
         emp = db.scalar(select(Employee).where(Employee.id == original_id, Employee.organization_id == org_id))
         if emp:
             emp.is_active = True
+    elif entity_type == "order":
+        ord_obj = db.scalar(select(Order).where(Order.id == original_id, Order.organization_id == org_id))
+        if ord_obj:
+            ord_obj.status = "PLACED"
+    elif entity_type in ("trip", "vehicle"):
+        veh = db.scalar(select(Vehicle).where(Vehicle.id == original_id, Vehicle.organization_id == org_id))
+        if veh:
+            veh.is_active = True
 
     ist_now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %I:%M %p")
     restored_by = current_user.email or current_user.phone or "Admin"
@@ -2633,6 +2690,17 @@ def delete_admin_customer(
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
     c.is_active = False
+    _log_deleted_record(
+        db=db,
+        org_id=current_user.organization_id,
+        original_id=c.id,
+        entity_type="customer",
+        title=c.display_name or c.company_name or c.first_name or "Customer",
+        identifier=c.phone or c.customer_code or c.id[:8],
+        details=f"Shop: {c.company_name or '-'} · Phone: {c.phone or '-'}",
+        amount=float(c.current_balance or 0),
+        deleted_by=current_user.email or current_user.phone or "Admin",
+    )
     db.commit()
     return {"id": c.id, "message": "Customer deleted"}
 
@@ -3876,6 +3944,17 @@ def delete_admin_vehicle(
     if not v:
         raise HTTPException(status_code=404, detail="Vehicle not found")
     v.is_active = False
+    _log_deleted_record(
+        db=db,
+        org_id=current_user.organization_id,
+        original_id=v.id,
+        entity_type="trip",
+        title=f"Vehicle {v.vehicle_number}",
+        identifier=v.vehicle_number,
+        details=f"Driver: {v.driver_name or '-'}",
+        amount=0.0,
+        deleted_by=current_user.email or current_user.phone or "Admin",
+    )
     db.commit()
     return {"message": "Vehicle deleted", "id": v.id}
 
@@ -7694,6 +7773,18 @@ def update_crm_order_stage(
                 order=order,
                 reason=cancel_reason,
                 actor_id=current_user.user_id,
+            )
+            _log_deleted_record(
+                db=db,
+                org_id=org_id,
+                original_id=order.id,
+                entity_type="order",
+                title=f"Order {order.order_number}",
+                identifier=order.order_number,
+                details=f"Cancelled: {cancel_reason}",
+                amount=float(order.total_amount or 0),
+                deleted_by=current_user.email or current_user.phone or "Admin",
+                reason=cancel_reason,
             )
         
         db.commit()
