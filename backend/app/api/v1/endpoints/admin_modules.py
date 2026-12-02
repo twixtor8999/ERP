@@ -4,6 +4,7 @@ import base64
 import csv
 import io
 import json
+import os
 import re
 import time
 import urllib.parse
@@ -10109,6 +10110,22 @@ def migrate_inline_media_to_r2(
                 if url:
                     o.delivery_notes = _upsert_delivery_note_tag(o.delivery_notes, "SLIP", url.replace("]", ""))
                     migrated += 1
+            except Exception:
+                pass
+
+    for pt in db.scalars(
+        select(PaymentTransaction).where(PaymentTransaction.organization_id == org_id)
+    ).all():
+        if pt.notes and str(pt.notes).strip().startswith("{"):
+            try:
+                p_meta = json.loads(pt.notes)
+                img_val = p_meta.get("img") if isinstance(p_meta, dict) else None
+                if isinstance(img_val, str) and img_val.startswith("data:image/"):
+                    url = _upload_data_url(img_val, f"slips/{org_id}/pt-{pt.id}")
+                    if url:
+                        p_meta["img"] = url
+                        pt.notes = json.dumps(p_meta)
+                        migrated += 1
             except Exception:
                 pass
 

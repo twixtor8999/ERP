@@ -108,7 +108,8 @@ export const PhotoStoragePage: React.FC = () => {
       toast.success(res.data?.message || `Migrated ${res.data?.migrated || 0} media item(s) to Cloudflare R2`);
       await loadLivePhotos();
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || 'Failed to migrate inline media to Cloudflare R2');
+      const status = err?.response?.status ? ` (HTTP ${err.response.status})` : '';
+      toast.error(err?.response?.data?.detail || `${err?.message || 'Failed to migrate inline media to Cloudflare R2'}${status}`);
     } finally {
       setIsMigrating(false);
     }
