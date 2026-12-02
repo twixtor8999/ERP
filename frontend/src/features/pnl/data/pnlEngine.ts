@@ -599,9 +599,9 @@ export function computeCrmWiseProfit(
     return (!fromDate || nd >= fromDate) && (!toDate || nd <= toDate);
   };
 
-  // All billed orders in range
+  // Delivered orders in range (matching Summary, Order Wise, Vehicle Wise, and Item Wise P&L)
   const billedOrders = allOrders.filter(
-    (o) => inRange(o.date) || inRange(getDeliveryDay(o))
+    (o) => isOrderDelivered(o) && inRange(getDeliveryDay(o))
   );
 
   const crmOrdersMap: Record<string, PnlOrder[]> = {};
