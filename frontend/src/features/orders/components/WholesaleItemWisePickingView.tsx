@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Download, Printer, Search, CheckCircle2, AlertTriangle, Truck, Filter } from 'lucide-react';
 import { PipelineOrder } from './WholesaleOrdersPipelineView';
 import { PNL_SKUS } from '@/features/pnl/data/mockPnlData';
+import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
 
 interface Props {
@@ -136,25 +137,27 @@ export const WholesaleItemWisePickingView: React.FC<Props> = ({ orders }) => {
     const headers = ['Sl No', 'Item Name', 'Category', 'Orders Count', 'Total Qty Needed', 'Available Stock', 'Status', 'Shortage', 'Estimated Value', 'Routes'];
     const rows = filteredItems.map((it, idx) => [
       idx + 1,
-      `"${it.name}"`,
-      `"${it.category}"`,
+      it.name,
+      it.category,
       it.ordersCount,
       it.totalQtyNeeded,
       it.availableStock,
       it.isShortage ? 'Shortage' : 'Ready',
       it.shortageQty,
       it.estimatedAmount,
-      `"${it.routes.join(', ')}"`,
+      it.routes.join(', '),
     ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Warehouse_Picking_Sheet_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success('Warehouse picking sheet exported to CSV');
+    const totalQty = filteredItems.reduce((s, it) => s + (Number(it.totalQtyNeeded) || 0), 0);
+    const totalVal = filteredItems.reduce((s, it) => s + (Number(it.estimatedAmount) || 0), 0);
+    const dateStr = new Date().toISOString().split('T')[0];
+    downloadExcelXlsx(
+      `Warehouse_Picking_Sheet_${dateStr}.xlsx`,
+      'Item Wise Picking',
+      headers,
+      rows,
+      ['Total', `${rows.length} items`, '', '', totalQty, '', '', '', totalVal, '']
+    );
+    toast.success(`Warehouse picking sheet exported (.xlsx · ${rows.length} items)`);
   };
 
   const handlePrintPickingSheet = () => {
