@@ -1,6 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import { WholesaleSkuListView } from "../components/WholesaleSkuListView";
 import { WholesaleCreateNewSkuView } from "../components/WholesaleCreateNewSkuView";
+import { WholesaleBulkAddSkuView } from "../components/WholesaleBulkAddSkuView";
 import { WholesaleAgingStocksView } from "../components/WholesaleAgingStocksView";
 import { WholesaleSkuWiseMarginView } from "../components/WholesaleSkuWiseMarginView";
 import { WholesaleCategoryWiseSalesView } from "../components/WholesaleCategoryWiseSalesView";
@@ -19,6 +20,10 @@ export function ProductsCatalogPage() {
     case "new":
     case "sknew":
       return <WholesaleCreateNewSkuView />;
+
+    case "bulk-add":
+    case "bulk":
+      return <WholesaleBulkAddSkuView />;
 
     case "aging":
     case "age":

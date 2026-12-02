@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
-import { BulkAddSkuModal } from "./BulkAddSkuModal";
 import {
   getStoredSkuProducts,
   saveStoredSkuProducts,
@@ -13,7 +12,6 @@ import {
 export function WholesaleSkuListView() {
   const navigate = useNavigate();
   const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
-  const [bulkModalOpen, setBulkModalOpen] = useState(false);
 
   const loadProductsFromApi = useCallback(() => {
     let cancelled = false;
@@ -442,7 +440,7 @@ export function WholesaleSkuListView() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setBulkModalOpen(true)}
+            onClick={() => navigate("/products?tab=bulk-add")}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 text-[#0f2d59] border border-[#0f2d59]/30 text-xs font-semibold rounded-lg shadow-xs transition cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
@@ -457,12 +455,6 @@ export function WholesaleSkuListView() {
           </button>
         </div>
       </div>
-
-      <BulkAddSkuModal
-        open={bulkModalOpen}
-        onClose={() => setBulkModalOpen(false)}
-        onImported={loadProductsFromApi}
-      />
 
       {/* Main Table with 7-8 visible rows internal scroll */}
       <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">

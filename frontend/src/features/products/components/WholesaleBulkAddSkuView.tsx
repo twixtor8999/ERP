@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Download, Loader2, Plus, Trash2, Upload, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { ArrowLeft, Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 
@@ -23,21 +24,16 @@ const emptyRow = (): BulkSkuDraftRow => ({
   stock: "0",
 });
 
-interface BulkAddSkuModalProps {
-  open: boolean;
-  onClose: () => void;
-  onImported: () => void;
-}
-
-export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalProps) {
+export function WholesaleBulkAddSkuView() {
+  const navigate = useNavigate();
   const [rows, setRows] = useState<BulkSkuDraftRow[]>(() => [
+    emptyRow(),
+    emptyRow(),
     emptyRow(),
     emptyRow(),
     emptyRow(),
   ]);
   const [saving, setSaving] = useState(false);
-
-  if (!open) return null;
 
   const updateCell = (idx: number, field: keyof BulkSkuDraftRow, value: string) => {
     setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
@@ -136,9 +132,7 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
         res.data?.message ||
           `Imported ${res.data?.created ?? validRows.length} SKUs`
       );
-      setRows([emptyRow(), emptyRow(), emptyRow()]);
-      onImported();
-      onClose();
+      navigate("/products?tab=list");
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to bulk add SKUs");
     } finally {
@@ -147,51 +141,44 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 py-3.5 bg-[#0f2d59] text-white flex items-center justify-between">
+    <div className="space-y-4 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate("/products?tab=list")}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#132038] hover:bg-[#1c2e4f] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
           <div>
-            <h3 className="font-bold text-sm">Bulk Add SKUs</h3>
-            <p className="text-[11px] text-slate-300">
+            <h1 className="text-xl font-bold text-slate-900">Bulk Add SKUs</h1>
+            <p className="text-xs text-slate-500">
               Add multiple SKUs in the table below or upload a CSV file
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
-              <Upload className="w-3.5 h-3.5 text-blue-600" />
-              Upload CSV
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                className="hidden"
-                onChange={handleCsvUpload}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={handleDownloadSample}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-600" />
-              Sample CSV
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
+            <Upload className="w-3.5 h-3.5 text-blue-600" />
+            Upload CSV
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={handleCsvUpload}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={handleDownloadSample}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-600" />
+            Sample CSV
+          </button>
           <button
             type="button"
             onClick={() => setRows((prev) => [...prev, emptyRow()])}
@@ -201,47 +188,49 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
             Add Row
           </button>
         </div>
+      </div>
 
-        <div className="flex-1 overflow-auto p-4">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
-              <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
-                <th className="py-2 px-2 w-8 text-center">#</th>
-                <th className="py-2 px-2 min-w-[200px]">SKU Name *</th>
-                <th className="py-2 px-2 min-w-[130px]">Category</th>
-                <th className="py-2 px-2 w-24">GRN Price</th>
-                <th className="py-2 px-2 w-28">Selling Price *</th>
-                <th className="py-2 px-2 w-24">HSN</th>
-                <th className="py-2 px-2 w-20">GST %</th>
-                <th className="py-2 px-2 w-20">Stock</th>
-                <th className="py-2 px-2 w-10"></th>
+              <tr className="bg-[#1e40af] text-white font-bold">
+                <th className="py-2.5 px-3 w-10 text-center">#</th>
+                <th className="py-2.5 px-2 min-w-[220px]">SKU Name *</th>
+                <th className="py-2.5 px-2 min-w-[150px]">Category</th>
+                <th className="py-2.5 px-2 w-28">GRN Price</th>
+                <th className="py-2.5 px-2 w-28">Selling Price *</th>
+                <th className="py-2.5 px-2 w-28">HSN</th>
+                <th className="py-2.5 px-2 w-20">GST %</th>
+                <th className="py-2.5 px-2 w-24">Stock</th>
+                <th className="py-2.5 px-2 w-10"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((r, idx) => (
-                <tr key={idx}>
-                  <td className="py-1.5 px-2 text-center text-slate-400 font-mono">
+                <tr key={idx} className="hover:bg-slate-50/60">
+                  <td className="py-2 px-3 text-center text-slate-400 font-mono">
                     {idx + 1}
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="text"
                       value={r.name}
                       onChange={(e) => updateCell(idx, "name", e.target.value)}
                       placeholder="e.g. Sunpure Oil 1L"
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="text"
                       value={r.category}
                       onChange={(e) => updateCell(idx, "category", e.target.value)}
                       placeholder="General"
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="number"
                       min={0}
@@ -249,10 +238,10 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
                       value={r.cost_price}
                       onChange={(e) => updateCell(idx, "cost_price", e.target.value)}
                       placeholder="0"
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="number"
                       min={0}
@@ -260,37 +249,37 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
                       value={r.selling_price}
                       onChange={(e) => updateCell(idx, "selling_price", e.target.value)}
                       placeholder="0"
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="text"
                       value={r.hsn}
                       onChange={(e) => updateCell(idx, "hsn", e.target.value)}
                       placeholder="HSN"
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="number"
                       min={0}
                       value={r.gst}
                       onChange={(e) => updateCell(idx, "gst", e.target.value)}
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1">
+                  <td className="py-2 px-1.5">
                     <input
                       type="number"
                       min={0}
                       value={r.stock}
                       onChange={(e) => updateCell(idx, "stock", e.target.value)}
-                      className="w-full px-2 py-1 border border-slate-300 rounded text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded-md text-xs font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                     />
                   </td>
-                  <td className="py-1.5 px-1 text-center">
+                  <td className="py-2 px-1.5 text-center">
                     <button
                       type="button"
                       onClick={() => removeRow(idx)}
@@ -306,11 +295,11 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
           </table>
         </div>
 
-        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200 cursor-pointer"
+            onClick={() => navigate("/products?tab=list")}
+            className="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200 cursor-pointer"
           >
             Cancel
           </button>
@@ -318,7 +307,7 @@ export function BulkAddSkuModal({ open, onClose, onImported }: BulkAddSkuModalPr
             type="button"
             disabled={saving}
             onClick={handleSaveAll}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#0f2d59] hover:bg-slate-900 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#0f2d59] hover:bg-slate-900 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
           >
             {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {saving ? "Saving..." : "Save All SKUs"}
