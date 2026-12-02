@@ -21,8 +21,10 @@ export interface ApiCustomer {
 }
 
 export async function fetchCustomers(): Promise<ApiCustomer[]> {
-  const res = await apiClient.get<ApiCustomer[]>("/api/v1/admin/customers?limit=5000");
-  return Array.isArray(res.data) ? res.data : [];
+  return retryIdempotentGet(async () => {
+    const res = await apiClient.get<ApiCustomer[]>("/api/v1/admin/customers?limit=5000");
+    return Array.isArray(res.data) ? res.data : [];
+  });
 }
 
 export async function createCustomer(payload: {

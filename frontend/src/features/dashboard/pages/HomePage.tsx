@@ -1,17 +1,16 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, CheckSquare, Users, Package, ShoppingBag, MapPin } from "lucide-react";
+import { Search, Users, Package, ShoppingBag, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
-import { toast } from "sonner";
-import { apiClient } from "@/lib/api/client";
+import { fetchRealtimeInventory, fetchCrmOrders } from "@/lib/api/apiService";
+import { loadCustomersFromApi } from "@/features/customers/data/mockCustomers";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 
 export function HomePage() {
   const navigate = useNavigate();
   const [pageSearch, setPageSearch] = useState("");
-  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
 
   const cfg = getInvoiceTemplateConfig();
   const [summary, setSummary] = useState({
@@ -27,37 +26,28 @@ export function HomePage() {
     let cancelled = false;
     (async () => {
       try {
-        const [custRes, prodRes, ordRes] = await Promise.allSettled([
-          apiClient.get("/api/v1/admin/customers"),
-          apiClient.get("/api/v1/admin/products"),
-          apiClient.get("/api/v1/admin/crm/orders"),
+        const [custRes, invRes, ordRes] = await Promise.allSettled([
+          loadCustomersFromApi(),
+          fetchRealtimeInventory(),
+          fetchCrmOrders(),
         ]);
 
-        const toList = (res: PromiseSettledResult<any>): any[] => {
-          if (res.status !== "fulfilled") return [];
-          const d = res.value?.data;
-          if (Array.isArray(d)) return d;
-          if (Array.isArray(d?.items)) return d.items;
-          if (Array.isArray(d?.data)) return d.data;
-          return [];
-        };
-
-        const customers = toList(custRes);
-        const products = toList(prodRes);
-        const orders = toList(ordRes);
+        const customers = custRes.status === "fulfilled" && Array.isArray(custRes.value) ? custRes.value : [];
+        const inventory = invRes.status === "fulfilled" && Array.isArray(invRes.value) ? invRes.value : [];
+        const orders = ordRes.status === "fulfilled" && Array.isArray(ordRes.value) ? ordRes.value : [];
 
         const routeSet = new Set(
           customers
-            .map((c: any) => String(c.route || c.beat_route || c.city || "").trim())
+            .map((c) => String(c.route || c.village || "").trim())
             .filter(Boolean)
         );
-        const stockVal = products.reduce(
-          (sum: number, p: any) =>
-            sum + Number(p.stock ?? p.quantity_on_hand ?? 0) * Number(p.cost ?? p.cost_price ?? 0),
+        const stockVal = inventory.reduce(
+          (sum, item) =>
+            sum + Number(item.stockValue ?? Number(item.closing || 0) * Number(item.cost || 0)),
           0
         );
         const activeOrders = orders.filter(
-          (o: any) => String(o.status || o.st || "").toLowerCase() !== "cancelled"
+          (o) => String(o.status || "").toLowerCase() !== "cancelled"
         ).length;
 
         if (!cancelled) {
@@ -65,7 +55,7 @@ export function HomePage() {
             ...prev,
             customersCount: customers.length,
             routesCount: routeSet.size,
-            skusCount: products.length,
+            skusCount: inventory.length,
             ordersCount: activeOrders,
             stockValue: Math.round(stockVal),
           }));
@@ -119,16 +109,6 @@ export function HomePage() {
         it.value.toLowerCase().includes(q)
     );
   }, [summary, pageSearch]);
-
-  const handleCheckUpdate = () => {
-    setIsCheckingUpdate(true);
-    setTimeout(() => {
-      setIsCheckingUpdate(false);
-      toast.success("System Up to Date", {
-        description: `${summary.companyName} · AI Smart Bazar v5.08 (${summary.customersCount.toLocaleString("en-IN")} customers, ${summary.skusCount} SKUs synced).`,
-      });
-    }, 500);
-  };
 
   return (
     <div className="space-y-4 max-w-4xl pb-12">
@@ -195,26 +175,6 @@ export function HomePage() {
           );
         })}
       </div>
-
-      {/* Card 2: App version */}
-      <Card className="max-w-[620px] border border-slate-200/90 shadow-2xs bg-white rounded-2xl overflow-hidden">
-        <CardContent className="p-4 sm:p-5 flex items-center gap-3 flex-wrap">
-          <span className="text-xs sm:text-sm text-slate-700 font-medium">
-            App version <b className="font-bold text-slate-900">v5.08</b>
-          </span>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCheckUpdate}
-            disabled={isCheckingUpdate}
-            className="border-blue-200 bg-blue-50/50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 h-8 px-2.5"
-          >
-            <CheckSquare className="w-3.5 h-3.5 text-blue-600" />
-            <span>Check for update</span>
-          </Button>
-        </CardContent>
-      </Card>
     </div>
   );
 }
