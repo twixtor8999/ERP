@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Search, X, History } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString } from "@/lib/utilities/istTime";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import {
   fetchRealtimeInventory,
   fetchStockMovements,
@@ -14,6 +17,8 @@ import {
 
 export function WholesaleStockMovementView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canMovementExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.MOVEMENT_EXPORT);
   const todayIso = getIstDateString();
   const defaultFromDate = useMemo(() => {
     const d = new Date(`${todayIso}T00:00:00+05:30`);
@@ -312,13 +317,15 @@ export function WholesaleStockMovementView() {
           </div>
         </div>
 
-        <button
-          onClick={handleExport}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Export
-        </button>
+        {canMovementExport && (
+          <button
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+        )}
       </div>
 
       <h1 className="text-xl sm:text-2xl font-bold text-[#0f2d59]">Stock Movement</h1>

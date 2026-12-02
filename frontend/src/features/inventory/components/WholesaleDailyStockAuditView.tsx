@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, CheckCircle2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredAuditDraft,
   saveStoredAuditDraft,
@@ -18,6 +20,7 @@ import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiServic
 export function WholesaleDailyStockAuditView() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const canAuditSubmit = hasActionPermission(user, INVENTORY_ACTION_CODES.AUDIT_SUBMIT);
   const auditorName = user?.fullName || "Auditor / Staff";
   const auditorRole = user?.role ? user.role.replace(/_/g, " ") : "Owner";
   const todayIso = getIstDateString();
@@ -281,12 +284,14 @@ export function WholesaleDailyStockAuditView() {
             Clear
           </button>
 
-          <button
-            onClick={handleSubmit}
-            className="px-6 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold shadow-sm transition"
-          >
-            Submit
-          </button>
+          {canAuditSubmit && (
+            <button
+              onClick={handleSubmit}
+              className="px-6 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold shadow-sm transition"
+            >
+              Submit
+            </button>
+          )}
         </div>
       </div>
     </div>

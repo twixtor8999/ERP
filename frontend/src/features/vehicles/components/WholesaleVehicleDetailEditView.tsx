@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Camera, Pencil, Trash2, X } from 'lucide-react';
 import { VehicleRecord } from '../data/mockVehicles';
+import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { VEHICLE_ACTION_CODES } from '@/features/roles/constants';
 import { toast } from 'sonner';
 
 interface Props {
@@ -36,6 +39,8 @@ export const WholesaleVehicleDetailEditView: React.FC<Props> = ({
   onSave,
   onDelete,
 }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canEditVehicle = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.EDIT_VEHICLE);
   const [formData, setFormData] = useState<VehicleRecord>({ ...vehicle });
   const [customBrandMode, setCustomBrandMode] = useState(
     Boolean(vehicle.brand && !DEFAULT_BRANDS.includes(vehicle.brand))
@@ -79,14 +84,16 @@ export const WholesaleVehicleDetailEditView: React.FC<Props> = ({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onDelete(vehicle.id, vehicle.no)}
-              className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold rounded-lg flex items-center gap-1 transition cursor-pointer"
-              title="Delete vehicle"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Delete
-            </button>
+            {canEditVehicle && (
+              <button
+                type="button"
+                onClick={() => onDelete(vehicle.id, vehicle.no)}
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold rounded-lg flex items-center gap-1 transition cursor-pointer"
+                title="Delete vehicle"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
+            )}
             <button
               type="button"
               onClick={onBack}
@@ -342,12 +349,14 @@ export const WholesaleVehicleDetailEditView: React.FC<Props> = ({
             >
               Close
             </button>
-            <button
-              type="submit"
-              className="px-6 py-2 bg-[#132038] hover:bg-slate-900 text-white text-xs font-bold rounded-full transition shadow-sm cursor-pointer active:scale-95"
-            >
-              Save
-            </button>
+            {canEditVehicle && (
+              <button
+                type="submit"
+                className="px-6 py-2 bg-[#132038] hover:bg-slate-900 text-white text-xs font-bold rounded-full transition shadow-sm cursor-pointer active:scale-95"
+              >
+                Save
+              </button>
+            )}
           </div>
         </form>
       </div>

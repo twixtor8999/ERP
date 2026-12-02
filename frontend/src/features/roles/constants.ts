@@ -57,6 +57,28 @@ export const DELIVERY_ACTION_CODES = {
   PAYMENT: "action:/orders?tab=delivery:payment",
 } as const;
 
+export const VEHICLE_ACTION_CODES = {
+  ADD_VEHICLE: "action:/vehicles?tab=new:add_vehicle",
+  EDIT_VEHICLE: "action:/vehicles?tab=list:edit_vehicle",
+  TRIPS_EDIT: "action:/vehicles?tab=trips:edit_trip",
+  TRIPS_PRINT: "action:/vehicles?tab=trips:print_trip_sheet",
+  TRIPS_EXPORT: "action:/vehicles?tab=trips:export",
+  CREATE_TRIP: "action:/vehicles?tab=create-trip:create_trip",
+  SAVE_DIESEL_RATE: "action:/vehicles?tab=diesel:save_diesel_rate",
+} as const;
+
+export const INVENTORY_ACTION_CODES = {
+  MOVEMENT_EXPORT: "action:/inventory?tab=movement:export",
+  REALTIME_SAVE_ADJUSTMENT: "action:/inventory?tab=realtime:save_adjustment",
+  REALTIME_EXPORT: "action:/inventory?tab=realtime:export",
+  AUDIT_SUBMIT: "action:/inventory?tab=audit:submit_audit",
+  AUDIT_REPORT_EXPORT: "action:/inventory?tab=report:export_excel",
+  PHYSICAL_APPROVE: "action:/inventory?tab=physical:approve_audit",
+  LIVESALES_EXPORT: "action:/inventory?tab=livesales:export",
+  SUPER_AUDIT_APPROVE: "action:/super-stock-audit:approve_closing_stock",
+  SUPER_AUDIT_EXPORT: "action:/super-stock-audit:export",
+} as const;
+
 const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
   "/orders?tab=packing": [
     { code: PACKING_ACTION_CODES.MOVE_TO_INVOICE, title: "Move to Invoice" },
@@ -76,6 +98,46 @@ const CHILD_ACTIONS_BY_HREF: Record<string, AssignableScreenAction[]> = {
     { code: DELIVERY_ACTION_CODES.DUPLICATE_PRINT, title: "Duplicate Print" },
     { code: DELIVERY_ACTION_CODES.MARK_DELIVERED, title: "Mark Delivered" },
     { code: DELIVERY_ACTION_CODES.PAYMENT, title: "Payment" },
+  ],
+  "/vehicles?tab=new": [
+    { code: VEHICLE_ACTION_CODES.ADD_VEHICLE, title: "Add Vehicle" },
+  ],
+  "/vehicles?tab=list": [
+    { code: VEHICLE_ACTION_CODES.EDIT_VEHICLE, title: "Edit Vehicle" },
+  ],
+  "/vehicles?tab=trips": [
+    { code: VEHICLE_ACTION_CODES.TRIPS_EDIT, title: "Edit Trip" },
+    { code: VEHICLE_ACTION_CODES.TRIPS_PRINT, title: "Print Trip Sheet" },
+    { code: VEHICLE_ACTION_CODES.TRIPS_EXPORT, title: "Export" },
+  ],
+  "/vehicles?tab=create-trip": [
+    { code: VEHICLE_ACTION_CODES.CREATE_TRIP, title: "Create Trip & Dispatch" },
+  ],
+  "/vehicles?tab=diesel": [
+    { code: VEHICLE_ACTION_CODES.SAVE_DIESEL_RATE, title: "Save Diesel Rate" },
+  ],
+  "/inventory?tab=movement": [
+    { code: INVENTORY_ACTION_CODES.MOVEMENT_EXPORT, title: "Export" },
+  ],
+  "/inventory?tab=realtime": [
+    { code: INVENTORY_ACTION_CODES.REALTIME_SAVE_ADJUSTMENT, title: "Save Adjustment" },
+    { code: INVENTORY_ACTION_CODES.REALTIME_EXPORT, title: "Export" },
+  ],
+  "/inventory?tab=audit": [
+    { code: INVENTORY_ACTION_CODES.AUDIT_SUBMIT, title: "Submit Audit" },
+  ],
+  "/inventory?tab=report": [
+    { code: INVENTORY_ACTION_CODES.AUDIT_REPORT_EXPORT, title: "Export Excel" },
+  ],
+  "/inventory?tab=physical": [
+    { code: INVENTORY_ACTION_CODES.PHYSICAL_APPROVE, title: "Approve Stock Audit" },
+  ],
+  "/inventory?tab=livesales": [
+    { code: INVENTORY_ACTION_CODES.LIVESALES_EXPORT, title: "Export" },
+  ],
+  "/super-stock-audit": [
+    { code: INVENTORY_ACTION_CODES.SUPER_AUDIT_APPROVE, title: "Approve as Closing Stock" },
+    { code: INVENTORY_ACTION_CODES.SUPER_AUDIT_EXPORT, title: "Export" },
   ],
 };
 

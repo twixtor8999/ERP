@@ -24,6 +24,9 @@ import {
   type VehicleTripRecord,
 } from "../data/mockVehicles";
 import { fetchCrmOrders } from "@/lib/api/apiService";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 
 interface LoadableOrder {
   id: string | number;
@@ -37,6 +40,8 @@ interface LoadableOrder {
 
 export function WholesaleCreateTripView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canCreateTrip = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.CREATE_TRIP);
   const vehicles = getStoredVehicles();
   const existingTrips = getStoredTrips();
   const activeDieselRate = getStoredDieselRates()[0]?.rate || 0;
@@ -599,13 +604,15 @@ export function WholesaleCreateTripView() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  className="px-6 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors cursor-pointer flex items-center gap-2"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Create Trip &amp; Dispatch</span>
-                </button>
+                {canCreateTrip && (
+                  <button
+                    type="submit"
+                    className="px-6 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors cursor-pointer flex items-center gap-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Create Trip &amp; Dispatch</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>

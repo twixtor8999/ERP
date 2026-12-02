@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, CheckCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import {
   getSuperStockAudits,
   saveSuperStockAudits,
@@ -15,6 +17,7 @@ import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiServic
 export function WholesalePhysicalStocksView() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const canPhysicalApprove = hasActionPermission(user, INVENTORY_ACTION_CODES.PHYSICAL_APPROVE);
   const auditorName = user?.fullName || "Owner / Auditor";
   const auditorRole = user?.role ? user.role.replace(/_/g, " ") : "Owner";
   const todayIso = getIstDateString();
@@ -125,13 +128,15 @@ export function WholesalePhysicalStocksView() {
         </button>
 
         {superAudits.length === 0 ? (
-          <button
-            onClick={handleApproveSampleSuperAudit}
-            className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Approve Current Stock Audit
-          </button>
+          canPhysicalApprove ? (
+            <button
+              onClick={handleApproveSampleSuperAudit}
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Approve Current Stock Audit
+            </button>
+          ) : null
         ) : (
           <span className="text-xs text-slate-500 font-medium">
             Approved by: <b className="text-slate-800">{auditorName}</b>
@@ -185,13 +190,15 @@ export function WholesalePhysicalStocksView() {
             Super stock audits require Owner approval in Daily Stock Audit before physical stock replaces closing
             stock.
           </p>
-          <button
-            onClick={handleApproveSampleSuperAudit}
-            className="mt-4 px-4 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold shadow-sm transition inline-flex items-center gap-1.5"
-          >
-            <CheckCircle className="w-3.5 h-3.5" />
-            Simulate Approve Super Stock Audit
-          </button>
+          {canPhysicalApprove && (
+            <button
+              onClick={handleApproveSampleSuperAudit}
+              className="mt-4 px-4 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold shadow-sm transition inline-flex items-center gap-1.5"
+            >
+              <CheckCircle className="w-3.5 h-3.5" />
+              Simulate Approve Super Stock Audit
+            </button>
+          )}
         </div>
       ) : (
         <div className="bg-white rounded-lg border border-slate-200 shadow-sm overflow-hidden">

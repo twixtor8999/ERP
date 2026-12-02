@@ -10,10 +10,15 @@ import {
 } from "../data/mockInventory";
 import { getAllCrmOrders } from "@/features/crm/data/mockCrmReports";
 import { getIstDateString, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiService";
 
 export function WholesaleDailyAuditReportView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canAuditReportExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.AUDIT_REPORT_EXPORT);
   const todayIso = getIstDateString();
   const [savedAudits, setSavedAudits] = useState<SavedAudit[]>(() => getStoredSavedAudits());
   const [selectedAuditId, setSelectedAuditId] = useState<string>(""); // "" represents Live
@@ -204,13 +209,15 @@ export function WholesaleDailyAuditReportView() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleExport}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
-          >
-            <Download className="w-3.5 h-3.5" />
-            ⬇ Export Excel
-          </button>
+          {canAuditReportExport && (
+            <button
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              ⬇ Export Excel
+            </button>
+          )}
 
           <button
             onClick={() => navigate("/inventory?tab=audit")}

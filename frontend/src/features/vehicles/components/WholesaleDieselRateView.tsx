@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Save } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredDieselRates,
   saveStoredDieselRates,
@@ -11,6 +14,8 @@ import {
 
 export function WholesaleDieselRateView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canSaveDieselRate = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.SAVE_DIESEL_RATE);
   const [rates, setRates] = useState<DieselRateRecord[]>(() => getStoredDieselRates());
 
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -190,13 +195,15 @@ export function WholesaleDieselRateView() {
               />
             </div>
 
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-lg shadow-sm transition-colors"
-            >
-              <Save className="w-3.5 h-3.5" />
-              Save
-            </button>
+            {canSaveDieselRate && (
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-lg shadow-sm transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Save
+              </button>
+            )}
           </div>
 
           <p className="text-[12px] text-slate-500 leading-relaxed pt-1 border-t border-slate-100">

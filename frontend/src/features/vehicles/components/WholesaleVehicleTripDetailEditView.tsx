@@ -6,6 +6,9 @@ import {
   type VehicleTripRecord,
 } from "../data/mockVehicles";
 import { completeTrip, createExpense, fetchExpenses } from "@/lib/api/apiService";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 import { toast } from "sonner";
 
 interface Props {
@@ -27,6 +30,10 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
   onBack,
   onSave,
 }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canTripsEdit = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_EDIT);
+  const canTripsPrint = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_PRINT);
+  const canTripsExport = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_EXPORT);
   const matchedVehicle = getStoredVehicles().find(
     (v) => v.no.trim().toUpperCase() === (trip.vehNo || "").trim().toUpperCase()
   );
@@ -270,22 +277,26 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
         </button>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors shadow-2xs cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5 text-slate-500" />
-            Print Trip Sheet
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors shadow-2xs cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
-          </button>
+          {canTripsPrint && (
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors shadow-2xs cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-slate-500" />
+              Print Trip Sheet
+            </button>
+          )}
+          {canTripsExport && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors shadow-2xs cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </button>
+          )}
         </div>
       </div>
 
@@ -487,13 +498,15 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5" />
-            Save Trip Reconciliation
-          </button>
+          {canTripsEdit && (
+            <button
+              type="submit"
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save Trip Reconciliation
+            </button>
+          )}
         </div>
 
         {/* Right: Calculated Rent Ledger */}

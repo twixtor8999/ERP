@@ -15,6 +15,8 @@ import {
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/stores/auth.store';
+import { hasActionPermission } from '@/lib/permissions/screenAccess';
+import { INVENTORY_ACTION_CODES } from '@/features/roles/constants';
 
 interface Props {
   items: SuperAuditItem[];
@@ -27,6 +29,9 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
   onUpdateItems,
   onAuditApproved,
 }) => {
+  const currentUser = useAuthStore((s) => s.user);
+  const canSuperAuditApprove = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.SUPER_AUDIT_APPROVE);
+  const canSuperAuditExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.SUPER_AUDIT_EXPORT);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [varianceFilter, setVarianceFilter] = useState<'all' | 'variance' | 'matched' | 'uncounted'>('all');
@@ -243,14 +248,16 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
             </div>
           </div>
 
-          <button
-            onClick={handleApproveClosingStock}
-            disabled={isApproving || stats.counted === 0}
-            className="bg-emerald-600 hover:bg-emerald-700 active:scale-98 disabled:opacity-50 text-white font-bold px-5 py-2.5 rounded-xl text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Approve as Closing Stock</span>
-          </button>
+          {canSuperAuditApprove && (
+            <button
+              onClick={handleApproveClosingStock}
+              disabled={isApproving || stats.counted === 0}
+              className="bg-emerald-600 hover:bg-emerald-700 active:scale-98 disabled:opacity-50 text-white font-bold px-5 py-2.5 rounded-xl text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Approve as Closing Stock</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -313,12 +320,14 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
             </button>
           </div>
 
-          <button
-            onClick={handleExportCsv}
-            className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> Export
-          </button>
+          {canSuperAuditExport && (
+            <button
+              onClick={handleExportCsv}
+              className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Export
+            </button>
+          )}
         </div>
       </div>
 

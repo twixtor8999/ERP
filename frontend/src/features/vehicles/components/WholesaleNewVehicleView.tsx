@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Edit2, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredVehicles,
   saveStoredVehicles,
@@ -34,6 +37,8 @@ const VEHICLE_TYPES = [
 
 export function WholesaleNewVehicleView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canAddVehicle = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.ADD_VEHICLE);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -439,12 +444,14 @@ export function WholesaleNewVehicleView() {
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              className="px-6 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
-            >
-              Add vehicle
-            </button>
+            {canAddVehicle && (
+              <button
+                type="submit"
+                className="px-6 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
+              >
+                Add vehicle
+              </button>
+            )}
           </div>
         </form>
       </div>

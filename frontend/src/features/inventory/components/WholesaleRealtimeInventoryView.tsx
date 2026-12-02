@@ -3,6 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, RefreshCw, Download, Search, X, Loader2, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString, getIstTimeString } from "@/lib/utilities/istTime";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import {
   fetchRealtimeInventory,
   getCachedRealtimeInventory,
@@ -14,6 +17,9 @@ type LiveRealtimeSku = ApiRealtimeSku;
 
 export function WholesaleRealtimeInventoryView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canRealtimeExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.REALTIME_EXPORT);
+  const canRealtimeSaveAdj = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.REALTIME_SAVE_ADJUSTMENT);
   const todayIso = getIstDateString();
   const [skus, setSkus] = useState<LiveRealtimeSku[]>(() => getCachedRealtimeInventory() || []);
   const [loading, setLoading] = useState(() => !getCachedRealtimeInventory());
@@ -274,13 +280,15 @@ export function WholesaleRealtimeInventoryView() {
             Refresh
           </button>
 
-          <button
-            onClick={handleExport}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export
-          </button>
+          {canRealtimeExport && (
+            <button
+              onClick={handleExport}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export
+            </button>
+          )}
         </div>
       </div>
 
@@ -546,12 +554,14 @@ export function WholesaleRealtimeInventoryView() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold transition"
-                >
-                  Save Adjustment
-                </button>
+                {canRealtimeSaveAdj && (
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold transition"
+                  >
+                    Save Adjustment
+                  </button>
+                )}
               </div>
             </form>
           </div>

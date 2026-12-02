@@ -226,3 +226,11 @@ export function canAccessRoute(
 
   return grantedRoutes.some((route) => routeMatchesScreen(target, route));
 }
+
+export function hasActionPermission(
+  user: ScreenAccessUser | null | undefined,
+  actionCode: string
+): boolean {
+  if (isWildcardAdmin(user)) return true;
+  return (user?.permissions || []).includes(actionCode);
+}

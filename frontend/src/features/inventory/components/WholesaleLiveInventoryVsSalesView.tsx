@@ -6,9 +6,14 @@ import {
   getLiveSalesData,
 } from "../data/mockInventory";
 import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiService";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 
 export function WholesaleLiveInventoryVsSalesView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canLiveSalesExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.LIVESALES_EXPORT);
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
   const [searchCategory, setSearchCategory] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -113,13 +118,15 @@ export function WholesaleLiveInventoryVsSalesView() {
           </span>
         </div>
 
-        <button
-          onClick={handleExport}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Export
-        </button>
+        {canLiveSalesExport && (
+          <button
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white text-xs font-semibold rounded shadow-sm transition"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+        )}
       </div>
 
       <div>

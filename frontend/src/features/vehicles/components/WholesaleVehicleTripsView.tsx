@@ -8,6 +8,9 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useAuthStore } from "@/stores/auth.store";
+import { hasActionPermission } from "@/lib/permissions/screenAccess";
+import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredTrips,
   saveStoredTrips,
@@ -21,6 +24,9 @@ import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 
 export function WholesaleVehicleTripsView() {
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const canTripsEdit = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_EDIT);
+  const canTripsExport = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_EXPORT);
   const [trips, setTrips] = useState<VehicleTripRecord[]>(() => getStoredTrips());
   const [inProgressAlert, setInProgressAlert] = useState<string | null>(null);
 
@@ -223,14 +229,16 @@ export function WholesaleVehicleTripsView() {
         </div>
 
         {/* Top Export Button */}
-        <button
-          type="button"
-          onClick={handleExport}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-md shadow-sm transition-colors"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Export
-        </button>
+        {canTripsExport && (
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-md shadow-sm transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+        )}
       </div>
 
       <div>
@@ -386,13 +394,15 @@ export function WholesaleVehicleTripsView() {
                     </td>
                     <td className="py-2 px-3 text-center">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTripToEdit(t)}
-                          className="px-2.5 py-1 text-xs font-semibold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-full transition-colors cursor-pointer"
-                        >
-                          {t.status === "closed" ? "Edit" : "Update / Close"}
-                        </button>
+                        {canTripsEdit && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTripToEdit(t)}
+                            className="px-2.5 py-1 text-xs font-semibold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-full transition-colors cursor-pointer"
+                          >
+                            {t.status === "closed" ? "Edit" : "Update / Close"}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedTripForDetails(t)}
