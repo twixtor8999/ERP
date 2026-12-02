@@ -250,14 +250,14 @@ export function WholesaleCustomerCartsView() {
       {/* Coming Soon Modal */}
       {showComingSoon && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
           onClick={() => setShowComingSoon(false)}
         >
           <div
-            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 text-center space-y-4"
+            className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-md p-8 text-center space-y-5 animate-in zoom-in-95 fade-in duration-300"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mx-auto w-16 h-16 rounded-2xl bg-slate-50 border border-slate-200 p-2 shadow-sm flex items-center justify-center">
+            <div className="mx-auto w-24 h-24 rounded-3xl bg-slate-50 border border-slate-200 p-3 shadow-md flex items-center justify-center animate-bounce" style={{ animationDuration: "2.4s" }}>
               <img
                 src="/pk-ai-logo.png"
                 alt="PK AI Smart Bazar"
@@ -265,14 +265,14 @@ export function WholesaleCustomerCartsView() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <span className="inline-block px-3 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-extrabold uppercase tracking-wider">
+            <div className="space-y-2">
+              <span className="inline-block px-3.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-extrabold uppercase tracking-wider animate-pulse">
                 Coming Soon
               </span>
-              <h3 className="text-base font-black text-slate-900">
+              <h3 className="text-xl font-black text-slate-900 tracking-tight">
                 B2B Order Feature — Coming Soon
               </h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-sm text-slate-500 leading-relaxed">
                 This feature is currently under development and will be available in an upcoming update.
               </p>
             </div>
@@ -280,7 +280,7 @@ export function WholesaleCustomerCartsView() {
             <button
               type="button"
               onClick={() => setShowComingSoon(false)}
-              className="w-full py-2 bg-[#132038] hover:bg-[#1c2e4f] text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer"
+              className="w-full py-2.5 bg-[#132038] hover:bg-[#1c2e4f] active:scale-[0.98] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
             >
               OK / Close
             </button>
