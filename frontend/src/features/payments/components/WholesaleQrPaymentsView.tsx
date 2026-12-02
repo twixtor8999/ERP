@@ -120,12 +120,18 @@ export function WholesaleQrPaymentsView() {
 
   const fetchBackendDeliveredPayments = useCallback(async () => {
     try {
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=200");
+      const qp = new URLSearchParams({
+        limit: "500",
+        stage: "settled",
+      });
+      if (appliedFromDate) qp.set("start_date", appliedFromDate);
+      if (appliedToDate) qp.set("end_date", appliedToDate);
+      const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${qp.toString()}`);
       buildRowsFromOrders(Array.isArray(res.data) ? res.data : []);
     } catch {
       buildRowsFromOrders([]);
     }
-  }, [buildRowsFromOrders]);
+  }, [buildRowsFromOrders, appliedFromDate, appliedToDate]);
 
   useEffect(() => {
     void fetchBackendDeliveredPayments();

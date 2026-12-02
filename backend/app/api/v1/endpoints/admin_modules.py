@@ -6865,6 +6865,45 @@ def get_crm_orders_status(
         if oid and inv_no:
             inv_by_order[oid] = inv_no
 
+    pt_cash_by_order: dict[str, float] = {}
+    pt_qr_by_order: dict[str, float] = {}
+    pt_utr_by_order: dict[str, str] = {}
+    pt_img_by_order: dict[str, str] = {}
+    for oid, pm_code, pt_amt, pt_ref, pt_notes in db.execute(
+        select(
+            PaymentTransaction.order_id,
+            PaymentMethod.code,
+            PaymentTransaction.amount,
+            PaymentTransaction.reference_number,
+            PaymentTransaction.notes,
+        )
+        .join(PaymentMethod, PaymentTransaction.payment_method_id == PaymentMethod.id)
+        .where(
+            PaymentTransaction.organization_id == org_id,
+            PaymentTransaction.order_id.in_(order_ids),
+        )
+    ).all():
+        if not oid:
+            continue
+        code_u = (pm_code or "").upper()
+        amt_f = float(pt_amt or 0)
+        if code_u == "CASH":
+            pt_cash_by_order[oid] = pt_cash_by_order.get(oid, 0.0) + amt_f
+        elif code_u in ("UPI", "QR", "ONLINE"):
+            pt_qr_by_order[oid] = pt_qr_by_order.get(oid, 0.0) + amt_f
+        if pt_ref and str(pt_ref).strip():
+            pt_utr_by_order[oid] = str(pt_ref).strip()
+        if pt_notes and str(pt_notes).strip().startswith("{"):
+            try:
+                p_meta = json.loads(pt_notes)
+                if isinstance(p_meta, dict):
+                    if p_meta.get("utr") and not pt_utr_by_order.get(oid):
+                        pt_utr_by_order[oid] = str(p_meta["utr"]).strip()
+                    if p_meta.get("img") and not pt_img_by_order.get(oid):
+                        pt_img_by_order[oid] = str(p_meta["img"]).strip()
+            except Exception:
+                pass
+
     dispatch_date_by_id = {
         o.id: (
             (o.dispatched_at.astimezone(ist) if o.dispatched_at.tzinfo else o.dispatched_at.replace(tzinfo=UTC).astimezone(ist)).date()
@@ -7064,8 +7103,8 @@ def get_crm_orders_status(
             "created_by": created_by_name,
             "source": "CRM" if o.order_type == "TELECALLER_CRM" else "STORE",
             "vehicle_no": parsed_vehicle_no,
-            "cash_paid": parsed_cash,
-            "qr_paid": parsed_qr,
+            "cash_paid": parsed_cash if parsed_cash is not None else (pt_cash_by_order.get(o.id, 0.0) if (o.id in pt_cash_by_order or o.id in pt_qr_by_order) else None),
+            "qr_paid": parsed_qr if parsed_qr is not None else (pt_qr_by_order.get(o.id, 0.0) if (o.id in pt_cash_by_order or o.id in pt_qr_by_order) else None),
             "return_amount": parsed_ret if parsed_ret is not None else same_day_ret_by_order.get(o.id),
             "total_return_amount": parsed_ret if parsed_ret is not None else total_ret_by_order.get(o.id),
             "total_amount": float(o.total_amount or 0),
@@ -7077,8 +7116,8 @@ def get_crm_orders_status(
             "delivered": delivered_str,
             "payment_method": o.payment_method or "CASH",
             "payment_status": o.payment_status or "UNPAID",
-            "utr_number": o.payment_transaction_id,
-            "screenshot_url": _extract_delivery_note_tag(o.delivery_notes, "SLIP"),
+            "utr_number": o.payment_transaction_id or pt_utr_by_order.get(o.id),
+            "screenshot_url": _extract_delivery_note_tag(o.delivery_notes, "SLIP") or pt_img_by_order.get(o.id),
             "delivery_notes": o.delivery_notes,
             "items": items_by_order.get(o.id, []),
         })
