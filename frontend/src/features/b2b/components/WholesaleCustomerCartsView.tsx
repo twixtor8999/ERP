@@ -28,6 +28,7 @@ const INITIAL_BACKUP_CARTS: CustomerCartRow[] = [];
 export function WholesaleCustomerCartsView() {
   const navigate = useNavigate();
   const [pageSearch, setPageSearch] = useState("");
+  const [showComingSoon, setShowComingSoon] = useState(false);
 
   const [carts, setCarts] = useState<CustomerCartRow[]>(() => {
     try {
@@ -195,8 +196,8 @@ export function WholesaleCustomerCartsView() {
                         Retailers placing self-orders will appear here. To create an order for a kirana store now, use Place Order.
                       </p>
                       <button
-                        onClick={() => navigate("/orders/place-order")}
-                        className="mt-2 bg-[#132038] hover:bg-slate-900 text-white font-bold px-3.5 py-1.5 rounded-lg text-xs transition shadow-2xs"
+                        onClick={() => setShowComingSoon(true)}
+                        className="mt-2 bg-[#132038] hover:bg-slate-900 text-white font-bold px-3.5 py-1.5 rounded-lg text-xs transition shadow-2xs cursor-pointer"
                       >
                         Go to Place Order &rarr;
                       </button>
@@ -245,6 +246,47 @@ export function WholesaleCustomerCartsView() {
           </table>
         </div>
       </div>
+
+      {/* Coming Soon Modal */}
+      {showComingSoon && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowComingSoon(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-sm p-6 text-center space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-slate-50 border border-slate-200 p-2 shadow-sm flex items-center justify-center">
+              <img
+                src="/pk-ai-logo.png"
+                alt="PK AI Smart Bazar"
+                className="w-full h-full object-contain"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="inline-block px-3 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-extrabold uppercase tracking-wider">
+                Coming Soon
+              </span>
+              <h3 className="text-base font-black text-slate-900">
+                B2B Order Feature — Coming Soon
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                This feature is currently under development and will be available in an upcoming update.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowComingSoon(false)}
+              className="w-full py-2 bg-[#132038] hover:bg-[#1c2e4f] text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer"
+            >
+              OK / Close
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
