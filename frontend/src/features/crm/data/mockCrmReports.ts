@@ -424,6 +424,8 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
             statusDisplay:
               po.stage === "cancelled"
                 ? "Cancelled"
+                : po.stage === "return"
+                ? "Returned"
                 : po.stage === "invoice"
                 ? "Invoiced"
                 : po.stage === "dispatch"
@@ -434,6 +436,8 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
                 ? "Delivered"
                 : "Order Placed",
             total: Number(po.total) || 0,
+            returnAmount: po.returnAmount,
+            totalReturnAmount: po.totalReturnAmount,
             items: Array.isArray(po.items)
               ? po.items.map((it: any) => ({
                   name: it.name || it.product_name || "Item",
@@ -613,8 +617,14 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
           const orderNo = bo.order_number || `ORD-${bo.id}`;
           const existing = prevMap.get(orderNo);
           const sUpper = String(bo.status || "").toUpperCase();
+          const boTotVal = typeof bo.total_amount === "number" ? bo.total_amount : 0;
+          const boTotRet = typeof bo.total_return_amount === "number"
+            ? bo.total_return_amount
+            : (typeof bo.return_amount === "number" ? bo.return_amount : 0);
+          const isFullRet = boTotVal > 0 && boTotRet >= boTotVal;
           let stage = existing?.stage || "packing";
-          if (sUpper === "DELIVERED") stage = "completed";
+          if (sUpper === "RETURNED" || ((sUpper === "DELIVERED" || sUpper === "COMPLETED") && isFullRet)) stage = "return";
+          else if (sUpper === "DELIVERED" || sUpper === "COMPLETED") stage = "completed";
           else if (sUpper === "OUT_FOR_DELIVERY") stage = "delivery";
           else if (sUpper === "DISPATCHED") stage = "dispatch";
           else if (sUpper === "INVOICED" || sUpper === "INVOICE" || sUpper === "PACKED") stage = "invoice";
@@ -652,6 +662,8 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
             stage,
             status: bo.status || existing?.status,
             phone: bo.customer_phone || existing?.phone,
+            returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : existing?.returnAmount,
+            totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
             packedConfirmedAt:
               bo.packed_confirmed && bo.packed_confirmed !== "—"
                 ? bo.packed_confirmed

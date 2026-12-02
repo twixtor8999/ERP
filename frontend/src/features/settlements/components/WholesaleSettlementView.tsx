@@ -275,8 +275,11 @@ export function WholesaleSettlementView() {
 
         const orderNo = bo.order_number || `ORD-${bo.id}`;
         const existing = byOrderNo.get(orderNo);
-        const targetStage = sUpper === "RETURNED" ? "return" : "completed";
-        const targetStatus = sUpper === "RETURNED" ? "returned" : "delivered";
+        const boTot = Number(bo.total_amount || 0);
+        const boRet = typeof bo.return_amount === "number" ? bo.return_amount : 0;
+        const isFullReturn = sUpper === "RETURNED" || (boTot > 0 && boRet >= boTot);
+        const targetStage = isFullReturn ? "return" : "completed";
+        const targetStatus = isFullReturn ? "returned" : "delivered";
 
         if (
           !existing ||
@@ -284,7 +287,8 @@ export function WholesaleSettlementView() {
           (!existing.deliveredAt && bo.delivered && bo.delivered !== "—") ||
           (typeof bo.cash_paid === "number" && existing.cashPaid == null) ||
           (typeof bo.qr_paid === "number" && existing.qrPaid == null) ||
-          (typeof bo.return_amount === "number" && existing.returnAmount == null) ||
+          (typeof bo.return_amount === "number" && existing.returnAmount !== bo.return_amount) ||
+          (typeof bo.total_return_amount === "number" && existing.totalReturnAmount !== bo.total_return_amount) ||
           (bo.utr_number && !existing.utrNumber) ||
           (bo.vehicle_no && existing.vehicleNo !== bo.vehicle_no)
         ) {
@@ -312,7 +316,8 @@ export function WholesaleSettlementView() {
               (bo.payment_method === "QR" ? "QR" : bo.payment_method === "CASH_AND_QR" ? "Split" : "Cash"),
             cashPaid: existing?.cashPaid ?? (typeof bo.cash_paid === "number" ? bo.cash_paid : undefined),
             qrPaid: existing?.qrPaid ?? (typeof bo.qr_paid === "number" ? bo.qr_paid : undefined),
-            returnAmount: existing?.returnAmount ?? (typeof bo.return_amount === "number" ? bo.return_amount : undefined),
+            returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : existing?.returnAmount,
+            totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
             utrNumber: existing?.utrNumber || bo.utr_number || undefined,
             items:
               existing?.items ||

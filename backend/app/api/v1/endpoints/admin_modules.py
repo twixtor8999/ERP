@@ -6779,16 +6779,27 @@ def get_crm_orders_status(
         if oid and inv_no:
             inv_by_order[oid] = inv_no
 
-    ord_date_by_id = {o.id: o.order_date for o in orders}
+    dispatch_date_by_id = {
+        o.id: (
+            (o.dispatched_at.astimezone(ist) if o.dispatched_at.tzinfo else o.dispatched_at.replace(tzinfo=UTC).astimezone(ist)).date()
+            if o.dispatched_at is not None
+            else o.order_date
+        )
+        for o in orders
+    }
     same_day_ret_by_order: dict[str, float] = {}
+    total_ret_by_order: dict[str, float] = {}
     for oid, ret_date, ret_amt in db.execute(
         select(SalesReturn.order_id, SalesReturn.return_date, SalesReturn.total_amount).where(
             SalesReturn.organization_id == org_id,
             SalesReturn.order_id.in_(order_ids),
         )
     ).all():
-        if oid and ret_amt and ord_date_by_id.get(oid) == ret_date:
-            same_day_ret_by_order[oid] = same_day_ret_by_order.get(oid, 0.0) + float(ret_amt)
+        if oid and ret_amt:
+            amt_val = float(ret_amt)
+            total_ret_by_order[oid] = total_ret_by_order.get(oid, 0.0) + amt_val
+            if dispatch_date_by_id.get(oid) == ret_date:
+                same_day_ret_by_order[oid] = same_day_ret_by_order.get(oid, 0.0) + amt_val
 
     items_by_order: dict[str, list[dict[str, Any]]] = {}
     for oid, it_id, p_name, sku, qty, u_price, t_amt in db.execute(
@@ -6967,6 +6978,7 @@ def get_crm_orders_status(
             "cash_paid": parsed_cash,
             "qr_paid": parsed_qr,
             "return_amount": parsed_ret if parsed_ret is not None else same_day_ret_by_order.get(o.id),
+            "total_return_amount": parsed_ret if parsed_ret is not None else total_ret_by_order.get(o.id),
             "total_amount": float(o.total_amount or 0),
             "status": o.status,
             "order_placed": placed_str,
@@ -9212,23 +9224,31 @@ def list_settlement_old_returns(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    ist = ZoneInfo("Asia/Kolkata")
     rows = db.execute(
         select(
             SalesReturn.return_date,
             SalesReturn.total_amount,
             Order.order_date,
+            Order.dispatched_at,
             Order.delivery_notes,
         )
         .join(Order, SalesReturn.order_id == Order.id)
         .where(
             SalesReturn.organization_id == current_user.organization_id,
-            SalesReturn.return_date != Order.order_date,
         )
     ).all()
 
     grouped: dict[tuple[str, str], float] = {}
-    for ret_date, ret_amt, _ord_date, del_notes in rows:
+    for ret_date, ret_amt, ord_date, dispatched_at, del_notes in rows:
         if not ret_date or not ret_amt:
+            continue
+        dispatch_date = (
+            (dispatched_at.astimezone(ist) if dispatched_at.tzinfo else dispatched_at.replace(tzinfo=UTC).astimezone(ist)).date()
+            if dispatched_at is not None
+            else ord_date
+        )
+        if dispatch_date == ret_date:
             continue
         veh = _extract_delivery_note_tag(del_notes, "VEH") or "KA28AA6256"
         key = (ret_date.isoformat(), veh)

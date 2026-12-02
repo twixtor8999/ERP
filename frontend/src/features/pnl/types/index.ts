@@ -25,6 +25,7 @@ export interface PnlOrder {
   items: PnlOrderItem[];
   by?: string; // CRM / placed by
   route?: string;
+  returnAmount?: number;
 }
 
 export interface PnlSku {

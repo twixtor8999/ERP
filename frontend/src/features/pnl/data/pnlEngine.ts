@@ -112,9 +112,14 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
 
       const realVehNo = (co as any).vehicleNo || '';
       const stLower = String(co.status || '').toLowerCase();
+      const totalRet = Number((co as any).totalReturnAmount ?? (co as any).returnAmount ?? 0) || 0;
+      const orderTotal = items.reduce((s, it) => s + (it.q || 0) * (it.p || 0), 0);
+      const isFullRet = stLower === 'returned' || (orderTotal > 0 && totalRet >= orderTotal);
       const pnlStatus =
         stLower === 'cancelled'
           ? 'cancelled'
+          : isFullRet
+          ? 'returned'
           : stLower === 'completed' || stLower === 'delivered'
           ? 'delivered'
           : 'pending';
@@ -137,6 +142,7 @@ export function getAllMergedPnlOrders(): PnlOrder[] {
         items,
         by: co.staffName || (co as any).createdBy || 'Staff',
         route: co.route || 'Bijapur Route',
+        returnAmount: totalRet > 0 ? totalRet : undefined,
       });
       existingOrderNos.add(co.orderNo.toLowerCase());
     }
@@ -182,6 +188,16 @@ export function calculateOrderTotals(order: PnlOrder): {
     salesExclGst += basePrice;
     tax += qty * price - basePrice;
     cogsExclGst += (qty * cost) / (1 + gstRate / 100);
+  }
+
+  if (order.returnAmount && order.returnAmount > 0) {
+    const grossWithGst = salesExclGst + tax;
+    if (grossWithGst > 0) {
+      const keepRatio = Math.max(0, 1 - Math.min(1, order.returnAmount / grossWithGst));
+      salesExclGst *= keepRatio;
+      tax *= keepRatio;
+      cogsExclGst *= keepRatio;
+    }
   }
 
   return {

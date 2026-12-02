@@ -64,6 +64,7 @@ export interface PipelineOrder {
   outForDeliveryAt?: string;
   deliveredAt?: string;
   returnAmount?: number;
+  totalReturnAmount?: number;
   returnedItems?: Array<{
     name: string;
     qty: number;
@@ -312,8 +313,13 @@ export function WholesaleOrdersPipelineView() {
             // Determine stage based on db status, timestamp indicators, or existing stage
             let stage: PipelineOrder["stage"] = "packing";
             const sUpper = (bo.status || "").toUpperCase();
-            if (sUpper === "DELIVERED" || sUpper === "COMPLETED") stage = "completed";
-            else if (sUpper === "RETURNED") stage = "return";
+            const boTotVal = typeof bo.total_amount === "number" ? bo.total_amount : 0;
+            const boTotRet = typeof bo.total_return_amount === "number"
+              ? bo.total_return_amount
+              : (typeof bo.return_amount === "number" ? bo.return_amount : 0);
+            const isFullRet = boTotVal > 0 && boTotRet >= boTotVal;
+            if (sUpper === "RETURNED" || ((sUpper === "DELIVERED" || sUpper === "COMPLETED") && isFullRet)) stage = "return";
+            else if (sUpper === "DELIVERED" || sUpper === "COMPLETED") stage = "completed";
             else if (sUpper === "CANCELLED") stage = "cancelled";
             else if (existing && (existing.stage === "completed" || existing.stage === "return" || existing.stage === "cancelled")) stage = existing.stage;
             else if (sUpper === "OUT_FOR_DELIVERY") stage = "delivery";
@@ -383,7 +389,8 @@ export function WholesaleOrdersPipelineView() {
                 (bo.payment_method === "QR" ? "QR" : bo.payment_method === "CASH_AND_QR" ? "Split" : undefined),
               cashPaid: existing?.cashPaid ?? (typeof bo.cash_paid === "number" ? bo.cash_paid : undefined),
               qrPaid: existing?.qrPaid ?? (typeof bo.qr_paid === "number" ? bo.qr_paid : undefined),
-              returnAmount: existing?.returnAmount ?? (typeof bo.return_amount === "number" ? bo.return_amount : undefined),
+              returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : existing?.returnAmount,
+              totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
               utrNumber: existing?.utrNumber || bo.utr_number || undefined,
               screenshotUrl: existing?.screenshotUrl,
               packedConfirmedAt:
