@@ -469,6 +469,10 @@ export const router = createBrowserRouter([
         element: lazyPage(() => import("@/features/hsn-gst"), "HsnGstMasterPage"),
       },
       {
+        path: "ai-assistant",
+        element: lazyPage(() => import("@/features/ai-assistant"), "AiAssistantPage"),
+      },
+      {
         path: "roll-management",
         element: <Navigate to="/roles?tab=rolls" replace />,
       },

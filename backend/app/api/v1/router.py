@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
     admin_modules,
+    ai_assistant,
     analytics,
     auth,
     health,
@@ -30,6 +31,7 @@ api_router.include_router(users_router)
 
 # Enterprise Real-Time Command Center & Multi-Branch Intelligence
 api_router.include_router(admin_modules.router)
+api_router.include_router(ai_assistant.router)
 api_router.include_router(analytics.router)
 api_router.include_router(payments.router)
 api_router.include_router(pos_admin.router)
