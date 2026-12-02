@@ -7003,6 +7003,7 @@ def get_crm_orders_status(
             "payment_method": o.payment_method or "CASH",
             "payment_status": o.payment_status or "UNPAID",
             "utr_number": o.payment_transaction_id,
+            "screenshot_url": _extract_delivery_note_tag(o.delivery_notes, "SLIP"),
             "delivery_notes": o.delivery_notes,
             "items": items_by_order.get(o.id, []),
         })
@@ -7061,6 +7062,7 @@ class UpdateCrmOrderStagePayload(BaseModel):
     qr_paid: float | None = None
     return_amount: float | None = None
     utr_number: str | None = None
+    screenshot_url: str | None = None
     returned_items: list[ReturnedItemPayload] | None = None
     notes: str | None = None
     delivery_failure_reason: str | None = None
@@ -7227,6 +7229,45 @@ def update_crm_order_stage(
 
         if payload.utr_number and payload.utr_number.strip():
             order.payment_transaction_id = payload.utr_number.strip()[:100]
+
+        if payload.screenshot_url and payload.screenshot_url.strip():
+            slip_val = payload.screenshot_url.strip()
+            r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+            if (
+                slip_val.startswith("data:image/")
+                and r2_pub
+                and settings.S3_ENDPOINT_URL
+                and settings.S3_ACCESS_KEY_ID
+                and settings.S3_SECRET_ACCESS_KEY
+                and settings.S3_BUCKET_NAME
+            ):
+                try:
+                    import boto3
+                    header, b64_body = slip_val.split(",", 1)
+                    mime = header.split(";")[0].split(":", 1)[1] if ":" in header else "image/jpeg"
+                    ext = "png" if "png" in mime else "webp" if "webp" in mime else "jpg"
+                    raw_bytes = base64.b64decode(b64_body)
+                    obj_key = f"slips/{order.organization_id}/{order.id}.{ext}"
+                    s3_client = boto3.client(
+                        "s3",
+                        endpoint_url=settings.S3_ENDPOINT_URL,
+                        aws_access_key_id=settings.S3_ACCESS_KEY_ID,
+                        aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
+                        region_name=settings.S3_REGION_NAME or "auto",
+                    )
+                    s3_client.put_object(
+                        Bucket=settings.S3_BUCKET_NAME,
+                        Key=obj_key,
+                        Body=raw_bytes,
+                        ContentType=mime,
+                        CacheControl="public, max-age=31536000",
+                    )
+                    slip_val = f"{r2_pub}/{obj_key}"
+                except Exception:
+                    pass
+            order.delivery_notes = _upsert_delivery_note_tag(
+                order.delivery_notes, "SLIP", slip_val.replace("]", "")
+            )
 
         restocked_qty = 0.0
         if stage in ("packing", "placed"):

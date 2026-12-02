@@ -1666,6 +1666,7 @@ export function WholesaleOrdersPipelineView() {
           qr_paid: qrPaid,
           return_amount: returnedAmount,
           utr_number: cleanUtr || undefined,
+          screenshot_url: deliverySlipDataUrl || undefined,
           returned_items:
             returnedItems.length > 0
               ? returnedItems.map((it) => ({ name: it.name, qty: it.qty, reason: it.reason }))

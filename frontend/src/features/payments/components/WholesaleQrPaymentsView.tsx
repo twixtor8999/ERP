@@ -103,6 +103,7 @@ export function WholesaleQrPaymentsView() {
         txnStatus: qrAmt > 0 ? (utr ? "Success" : "UTR missing") : "—",
         matched: isCashOnly || Boolean(utr) ? "Yes" : "No",
         isMatched: isCashOnly || Boolean(utr),
+        screenshotUrl: bo.screenshot_url || undefined,
       });
     }
 
