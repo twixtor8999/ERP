@@ -66,6 +66,7 @@ postgres_data/
 # Data backups & customer dumps
 *backup*.json
 backups/
+scripts/daily_db_backup.ps1
 
 # Scratch & temporary investigation artifacts
 audit/
