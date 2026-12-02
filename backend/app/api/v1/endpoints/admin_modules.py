@@ -6749,6 +6749,7 @@ def get_crm_orders_status(
             "delivery": ("OUT_FOR_DELIVERY",),
             "completed": ("DELIVERED", "COMPLETED"),
             "return": ("RETURNED", "RETURN"),
+            "settled": ("DELIVERED", "COMPLETED", "RETURNED", "RETURN"),
             "cancelled": ("CANCELLED",),
         }
         if stage_clean in stage_status_map:

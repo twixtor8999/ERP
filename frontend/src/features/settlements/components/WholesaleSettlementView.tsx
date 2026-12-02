@@ -242,8 +242,18 @@ export function WholesaleSettlementView() {
         });
       }
 
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=1000");
-      if (!Array.isArray(res.data) || res.data.length === 0) return;
+      const qp = new URLSearchParams({
+        limit: "500",
+        stage: "settled",
+      });
+      if (appliedFromDate) qp.set("start_date", appliedFromDate);
+      if (appliedToDate) qp.set("end_date", appliedToDate);
+
+      const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${qp.toString()}`);
+      if (!Array.isArray(res.data)) {
+        setBackendDeliveredOrders([]);
+        return;
+      }
 
       const mappedDelivered: any[] = [];
 
@@ -300,7 +310,7 @@ export function WholesaleSettlementView() {
     } catch {
       // Ignore network errors cleanly
     }
-  }, [todayStr]);
+  }, [todayStr, appliedFromDate, appliedToDate]);
 
   useEffect(() => {
     const bump = () => setPipelineRevision((r) => r + 1);

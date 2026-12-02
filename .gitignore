@@ -65,6 +65,7 @@ postgres_data/
 
 # Data backups & customer dumps
 *backup*.json
+backups/
 
 # Scratch & temporary investigation artifacts
 audit/
