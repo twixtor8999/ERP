@@ -291,12 +291,12 @@ export function WholesaleSettlementView() {
           ...(existing || {}),
           id: bo.id || existing?.id || `ord-${orderNo}`,
           orderNo,
-          invoiceNo: existing?.invoiceNo || bo.invoice_number || orderNo.replace("ORD-", "INV-"),
-          customerName: existing?.customerName || bo.customer_name || "Customer",
-          shopName: existing?.shopName || bo.shop_name || "Store",
-          village: existing?.village || bo.village || "Bijapur",
-          route: existing?.route || bo.route || "Bijapur",
-          createdBy: existing?.createdBy || bo.created_by || "Staff",
+          invoiceNo: bo.invoice_number || existing?.invoiceNo || orderNo.replace("ORD-", "INV-"),
+          customerName: bo.customer_name || existing?.customerName || "Customer",
+          shopName: bo.shop_name || existing?.shopName || "Store",
+          village: bo.village || existing?.village || "Bijapur",
+          route: bo.route || existing?.route || "Bijapur",
+          createdBy: bo.created_by || existing?.createdBy || "Staff",
           orderDate: existing?.orderDate || bo.order_date || todayStr,
           orderTime: existing?.orderTime || "10:00 am",
           vehicleNo: bo.vehicle_no || existing?.vehicleNo || "",
@@ -338,7 +338,8 @@ export function WholesaleSettlementView() {
           (typeof bo.return_amount === "number" && existing.returnAmount !== bo.return_amount) ||
           (typeof bo.total_return_amount === "number" && existing.totalReturnAmount !== bo.total_return_amount) ||
           (bo.utr_number && !existing.utrNumber) ||
-          (bo.vehicle_no && existing.vehicleNo !== bo.vehicle_no)
+          (bo.vehicle_no && existing.vehicleNo !== bo.vehicle_no) ||
+          (bo.customer_name && existing.customerName !== bo.customer_name)
         ) {
           changed = true;
           byOrderNo.set(orderNo, mergedOrder);
