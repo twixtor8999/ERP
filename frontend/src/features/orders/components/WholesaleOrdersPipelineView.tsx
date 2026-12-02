@@ -1366,9 +1366,8 @@ export function WholesaleOrdersPipelineView() {
       let totalQty = 0;
       let totalAmt = 0;
       exportList.forEach((o) => {
-        (o.items || []).forEach((it, itemIdx) => {
+        (o.items || []).forEach((it) => {
           rowSl += 1;
-          const isFirst = itemIdx === 0;
           const qty = Number(it.qty) || 0;
           const rate = Number(it.rate ?? it.price) || 0;
           const amount = Number(it.amount ?? qty * rate) || 0;
@@ -1377,9 +1376,9 @@ export function WholesaleOrdersPipelineView() {
           totalAmt += amount;
           rows.push([
             rowSl,
-            isFirst ? o.customerName : "",
-            isFirst ? o.village : "",
-            isFirst ? o.route : "",
+            o.customerName,
+            o.village,
+            o.route,
             it.name,
             rawUnit,
             qty,
