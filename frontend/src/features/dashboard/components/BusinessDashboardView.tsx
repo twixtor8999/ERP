@@ -326,7 +326,7 @@ export function BusinessDashboardView() {
   // Sync real-time orders directly from backend database into pipeline storage so Dashboard never stays stuck on stale/demo data
   const syncLiveBackendOrders = useCallback(async () => {
     try {
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=250");
+      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
         const existingPipeline = getStoredPipelineOrders();
         const prevMap = new Map<string, any>(

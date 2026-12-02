@@ -270,7 +270,7 @@ export function WholesaleOrdersPipelineView() {
     try {
       const sDate = start || appliedFromDate;
       const eDate = end || appliedToDate;
-      const queryParams = new URLSearchParams({ limit: "250" });
+      const queryParams = new URLSearchParams({ limit: "5000" });
       if (sDate) queryParams.set("start_date", sDate);
       if (eDate) queryParams.set("end_date", eDate);
       const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);

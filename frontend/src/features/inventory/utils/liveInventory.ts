@@ -69,7 +69,7 @@ export function saveManualRealtimeAdjustment(dateIso: string, skuId: number, del
 export async function fetchAndMergeCrmPipelineOrders(fallbackDateIso: string): Promise<boolean> {
   if (typeof window === "undefined") return false;
   try {
-    const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=250");
+    const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
     if (!Array.isArray(res.data) || res.data.length === 0) return false;
 
     const raw = localStorage.getItem("crm_wholesale_pipeline_orders");

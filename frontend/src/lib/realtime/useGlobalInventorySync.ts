@@ -39,7 +39,7 @@ export function useGlobalInventorySync() {
           window.dispatchEvent(new CustomEvent("inventory_updated", { detail: { reconnected: true } }));
         })
         .catch(() => {});
-      void fetchCrmOrders(250)
+      void fetchCrmOrders(5000)
         .then(() => {
           window.dispatchEvent(new CustomEvent("orders_updated", { detail: { reconnected: true } }));
         })
@@ -79,7 +79,7 @@ export function useGlobalInventorySync() {
           window.dispatchEvent(new CustomEvent("orders_updated", { detail: ev }));
         }
         if (typeof window !== "undefined" && !window.location.pathname.includes("/orders")) {
-          void fetchCrmOrders(250).catch(() => {});
+          void fetchCrmOrders(5000).catch(() => {});
         }
       }
 

@@ -688,7 +688,7 @@ export function invalidateCrmOrdersCache(): void {
   cachedCrmOrdersScope = null;
 }
 
-export async function fetchCrmOrders(limit = 250): Promise<ApiCrmOrder[]> {
+export async function fetchCrmOrders(limit = 5000): Promise<ApiCrmOrder[]> {
   if (crmOrdersInFlight) {
     return crmOrdersInFlight;
   }
