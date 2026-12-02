@@ -123,6 +123,7 @@ export function WholesaleCustomersListView() {
         c.beat || "",
         c.route || "",
         c.name || "",
+        c.nameKn || "",
         c.shop || "",
         c.ph || "",
         c.village || "",
@@ -131,9 +132,9 @@ export function WholesaleCustomersListView() {
       downloadExcelXlsx(
         `Customers_Export_${todayStr}.xlsx`,
         "Customers",
-        ["Sl", "Beat Day", "Route", "Name", "Shop Name", "Phone", "Village", "Status"],
+        ["Sl", "Beat Day", "Route", "Name", "ಹೆಸರು (Kannada)", "Shop Name", "Phone", "Village", "Status"],
         rows,
-        ["Total", "", "", `${rows.length} customers`, "", "", "", ""]
+        ["Total", "", "", `${rows.length} customers`, "", "", "", "", ""]
       );
       toast.success(`Downloaded Customer Export (.xlsx · ${rows.length} customers)`);
       return;
