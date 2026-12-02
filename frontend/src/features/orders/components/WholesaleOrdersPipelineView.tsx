@@ -1419,7 +1419,7 @@ export function WholesaleOrdersPipelineView() {
       o.route,
       stripRoleSuffix(o.createdBy),
       o.source,
-      o.orderDate,
+      `${o.orderDate}${o.orderTime ? ` ${o.orderTime}` : ""}`,
       o.vehicleNo || "",
       Number(o.total) || 0,
       o.stage,
@@ -1428,9 +1428,10 @@ export function WholesaleOrdersPipelineView() {
     downloadExcelXlsx(
       `Orders_${type.replace(/\s+/g, "_")}_${fromDate}_to_${toDate}.xlsx`,
       `Orders ${type}`,
-      ["Sl", "Invoice No", "Order No", "Customer", "Shop", "Village", "Route", "Created By", "Source", "Order Date", "Vehicle No", "Total (INR)", "Stage"],
+      ["Sl", "Invoice No", "Order No", "Customer", "Shop", "Village", "Route", "Order taken By", "Source", "Order Date", "Vehicle No", "Total (INR)", "Stage"],
       rows,
-      ["Total", "", `${rows.length} orders`, "", "", "", "", "", "", "", "", grandTotal, ""]
+      ["Total", "", `${rows.length} orders`, "", "", "", "", "", "", "", "", grandTotal, ""],
+      { plainNumbers: true }
     );
     toast.success(`Downloaded ${type} Excel (.xlsx · ${rows.length} orders)`);
   };

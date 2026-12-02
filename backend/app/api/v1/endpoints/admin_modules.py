@@ -6749,7 +6749,7 @@ def get_crm_orders_status(
 
     cust_ids = list({o.customer_id for o in orders if o.customer_id})
     cust_rows: dict[str, tuple[str | None, str | None, str | None]] = {}
-    addr_by_cust: dict[str, tuple[str | None, str | None]] = {}
+    addr_by_cust: dict[str, tuple[str | None, str | None, str | None]] = {}
     if cust_ids:
         for cid, dname, cname, cphone in db.execute(
             select(
@@ -6760,15 +6760,16 @@ def get_crm_orders_status(
             ).where(Customer.id.in_(cust_ids))
         ).all():
             cust_rows[cid] = (dname, cname, cphone)
-        for cid, line1, acity in db.execute(
+        for cid, line1, line2, acity in db.execute(
             select(
                 CustomerAddress.customer_id,
                 CustomerAddress.address_line1,
+                CustomerAddress.address_line2,
                 CustomerAddress.city,
             ).where(CustomerAddress.customer_id.in_(cust_ids))
         ).all():
             if cid not in addr_by_cust:
-                addr_by_cust[cid] = (line1, acity)
+                addr_by_cust[cid] = (line1, line2, acity)
 
     order_ids = [o.id for o in orders]
     inv_by_order: dict[str, str] = {}
@@ -6880,6 +6881,13 @@ def get_crm_orders_status(
                 continue
 
         created_by_name = "Pushpa Patil" if o.order_type == "TELECALLER_CRM" else "Storefront"
+        if o.notes and o.notes.strip().startswith("{"):
+            try:
+                notes_json = json.loads(o.notes)
+                if isinstance(notes_json, dict) and str(notes_json.get("by") or "").strip():
+                    created_by_name = str(notes_json["by"]).strip()
+            except Exception:
+                pass
         if o.delivery_notes and "Punched via Telecaller CRM by " in o.delivery_notes:
             raw_cb = o.delivery_notes.split("Punched via Telecaller CRM by ")[-1].split("[")[0].strip()
             created_by_name = raw_cb or created_by_name
@@ -6891,9 +6899,11 @@ def get_crm_orders_status(
             elif raw_uid and "-" not in raw_uid and len(raw_uid) < 40:
                 created_by_name = raw_uid.split("[")[0].strip()
 
-        addr_line1, addr_city = addr_by_cust.get(o.customer_id, (None, None)) if o.customer_id else (None, None)
+        addr_line1, addr_line2, addr_city = addr_by_cust.get(o.customer_id, (None, None, None)) if o.customer_id else (None, None, None)
         raw_vil = (
-            addr_line1
+            addr_city
+            or o.shipping_city
+            or addr_line1
             or o.shipping_address_line1
             or "Bijapur"
         ).strip()
@@ -6903,7 +6913,8 @@ def get_crm_orders_status(
             else:
                 raw_vil = raw_vil.split(",")[0].strip()
         raw_route = (
-            addr_city
+            addr_line2
+            or addr_city
             or o.shipping_city
             or "Bijapur"
         ).strip()

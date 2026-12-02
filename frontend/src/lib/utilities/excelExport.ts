@@ -143,7 +143,8 @@ export function buildXlsxBlob(
   sheetName: string,
   headers: string[],
   rows: Array<Array<string | number>>,
-  summaryRow?: Array<string | number>
+  summaryRow?: Array<string | number>,
+  options?: { plainNumbers?: boolean }
 ): Blob {
   const safeSheet = sanitizeSheetName(sheetName);
   const allRows: Array<Array<string | number>> = [headers, ...rows];
@@ -225,10 +226,12 @@ export function buildXlsxBlob(
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
+  const numberFormatCode = options?.plainNumbers ? "0" : "#,##0";
+
   const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="1">
-    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="164" formatCode="${numberFormatCode}"/>
   </numFmts>
   <fonts count="3">
     <font><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
@@ -285,12 +288,13 @@ export function downloadExcelXlsx(
   sheetName: string,
   headers: string[],
   rows: Array<Array<string | number>>,
-  summaryRow?: Array<string | number>
+  summaryRow?: Array<string | number>,
+  options?: { plainNumbers?: boolean }
 ): void {
   const safeFilename = filename.replace(/\.csv$/i, ".xlsx").endsWith(".xlsx")
     ? filename.replace(/\.csv$/i, ".xlsx")
     : `${filename}.xlsx`;
-  const blob = buildXlsxBlob(sheetName, headers, rows, summaryRow);
+  const blob = buildXlsxBlob(sheetName, headers, rows, summaryRow, options);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
