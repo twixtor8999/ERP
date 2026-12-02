@@ -515,6 +515,12 @@ export function WholesaleSettlementView() {
           status: "SUBMITTED",
           notes: JSON.stringify({
             vehicleNumber: savedRow.vehicleNumber,
+            driverName: savedRow.driverName,
+            noOfOrders: savedRow.noOfOrders,
+            invoiceAmt: savedRow.invoiceAmt,
+            fullReturn: savedRow.fullReturn,
+            partialReturn: savedRow.partialReturn,
+            oldReturn: savedRow.oldReturn,
             remarks: savedRow.remarks,
             denominations: savedRow.denominations,
             enteredBy: savedRow.enteredBy,

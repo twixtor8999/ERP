@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Download } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
-import { fetchSettlements, fetchCrmOrders } from "@/lib/api/apiService";
+import { fetchSettlements } from "@/lib/api/apiService";
 import {
   STORAGE_KEY_SETTLEMENTS,
   INITIAL_SETTLEMENTS,
@@ -42,46 +42,63 @@ export function SalesVsCollectionView() {
 
   // Reactive state to instantly refresh when denominations are saved in Settlement
   const [refreshKey, setRefreshKey] = useState(0);
+  const [dbSettlements, setDbSettlements] = useState<SettlementRow[]>([]);
 
   useEffect(() => {
     let active = true;
-    const handleUpdate = () => setRefreshKey((k) => k + 1);
+
+    const loadFromApi = () => {
+      fetchSettlements()
+        .then((rows) => {
+          if (!active || !Array.isArray(rows)) return;
+          const mapped: SettlementRow[] = rows.map((ds: any, idx: number) => {
+            let meta: any = {};
+            try {
+              meta = ds.notes ? JSON.parse(ds.notes) : {};
+            } catch {}
+            const dateStr = normalizeDateToIso(String(ds.settlement_date || ds.date || todayIso)) || todayIso;
+            const vehicleNumber = String(meta.vehicleNumber || ds.vehicle_number || ds.vehicle_no || "—").trim();
+            const netAmt = Number(ds.expected_total ?? ds.net_amount ?? 0);
+            const countedCash = Number(ds.cash_sales ?? ds.cash_collected ?? ds.counted_cash ?? 0);
+            const qrPayment = Number(ds.upi_sales ?? ds.upi_collected ?? ds.qr_payment ?? 0);
+            const bankPayment = Number(ds.card_sales ?? ds.bank_payment ?? 0);
+            const diff = Number(ds.discrepancy ?? ds.variance ?? (countedCash + qrPayment + bankPayment - netAmt));
+
+            return {
+              sl: idx + 1,
+              date: dateStr,
+              vehicleNumber,
+              driverName: String(meta.driverName || ds.driver_name || "—"),
+              noOfOrders: Number(meta.noOfOrders ?? ds.orders_count ?? 0),
+              invoiceAmt: Number(meta.invoiceAmt ?? ds.invoice_amount ?? netAmt),
+              fullReturn: Number(meta.fullReturn ?? 0),
+              partialReturn: Number(meta.partialReturn ?? 0),
+              oldReturn: Number(meta.oldReturn ?? 0),
+              netAmt,
+              qrPayment,
+              bankPayment,
+              cashReceived: countedCash,
+              countedCash,
+              diff,
+              denominations: meta.denominations || null,
+              remarks: String(meta.remarks || (typeof ds.notes === "string" && !ds.notes.startsWith("{") ? ds.notes : "") || ""),
+              enteredBy: String(meta.enteredBy || "Vijaykumar Shantagiri"),
+            } as unknown as SettlementRow;
+          });
+          setDbSettlements(mapped);
+          setRefreshKey((k) => k + 1);
+        })
+        .catch(() => {});
+    };
+
+    const handleUpdate = () => {
+      setRefreshKey((k) => k + 1);
+      loadFromApi();
+    };
     window.addEventListener("storage", handleUpdate);
     window.addEventListener("settlements_updated", handleUpdate);
 
-    Promise.allSettled([fetchSettlements(), fetchCrmOrders(500)]).then(([sRes]) => {
-      if (!active) return;
-      if (sRes.status === "fulfilled" && Array.isArray(sRes.value) && sRes.value.length > 0) {
-        try {
-          const existingRaw = localStorage.getItem(STORAGE_KEY_SETTLEMENTS);
-          const existing: SettlementRow[] = existingRaw ? JSON.parse(existingRaw) : [];
-          if (existing.length === 0) {
-            const mapped: SettlementRow[] = sRes.value.map((s: any, idx: number) => ({
-              sl: idx + 1,
-              date: (s.date || s.settlement_date || todayIso).slice(0, 10),
-              vehicleNumber: s.vehicle_no || s.vehicle_number || "—",
-              driverName: s.driver_name || "—",
-              noOfOrders: Number(s.orders_count) || 0,
-              invoiceAmt: Number(s.total_sales ?? s.invoice_amount) || 0,
-              fullReturn: 0,
-              partialReturn: 0,
-              oldReturn: 0,
-              netAmt: Number(s.total_sales ?? s.net_amount) || 0,
-              qrPayment: Number(s.upi_collected ?? s.qr_payment) || 0,
-              bankPayment: 0,
-              cashReceived: Number(s.cash_collected ?? s.cash_received) || 0,
-              countedCash: Number(s.cash_collected ?? s.counted_cash) || 0,
-              diff: Number(s.variance ?? s.difference) || 0,
-              denominations: null,
-              remarks: "Synced from Railway DB",
-              enteredBy: "System",
-            })) as unknown as SettlementRow[];
-            localStorage.setItem(STORAGE_KEY_SETTLEMENTS, JSON.stringify(mapped));
-          }
-        } catch {}
-      }
-      setRefreshKey((k) => k + 1);
-    });
+    loadFromApi();
 
     return () => {
       active = false;
@@ -90,17 +107,49 @@ export function SalesVsCollectionView() {
     };
   }, [todayIso]);
 
-  // Synchronize directly with Wholesale Settlement records
+  // Synchronize directly with Wholesale Settlement records (localStorage + Railway DB)
   const allSettlements = useMemo<SettlementRow[]>(() => {
+    let localRows: SettlementRow[] = [];
     try {
       const raw = localStorage.getItem(STORAGE_KEY_SETTLEMENTS);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) localRows = parsed;
       }
     } catch (e) {}
-    return INITIAL_SETTLEMENTS;
-  }, [fromDate, toDate, refreshKey]);
+
+    if (localRows.length === 0 && dbSettlements.length === 0) {
+      return INITIAL_SETTLEMENTS;
+    }
+
+    const merged = new Map<string, SettlementRow>();
+    for (const r of localRows) {
+      const iso = normalizeDateToIso(r.date) || r.date;
+      const key = `${iso}::${String(r.vehicleNumber || "").trim().toUpperCase()}`;
+      merged.set(key, r);
+    }
+    for (const dbRow of dbSettlements) {
+      const iso = normalizeDateToIso(dbRow.date) || dbRow.date;
+      const key = `${iso}::${String(dbRow.vehicleNumber || "").trim().toUpperCase()}`;
+      const existing = merged.get(key);
+      if (existing) {
+        merged.set(key, {
+          ...existing,
+          countedCash: dbRow.countedCash ?? existing.countedCash,
+          cashReceived: dbRow.cashReceived ?? existing.cashReceived,
+          qrPayment: dbRow.qrPayment ?? existing.qrPayment,
+          bankPayment: dbRow.bankPayment ?? existing.bankPayment,
+          diff: dbRow.diff ?? existing.diff,
+          denominations: dbRow.denominations || existing.denominations,
+          remarks: dbRow.remarks || existing.remarks,
+          enteredBy: dbRow.enteredBy || existing.enteredBy,
+        });
+      } else {
+        merged.set(key, dbRow);
+      }
+    }
+    return Array.from(merged.values());
+  }, [fromDate, toDate, refreshKey, dbSettlements]);
 
   // Filter settlements inside applied date range [appliedFromDate, appliedToDate]
   const dateFilteredSettlements = useMemo(() => {
