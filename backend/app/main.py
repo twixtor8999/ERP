@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -82,6 +83,9 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # ty
 
 # Custom context middleware (request ID, execution timer, branch context)
 app.add_middleware(RequestContextMiddleware)
+
+# Compress large JSON responses (>1 KB) over the network
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # Cross-Origin Resource Sharing (CORS)
 app.add_middleware(

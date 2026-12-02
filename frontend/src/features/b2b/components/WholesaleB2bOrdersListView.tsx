@@ -26,10 +26,9 @@ export function WholesaleB2bOrdersListView() {
   const todayIso = getIstDateString();
 
   // Default filter window covers recent active orders so live + backup orders appear cleanly
-  const defaultFrom = "2026-11-01";
-  const [fromDate, setFromDate] = useState(defaultFrom);
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFromDate, setAppliedFromDate] = useState(defaultFrom);
+  const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
   const [pageSearch, setPageSearch] = useState("");
 

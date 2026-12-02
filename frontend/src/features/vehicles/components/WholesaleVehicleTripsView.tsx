@@ -27,14 +27,7 @@ export function WholesaleVehicleTripsView() {
   // Dynamic today ISO date (IST)
   const todayIso = getIstDateString();
 
-  const [fromDate, setFromDate] = useState(() => {
-    const stored = getStoredTrips();
-    if (stored.length > 0) {
-      const dates = stored.map((t) => t.date).filter(Boolean).sort();
-      if (dates[0]) return dates[0];
-    }
-    return "2026-10-01";
-  });
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTripToEdit, setSelectedTripToEdit] = useState<VehicleTripRecord | null>(null);

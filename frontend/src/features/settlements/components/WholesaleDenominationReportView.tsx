@@ -26,23 +26,9 @@ export const WholesaleDenominationReportView: React.FC = () => {
   // Today's IST date in YYYY-MM-DD
   const todayIso = getIstDateString();
 
-  const [fromDate, setFromDate] = useState(() => {
-    const stored = getStoredDenominations();
-    if (stored.length > 0) {
-      const dates = stored.map((r) => r.date).filter(Boolean).sort();
-      if (dates[0]) return dates[0];
-    }
-    return "2026-10-01";
-  });
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFromDate, setAppliedFromDate] = useState(() => {
-    const stored = getStoredDenominations();
-    if (stored.length > 0) {
-      const dates = stored.map((r) => r.date).filter(Boolean).sort();
-      if (dates[0]) return dates[0];
-    }
-    return "2026-10-01";
-  });
+  const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
 
   const [records, setRecords] = useState<VehicleDenominationRecord[]>(() => getStoredDenominations());

@@ -1,4 +1,4 @@
-import axios, { type InternalAxiosRequestConfig, type AxiosError } from "axios";
+import axios, { type InternalAxiosRequestConfig, type AxiosError, type AxiosRequestConfig, type AxiosResponse } from "axios";
 import { tokenStorage } from "@/lib/auth/token-storage";
 
 export const apiClient = axios.create({
@@ -9,6 +9,76 @@ export const apiClient = axios.create({
     "Content-Type": "application/json",
   },
 });
+
+// RAM-only GET cache (zero localStorage): capped at 25 entries, 60s TTL
+const RAM_CACHE_MAX_ENTRIES = 25;
+const RAM_CACHE_TTL_MS = 60_000;
+const ramGetCache = new Map<string, { ts: number; response: AxiosResponse<any> }>();
+const inflightGetRequests = new Map<string, Promise<AxiosResponse<any>>>();
+
+export function clearApiRamCache(): void {
+  ramGetCache.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("crm_order_placed", clearApiRamCache);
+  window.addEventListener("orders_updated", clearApiRamCache);
+}
+
+function buildGetCacheKey(url: string, config?: AxiosRequestConfig): string {
+  const cleanUrl = url.startsWith("/") ? url : `/${url}`;
+  const paramsStr = config?.params ? JSON.stringify(config.params) : "";
+  const branchHdr = (config?.headers as Record<string, any> | undefined)?.["X-Branch-ID"] || "";
+  return `${cleanUrl}?${paramsStr}#${branchHdr}`;
+}
+
+function shouldCacheGet(url: string, config?: AxiosRequestConfig): boolean {
+  if (!url) return false;
+  if (url.includes("/auth/") || url.includes("/health")) return false;
+  if (config?.responseType === "blob" || config?.responseType === "arraybuffer") return false;
+  const cc = (config?.headers as Record<string, any> | undefined)?.["Cache-Control"];
+  if (cc === "no-cache" || cc === "no-store") return false;
+  return true;
+}
+
+const rawGet = apiClient.get.bind(apiClient);
+apiClient.get = function cachedGet<T = any, R = AxiosResponse<T>, D = any>(
+  url: string,
+  config?: AxiosRequestConfig<D>
+): Promise<R> {
+  if (!shouldCacheGet(url, config)) {
+    return rawGet<T, R, D>(url, config);
+  }
+  const key = buildGetCacheKey(url, config);
+  const hit = ramGetCache.get(key);
+  if (hit && Date.now() - hit.ts < RAM_CACHE_TTL_MS) {
+    // Refresh LRU order
+    ramGetCache.delete(key);
+    ramGetCache.set(key, hit);
+    return Promise.resolve(hit.response as unknown as R);
+  }
+  if (hit) {
+    ramGetCache.delete(key);
+  }
+  const existingInflight = inflightGetRequests.get(key);
+  if (existingInflight) {
+    return existingInflight as Promise<R>;
+  }
+  const reqPromise = rawGet<T, R, D>(url, config)
+    .then((res) => {
+      if (ramGetCache.size >= RAM_CACHE_MAX_ENTRIES) {
+        const oldestKey = ramGetCache.keys().next().value;
+        if (oldestKey !== undefined) ramGetCache.delete(oldestKey);
+      }
+      ramGetCache.set(key, { ts: Date.now(), response: res as unknown as AxiosResponse<any> });
+      return res;
+    })
+    .finally(() => {
+      inflightGetRequests.delete(key);
+    });
+  inflightGetRequests.set(key, reqPromise as unknown as Promise<AxiosResponse<any>>);
+  return reqPromise;
+} as typeof apiClient.get;
 
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   if (config.url && !config.url.startsWith("http://") && !config.url.startsWith("https://")) {
@@ -31,7 +101,13 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 let refreshPromise: Promise<string | null> | null = null;
 
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const method = (response.config?.method || "get").toLowerCase();
+    if (method !== "get" && method !== "head" && method !== "options") {
+      clearApiRamCache();
+    }
+    return response;
+  },
   async (error: AxiosError) => {
     const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
 

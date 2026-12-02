@@ -25,14 +25,7 @@ import { downloadCsv } from "@/lib/utilities/exportUtils";
 export function WholesaleExpensesView() {
   const navigate = useNavigate();
   const todayIso = getIstDateString();
-  const [fromDate, setFromDate] = useState(() => {
-    const stored = getStoredExpenses();
-    if (stored.length > 0) {
-      const dates = stored.map((e) => e.date).filter(Boolean).sort();
-      if (dates[0]) return dates[0];
-    }
-    return "2026-10-01";
-  });
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
 

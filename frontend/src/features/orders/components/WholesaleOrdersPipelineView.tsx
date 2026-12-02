@@ -260,14 +260,21 @@ export function WholesaleOrdersPipelineView() {
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
   const [justMovedToInvoiceIds, setJustMovedToInvoiceIds] = useState<Set<string>>(new Set());
 
-  // Date filters defaulting to 1st of current month -> today (IST)
+  // Date filters defaulting to today (IST) and resetting to today on tab switch
   const todayStr = getIstDateString();
-  const monthStartStr = `${todayStr.slice(0, 7)}-01`;
-  const [fromDate, setFromDate] = useState(monthStartStr);
+  const [fromDate, setFromDate] = useState(todayStr);
   const [toDate, setToDate] = useState(todayStr);
-  const [appliedFromDate, setAppliedFromDate] = useState(monthStartStr);
+  const [appliedFromDate, setAppliedFromDate] = useState(todayStr);
   const [appliedToDate, setAppliedToDate] = useState(todayStr);
   const [pageSearch, setPageSearch] = useState("");
+
+  useEffect(() => {
+    const today = getIstDateString();
+    setFromDate(today);
+    setToDate(today);
+    setAppliedFromDate(today);
+    setAppliedToDate(today);
+  }, [activeTab]);
 
   const isFetchingOrdersRef = useRef(false);
   const ordersReqSeqRef = useRef(0);

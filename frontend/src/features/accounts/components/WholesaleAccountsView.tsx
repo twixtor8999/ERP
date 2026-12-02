@@ -92,9 +92,9 @@ export function WholesaleAccountsView() {
 
   // Date range filter defaults to start of operational period up to current IST date
   const todayIso = getIstDateString();
-  const [fromDate, setFromDate] = useState("2026-10-01");
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFromDate, setAppliedFromDate] = useState("2026-10-01");
+  const [appliedFromDate, setAppliedFromDate] = useState(todayIso);
   const [appliedToDate, setAppliedToDate] = useState(todayIso);
   const [allDatesActive, setAllDatesActive] = useState(false);
   const [apiRev, setApiRev] = useState(0);
