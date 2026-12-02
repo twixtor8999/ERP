@@ -1,4 +1,4 @@
-export type PnlTab = 'pl' | 'plo' | 'plc' | 'plv' | 'pls';
+export type PnlTab = 'pl' | 'plo' | 'plc' | 'plv' | 'pls' | 'pli';
 
 export interface PnlOrderItem {
   s: number | string; // sku id

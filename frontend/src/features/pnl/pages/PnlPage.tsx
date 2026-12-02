@@ -6,6 +6,7 @@ import { WholesaleOrderWiseProfitView } from '../components/WholesaleOrderWisePr
 import { WholesaleCrmWiseProfitView } from '../components/WholesaleCrmWiseProfitView';
 import { WholesaleVehicleWiseProfitView } from '../components/WholesaleVehicleWiseProfitView';
 import { WholesaleProfitSharingView } from '../components/WholesaleProfitSharingView';
+import { WholesaleItemWiseProfitView } from '../components/WholesaleItemWiseProfitView';
 import { PnlTab } from '../types';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
@@ -19,7 +20,7 @@ export function PnlPage() {
   // Tab state
   const tabParam = (searchParams.get('tab') || 'pl') as PnlTab;
   const [activeTab, setActiveTab] = useState<PnlTab>(
-    ['pl', 'plo', 'plc', 'plv', 'pls'].includes(tabParam) ? tabParam : 'pl'
+    ['pl', 'plo', 'plc', 'plv', 'pls', 'pli'].includes(tabParam) ? tabParam : 'pl'
   );
 
   // Dynamic date range state defaulting to Month-to-Date for comprehensive P&L visibility
@@ -50,7 +51,7 @@ export function PnlPage() {
   void pnlSyncTick;
 
   useEffect(() => {
-    if (tabParam && ['pl', 'plo', 'plc', 'plv', 'pls'].includes(tabParam)) {
+    if (tabParam && ['pl', 'plo', 'plc', 'plv', 'pls', 'pli'].includes(tabParam)) {
       setActiveTab(tabParam as PnlTab);
     }
   }, [tabParam]);
@@ -180,6 +181,16 @@ export function PnlPage() {
 
       {activeTab === 'pls' && (
         <WholesaleProfitSharingView
+          fromDate={fromDate}
+          toDate={toDate}
+          onFromChange={setFromDate}
+          onToChange={setToDate}
+          onSubmit={handleSubmit}
+        />
+      )}
+
+      {activeTab === 'pli' && (
+        <WholesaleItemWiseProfitView
           fromDate={fromDate}
           toDate={toDate}
           onFromChange={setFromDate}
