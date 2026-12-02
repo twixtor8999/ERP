@@ -243,7 +243,7 @@ export function WholesaleSettlementView() {
         });
       }
 
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=200");
+      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
       if (!Array.isArray(res.data) || res.data.length === 0) return;
 
       const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
@@ -254,7 +254,7 @@ export function WholesaleSettlementView() {
 
       for (const bo of res.data) {
         const sUpper = String(bo.status || "").toUpperCase();
-        if (sUpper !== "DELIVERED" && sUpper !== "RETURNED") continue;
+        if (sUpper !== "DELIVERED" && sUpper !== "COMPLETED" && sUpper !== "RETURNED") continue;
 
         const orderNo = bo.order_number || `ORD-${bo.id}`;
         const existing = byOrderNo.get(orderNo);
@@ -288,7 +288,7 @@ export function WholesaleSettlementView() {
             balance: 0,
             stage: targetStage,
             status: targetStatus,
-            deliveredAt: existing?.deliveredAt || (bo.delivered && bo.delivered !== "—" ? bo.delivered : todayStr),
+            deliveredAt: existing?.deliveredAt || (bo.delivered && bo.delivered !== "—" ? bo.delivered : bo.order_date || todayStr),
             paymentMode:
               existing?.paymentMode ||
               (bo.payment_method === "QR" ? "QR" : bo.payment_method === "CASH_AND_QR" ? "Split" : "Cash"),

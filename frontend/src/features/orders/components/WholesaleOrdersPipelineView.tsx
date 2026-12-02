@@ -280,7 +280,11 @@ export function WholesaleOrdersPipelineView() {
         void fetchLiveOrders(start, end);
         return;
       }
-      if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+      if (res.data && Array.isArray(res.data)) {
+        if (res.data.length === 0) {
+          setOrders([]);
+          return;
+        }
         setOrders((prev) => {
           const prevMap = new Map<string, PipelineOrder>();
           for (const o of prev) {
@@ -308,7 +312,7 @@ export function WholesaleOrdersPipelineView() {
             // Determine stage based on db status, timestamp indicators, or existing stage
             let stage: PipelineOrder["stage"] = "packing";
             const sUpper = (bo.status || "").toUpperCase();
-            if (sUpper === "DELIVERED") stage = "completed";
+            if (sUpper === "DELIVERED" || sUpper === "COMPLETED") stage = "completed";
             else if (sUpper === "RETURNED") stage = "return";
             else if (sUpper === "CANCELLED") stage = "cancelled";
             else if (existing && (existing.stage === "completed" || existing.stage === "return" || existing.stage === "cancelled")) stage = existing.stage;
