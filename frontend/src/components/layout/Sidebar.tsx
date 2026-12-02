@@ -5,6 +5,7 @@ import { SidebarNav } from "@/components/navigation/SidebarNav";
 import { hasVisibleSidebar } from "@/lib/permissions/screenAccess";
 import { useAuthStore } from "@/stores/auth.store";
 import { useBranchStore } from "@/stores/branch.store";
+import { clearApiRamCache } from "@/lib/api/client";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { cn } from "@/lib/utilities/cn";
 
@@ -81,7 +82,11 @@ export function Sidebar() {
                 value={activeBranch?.id || availableBranches[0]?.id || ""}
                 onChange={(e) => {
                   const found = availableBranches.find((b) => b.id === e.target.value);
-                  if (found) setActiveBranch(found);
+                  if (found) {
+                    clearApiRamCache();
+                    setActiveBranch(found);
+                    window.dispatchEvent(new CustomEvent("branch_changed", { detail: found }));
+                  }
                 }}
                 aria-label="Select branch"
                 className="w-full bg-[#142138] border border-[#2c4470] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-cyan-400 cursor-pointer truncate"

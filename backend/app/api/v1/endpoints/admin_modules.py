@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Date, func, or_, select, text
@@ -1127,15 +1127,70 @@ class ImportProductBatchPayload(BaseModel):
     rows: list[ImportProductRow]
 
 
+def _parse_excel_rows(file_bytes: bytes, filename: str) -> list[dict[str, str]]:
+    """Parse an uploaded .xlsx or .csv file into normalized header->value dicts."""
+    if filename.lower().endswith(".csv"):
+        text_data = file_bytes.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text_data))
+        return [
+            {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items() if k is not None}
+            for row in reader
+            if any(str(v or "").strip() for v in row.values())
+        ]
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    ws = wb.active
+    if ws is None:
+        return []
+    raw_rows = list(ws.iter_rows(values_only=True))
+    if not raw_rows:
+        return []
+    headers = [str(h or "").strip().lower() for h in raw_rows[0]]
+    out: list[dict[str, str]] = []
+    for r in raw_rows[1:]:
+        if not any(c is not None and str(c).strip() for c in r):
+            continue
+        out.append({
+            headers[i]: str(r[i]).strip() if i < len(r) and r[i] is not None else ""
+            for i in range(len(headers))
+            if headers[i]
+        })
+    return out
+
+
 @router.post("/products/import", dependencies=[Depends(require_admin_user)])
 def import_product_batch(
     payload: ImportProductBatchPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Bulk import products from CSV/Excel data."""
-    branch = db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
-    warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == current_user.organization_id)) if branch else None
+    """Bulk import products from CSV/Excel data, scoping opening stock to active branch warehouse."""
+    eff_branch_id = (x_branch_id or "").strip() or None
+    branch = (
+        db.scalar(select(Branch).where(Branch.id == eff_branch_id, Branch.organization_id == current_user.organization_id))
+        if eff_branch_id
+        else None
+    )
+    if not branch:
+        branch = db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
+    warehouse = (
+        db.scalar(select(Warehouse).where(Warehouse.branch_id == branch.id, Warehouse.organization_id == current_user.organization_id))
+        if branch
+        else None
+    )
+    if branch and not warehouse:
+        warehouse = Warehouse(
+            id=str(uuid.uuid4()),
+            organization_id=current_user.organization_id,
+            branch_id=branch.id,
+            name=f"{branch.name} Warehouse",
+            code=f"WH-{branch.code[:12]}",
+            is_default=True,
+            is_active=True,
+        )
+        db.add(warehouse)
+        db.flush()
 
     # Load categories, uoms, taxes
     cats = {c.name.lower(): c.id for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == current_user.organization_id)).all()}
@@ -1251,6 +1306,53 @@ def import_product_batch(
         "created": created_count,
         "updated": updated_count,
     }
+
+
+@router.post("/products/import-excel", dependencies=[Depends(require_admin_user)])
+async def import_products_excel(
+    file: UploadFile = File(...),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Bulk import SKUs + branch opening stock from an uploaded .xlsx or .csv file."""
+    content = await file.read()
+    parsed = _parse_excel_rows(content, file.filename or "skus.xlsx")
+    if not parsed:
+        raise HTTPException(status_code=400, detail="No rows found in uploaded file")
+
+    def _f(val: str, default: float = 0.0) -> float:
+        try:
+            return float(str(val).replace(",", "").strip()) if str(val).strip() else default
+        except ValueError:
+            return default
+
+    import_rows: list[ImportProductRow] = []
+    for r in parsed:
+        name = r.get("sku name") or r.get("name") or r.get("item name") or r.get("product name") or ""
+        if not name:
+            continue
+        import_rows.append(
+            ImportProductRow(
+                name=name,
+                code=r.get("code") or r.get("sku code") or None,
+                category=r.get("category") or r.get("main category") or None,
+                uom=r.get("uom") or None,
+                hsn=r.get("hsn") or r.get("hsn code") or None,
+                gst=_f(r.get("gst %") or r.get("gst") or r.get("gst rate") or "", 5.0),
+                cost_price=_f(r.get("grn price") or r.get("cost price") or r.get("cost") or "", 0.0),
+                selling_price=_f(r.get("selling price") or r.get("price") or r.get("rate") or "", 0.0),
+                stock=_f(r.get("stock") or r.get("qty") or r.get("opening stock") or "", 0.0),
+            )
+        )
+    if not import_rows:
+        raise HTTPException(status_code=400, detail="No valid SKU rows found (expected 'SKU Name' column)")
+    return import_product_batch(
+        payload=ImportProductBatchPayload(rows=import_rows),
+        x_branch_id=x_branch_id,
+        current_user=current_user,
+        db=db,
+    )
 
 
 @router.get("/categories")
@@ -2388,18 +2490,44 @@ def is_valid_real_customer(name: str | None, phone: str | None) -> bool:
     return True
 
 
+def _resolve_customer_branch_scope(
+    db: Session, org_id: str, x_branch_id: str | None
+) -> tuple[str | None, bool]:
+    """Return (effective_branch_id, is_hq_or_default) for customer scoping."""
+    hq = db.scalar(
+        select(Branch).where(Branch.organization_id == org_id, Branch.is_headquarters == True)
+    )
+    if not hq:
+        hq = db.scalar(
+            select(Branch).where(Branch.organization_id == org_id).order_by(Branch.created_at.asc())
+        )
+    req_bid = (x_branch_id or "").strip() or None
+    if not req_bid or (hq and req_bid == hq.id):
+        return (hq.id if hq else None), True
+    return req_bid, False
+
+
 @router.get("/customers")
 def list_admin_customers(
     search: str | None = None,
     limit: int = Query(default=5000, ge=1, le=10000),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    eff_bid, is_hq = _resolve_customer_branch_scope(db, current_user.organization_id, x_branch_id)
     stmt = (
         select(Customer)
         .options(joinedload(Customer.addresses))
         .where(Customer.organization_id == current_user.organization_id)
     )
+    if is_hq:
+        if eff_bid:
+            stmt = stmt.where(or_(Customer.branch_id.is_(None), Customer.branch_id == eff_bid))
+        else:
+            stmt = stmt.where(Customer.branch_id.is_(None))
+    elif eff_bid:
+        stmt = stmt.where(Customer.branch_id == eff_bid)
     if search and search.strip():
         s = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -2512,16 +2640,19 @@ def delete_admin_customer(
 @router.post("/customers", status_code=status.HTTP_201_CREATED)
 def create_admin_customer(
     payload: CreateCustomerPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    eff_bid, _is_hq = _resolve_customer_branch_scope(db, current_user.organization_id, x_branch_id)
     phone_clean = payload.phone.strip().replace(" ", "")
-    existing = db.scalar(
-        select(Customer).where(
-            Customer.organization_id == current_user.organization_id,
-            Customer.phone == phone_clean,
-        )
+    existing_stmt = select(Customer).where(
+        Customer.organization_id == current_user.organization_id,
+        Customer.phone == phone_clean,
     )
+    if eff_bid:
+        existing_stmt = existing_stmt.where(Customer.branch_id == eff_bid)
+    existing = db.scalar(existing_stmt)
     if existing:
         raise HTTPException(status_code=400, detail=f"Customer with phone {phone_clean} is already registered")
 
@@ -2536,6 +2667,7 @@ def create_admin_customer(
     cust = Customer(
         id=str(uuid.uuid4()),
         organization_id=current_user.organization_id,
+        branch_id=eff_bid,
         customer_code=cust_code,
         customer_type="RETAIL",
         company_name=shop or full_name,
@@ -2609,6 +2741,86 @@ def create_admin_customer(
         "customer_code": cust.customer_code,
         "display_name": cust.display_name,
     }
+
+
+@router.post("/customers/import-excel", dependencies=[Depends(require_admin_user)])
+async def import_customers_excel(
+    file: UploadFile = File(...),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Bulk import customers from an uploaded .xlsx or .csv file into the active branch."""
+    content = await file.read()
+    parsed = _parse_excel_rows(content, file.filename or "customers.xlsx")
+    if not parsed:
+        raise HTTPException(status_code=400, detail="No rows found in uploaded file")
+
+    org_id = current_user.organization_id
+    eff_bid, _is_hq = _resolve_customer_branch_scope(db, org_id, x_branch_id)
+    code_seq = db.scalar(select(func.count(Customer.id)).where(Customer.organization_id == org_id)) or 0
+
+    created = 0
+    skipped = 0
+    for r in parsed:
+        name = (r.get("name") or r.get("customer name") or "").strip()
+        phone = (r.get("phone") or r.get("mobile") or "").strip().replace(" ", "")
+        if not name or not phone:
+            skipped += 1
+            continue
+        exists_stmt = select(Customer).where(Customer.organization_id == org_id, Customer.phone == phone)
+        if eff_bid:
+            exists_stmt = exists_stmt.where(Customer.branch_id == eff_bid)
+        if db.scalar(exists_stmt):
+            skipped += 1
+            continue
+
+        code_seq += 1
+        shop = (r.get("shop name") or r.get("shop") or r.get("company name") or name).strip()
+        village = (r.get("village") or r.get("city") or "Bijapur").strip()
+        route = (r.get("route") or village or "Main").strip()
+        kn_name = (r.get("kannada name") or r.get("name_kannada") or "").strip() or None
+        parts = name.split(" ", 1)
+
+        cust = Customer(
+            id=str(uuid.uuid4()),
+            organization_id=org_id,
+            branch_id=eff_bid,
+            customer_code=f"CUST-{code_seq:04d}",
+            customer_type="RETAIL",
+            company_name=shop,
+            first_name=parts[0],
+            last_name=parts[1] if len(parts) > 1 else None,
+            display_name=shop,
+            name_kannada=kn_name,
+            phone=phone,
+            email=f"customer_{phone}@siddeshwar.in",
+            credit_limit=Decimal("0.00"),
+            current_balance=Decimal("0.00"),
+            is_active=True,
+        )
+        db.add(cust)
+        db.add(
+            CustomerAddress(
+                id=str(uuid.uuid4()),
+                customer_id=cust.id,
+                address_type="shipping",
+                address_line1=f"{shop}, {village}, {route}",
+                address_line2=route,
+                city=village,
+                state="Karnataka",
+                postal_code="586101",
+                country="India",
+                is_default=True,
+                recipient_name=shop,
+                phone=phone,
+                landmark=route,
+            )
+        )
+        created += 1
+
+    db.commit()
+    return {"message": f"Imported {created} customers ({skipped} skipped)", "created": created, "skipped": skipped}
 
 
 class ReceivePaymentPayload(BaseModel):

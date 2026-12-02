@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useBranchStore } from "@/stores/branch.store";
 
 export interface BulkSkuDraftRow {
   name: string;
@@ -26,6 +27,8 @@ const emptyRow = (): BulkSkuDraftRow => ({
 
 export function WholesaleBulkAddSkuView() {
   const navigate = useNavigate();
+  const { activeBranch } = useBranchStore();
+  const isSecondaryBranch = Boolean(activeBranch && !activeBranch.isHeadquarters && activeBranch.code !== "HQ-01");
   const [rows, setRows] = useState<BulkSkuDraftRow[]>(() => [
     emptyRow(),
     emptyRow(),
@@ -140,6 +143,34 @@ export function WholesaleBulkAddSkuView() {
     }
   };
 
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.name.toLowerCase().endsWith(".csv")) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      await handleCsvUpload({ target: { files: dt.files, value: "" } } as unknown as React.ChangeEvent<HTMLInputElement>);
+      return;
+    }
+    setSaving(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await apiClient.post<{ message?: string; created?: number; updated?: number }>(
+        "/api/v1/admin/products/import-excel",
+        formData,
+        { headers: { "Content-Type": "multipart/form-data" } }
+      );
+      toast.success(res.data?.message || `Imported ${res.data?.created || 0} SKUs`);
+      navigate("/products?tab=list");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to import SKU Excel file");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-4 pb-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -161,6 +192,18 @@ export function WholesaleBulkAddSkuView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isSecondaryBranch && (
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              Import Excel (.xlsx)
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={handleExcelUpload}
+              />
+            </label>
+          )}
           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
             <Upload className="w-3.5 h-3.5 text-blue-600" />
             Upload CSV

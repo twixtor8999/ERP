@@ -10,9 +10,11 @@ import {
   Trash2,
   Phone,
   FileSpreadsheet,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useBranchStore } from "@/stores/branch.store";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
 import {
   getStoredCustomers,
@@ -25,15 +27,17 @@ import { CustomerDetailView } from "./CustomerDetailView";
 
 export function WholesaleCustomersListView() {
   const navigate = useNavigate();
+  const { activeBranch } = useBranchStore();
+  const isSecondaryBranch = Boolean(activeBranch && !activeBranch.isHeadquarters && activeBranch.code !== "HQ-01");
   const [customers, setCustomers] = useState<CustomerRecord[]>(() => getStoredCustomers());
   const routes = getStoredRoutes();
 
-  // Load from Railway backend on mount
+  // Load from Railway backend on mount or branch switch
   useEffect(() => {
     loadCustomersFromApi().then((data) => {
-      if (data && data.length > 0) setCustomers(data);
+      if (Array.isArray(data)) setCustomers(data);
     }).catch(() => { /* keep localStorage */ });
-  }, []);
+  }, [activeBranch?.id]);
 
   const [activeFilter, setActiveFilter] = useState<"all" | "active" | "inactive" | "unbilled">("all");
   const [unbilledPeriod, setUnbilledPeriod] = useState<"1" | "2">("1");
@@ -170,6 +174,26 @@ export function WholesaleCustomersListView() {
       ]
     );
     toast.success("Downloaded Customer Bulk Import Template (.xlsx)");
+  };
+
+  const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await apiClient.post<{ message?: string; created?: number }>(
+        "/api/v1/admin/customers/import-excel",
+        formData,
+        { headers: { "Content-Type": "multipart/form-data" } }
+      );
+      toast.success(res.data?.message || `Imported ${res.data?.created || 0} customers`);
+      const fresh = await loadCustomersFromApi();
+      if (Array.isArray(fresh)) setCustomers(fresh);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to import customers Excel");
+    }
   };
 
   // Dedicated 2nd Page: When a customer is clicked for View
@@ -355,6 +379,19 @@ export function WholesaleCustomersListView() {
             <Download className="w-3.5 h-3.5 text-slate-500" />
             Download Template
           </button>
+
+          {isSecondaryBranch && (
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition-colors cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              Import Excel
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={handleImportExcel}
+              />
+            </label>
+          )}
         </div>
       </div>
 

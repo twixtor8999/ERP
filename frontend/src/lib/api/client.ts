@@ -1,5 +1,6 @@
 import axios, { type InternalAxiosRequestConfig, type AxiosError, type AxiosRequestConfig, type AxiosResponse } from "axios";
 import { tokenStorage } from "@/lib/auth/token-storage";
+import { useBranchStore } from "@/stores/branch.store";
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "",
@@ -28,7 +29,10 @@ if (typeof window !== "undefined") {
 function buildGetCacheKey(url: string, config?: AxiosRequestConfig): string {
   const cleanUrl = url.startsWith("/") ? url : `/${url}`;
   const paramsStr = config?.params ? JSON.stringify(config.params) : "";
-  const branchHdr = (config?.headers as Record<string, any> | undefined)?.["X-Branch-ID"] || "";
+  const branchHdr =
+    (config?.headers as Record<string, any> | undefined)?.["X-Branch-ID"] ||
+    useBranchStore.getState().activeBranch?.id ||
+    "";
   return `${cleanUrl}?${paramsStr}#${branchHdr}`;
 }
 
@@ -92,6 +96,11 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = tokenStorage.getAccessToken();
   if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+
+  const activeBranchId = useBranchStore.getState().activeBranch?.id;
+  if (activeBranchId && !config.headers["X-Branch-ID"]) {
+    config.headers["X-Branch-ID"] = activeBranchId;
   }
 
   return config;
