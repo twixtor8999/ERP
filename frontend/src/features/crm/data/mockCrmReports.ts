@@ -48,6 +48,8 @@ export interface CrmOrderRecord {
   status: "placed" | "packed" | "dispatched" | "delivered" | "completed" | "cancelled";
   statusDisplay: string;
   total: number;
+  returnAmount?: number;
+  totalReturnAmount?: number;
   items: CrmOrderItem[];
 }
 
