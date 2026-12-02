@@ -1409,28 +1409,39 @@ export function WholesaleOrdersPipelineView() {
       return;
     }
 
-    const rows = exportList.map((o, idx) => [
-      idx + 1,
-      o.invoiceNo || "",
-      o.orderNo,
-      o.customerName,
-      o.shopName,
-      o.village,
-      o.route,
-      stripRoleSuffix(o.createdBy),
-      o.source,
-      `${o.orderDate}${o.orderTime ? ` ${o.orderTime}` : ""}`,
-      o.vehicleNo || "",
-      Number(o.total) || 0,
-      o.stage,
-    ]);
+    const includeVehicleCols = activeTab !== "packing" && activeTab !== "invoice";
+    const rows = exportList.map((o, idx) => {
+      const baseRow: Array<string | number> = [
+        idx + 1,
+        o.invoiceNo || "",
+        o.orderNo,
+        o.customerName,
+        o.village,
+        o.route,
+        stripRoleSuffix(o.createdBy),
+        o.source,
+        `${o.orderDate}${o.orderTime ? ` ${o.orderTime}` : ""}`,
+      ];
+      if (includeVehicleCols) {
+        baseRow.push(o.vehicleNo || "", Number(o.total) || 0, o.stage);
+      } else {
+        baseRow.push(Number(o.total) || 0);
+      }
+      return baseRow;
+    });
     const grandTotal = exportList.reduce((s, o) => s + (Number(o.total) || 0), 0);
+    const headers = includeVehicleCols
+      ? ["Sl", "Invoice No", "Order No", "Customer", "Village", "Route", "Order taken By", "Source", "Order Date", "Vehicle No", "Total (INR)", "Stage"]
+      : ["Sl", "Invoice No", "Order No", "Customer", "Village", "Route", "Order taken By", "Source", "Order Date", "Total (INR)"];
+    const summaryRow: Array<string | number> = includeVehicleCols
+      ? ["Total", "", `${rows.length} orders`, "", "", "", "", "", "", "", grandTotal, ""]
+      : ["Total", "", `${rows.length} orders`, "", "", "", "", "", "", grandTotal];
     downloadExcelXlsx(
       `Orders_${type.replace(/\s+/g, "_")}_${fromDate}_to_${toDate}.xlsx`,
       `Orders ${type}`,
-      ["Sl", "Invoice No", "Order No", "Customer", "Shop", "Village", "Route", "Order taken By", "Source", "Order Date", "Vehicle No", "Total (INR)", "Stage"],
+      headers,
       rows,
-      ["Total", "", `${rows.length} orders`, "", "", "", "", "", "", "", "", grandTotal, ""],
+      summaryRow,
       { plainNumbers: true }
     );
     toast.success(`Downloaded ${type} Excel (.xlsx · ${rows.length} orders)`);
