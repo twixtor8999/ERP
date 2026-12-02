@@ -182,13 +182,7 @@ export function WholesaleSettlementView() {
   const [pageSearch, setPageSearch] = useState("");
 
   // Duplicate returns state matching client v4.92 / v4.95
-  const [duplicateReturns, setDuplicateReturns] = useState<DuplicateReturnItem[]>(() => {
-    try {
-      const raw = localStorage.getItem("ai_smart_bazar_dup_returns_v1");
-      if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    return [];
-  });
+  const [duplicateReturns, setDuplicateReturns] = useState<DuplicateReturnItem[]>([]);
   const [showDupFixModal, setShowDupFixModal] = useState(false);
   const [isFixingDups, setIsFixingDups] = useState(false);
 
@@ -196,21 +190,7 @@ export function WholesaleSettlementView() {
   const [selectedVehicleSettlement, setSelectedVehicleSettlement] = useState<SettlementRow | null>(null);
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<SettlementInvoiceOrder | null>(null);
 
-  const [settlements, setSettlements] = useState<SettlementRow[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_SETTLEMENTS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const hasKA28AB3425 = parsed.some((r: SettlementRow) => r.vehicleNumber === "KA28AB3425");
-          if (hasKA28AB3425) return parsed;
-        }
-      }
-    } catch (e) {
-      console.error("Failed to load settlements", e);
-    }
-    return INITIAL_SETTLEMENTS;
-  });
+  const [settlements, setSettlements] = useState<SettlementRow[]>(INITIAL_SETTLEMENTS);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [pipelineRevision, setPipelineRevision] = useState(0);
   const [backendDeliveredOrders, setBackendDeliveredOrders] = useState<any[]>([]);
@@ -265,99 +245,60 @@ export function WholesaleSettlementView() {
       const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=1000");
       if (!Array.isArray(res.data) || res.data.length === 0) return;
 
-      let existingList: any[] = [];
-      try {
-        const raw = localStorage.getItem("crm_wholesale_pipeline_orders");
-        const parsed = raw ? JSON.parse(raw) : [];
-        if (Array.isArray(parsed)) existingList = parsed;
-      } catch {}
-      const byOrderNo = new Map<string, any>(existingList.map((o: any) => [o.orderNo, o]));
       const mappedDelivered: any[] = [];
-      let changed = false;
 
       for (const bo of res.data) {
         const sUpper = String(bo.status || "").toUpperCase();
         if (sUpper !== "DELIVERED" && sUpper !== "COMPLETED" && sUpper !== "RETURNED") continue;
 
         const orderNo = bo.order_number || `ORD-${bo.id}`;
-        const existing = byOrderNo.get(orderNo);
         const boTot = Number(bo.total_amount || 0);
         const boRet = typeof bo.return_amount === "number" ? bo.return_amount : 0;
         const isFullReturn = sUpper === "RETURNED" || (boTot > 0 && boRet >= boTot);
         const targetStage = isFullReturn ? "return" : "completed";
         const targetStatus = isFullReturn ? "returned" : "delivered";
 
-        const mergedOrder = {
-          ...(existing || {}),
-          id: bo.id || existing?.id || `ord-${orderNo}`,
+        mappedDelivered.push({
+          id: bo.id || `ord-${orderNo}`,
           orderNo,
-          invoiceNo: bo.invoice_number || existing?.invoiceNo || orderNo.replace("ORD-", "INV-"),
-          customerName: bo.customer_name || existing?.customerName || "Customer",
-          shopName: bo.shop_name || existing?.shopName || "Store",
-          village: bo.village || existing?.village || "Bijapur",
-          route: bo.route || existing?.route || "Bijapur",
-          createdBy: bo.created_by || existing?.createdBy || "Staff",
-          orderDate: existing?.orderDate || bo.order_date || todayStr,
-          orderTime: existing?.orderTime || "10:00 am",
-          vehicleNo: bo.vehicle_no || existing?.vehicleNo || "",
-          total: typeof existing?.total === "number" ? existing.total : Number(bo.total_amount || 0),
+          invoiceNo: bo.invoice_number || orderNo.replace("ORD-", "INV-"),
+          customerName: bo.customer_name || "Customer",
+          shopName: bo.shop_name || "Store",
+          village: bo.village || "Bijapur",
+          route: bo.route || "Bijapur",
+          createdBy: bo.created_by || "Staff",
+          orderDate: bo.order_date || todayStr,
+          orderTime: "10:00 am",
+          vehicleNo: bo.vehicle_no || "",
+          total: Number(bo.total_amount || 0),
           balance: 0,
           stage: targetStage,
           status: targetStatus,
-          deliveredAt: existing?.deliveredAt || (bo.delivered && bo.delivered !== "—" ? bo.delivered : bo.order_date || todayStr),
+          deliveredAt: bo.delivered && bo.delivered !== "—" ? bo.delivered : bo.order_date || todayStr,
           paymentMode:
-            existing?.paymentMode ||
-            (bo.payment_method === "QR" ? "QR" : bo.payment_method === "CASH_AND_QR" ? "Split" : "Cash"),
-          cashPaid: existing?.cashPaid ?? (typeof bo.cash_paid === "number" ? bo.cash_paid : undefined),
-          qrPaid: existing?.qrPaid ?? (typeof bo.qr_paid === "number" ? bo.qr_paid : undefined),
-          returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : existing?.returnAmount,
-          totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
-          utrNumber: existing?.utrNumber || bo.utr_number || undefined,
-          items:
-            existing?.items ||
-            (Array.isArray(bo.items)
-              ? bo.items.map((it: any) => ({
-                  name: it.product_name || it.name || "Item",
-                  unit: it.unit || "Unit",
-                  qty: Number(it.quantity ?? it.qty) || 1,
-                  price: Number(it.unit_price ?? it.price ?? it.rate) || 0,
-                  rate: Number(it.unit_price ?? it.rate ?? it.price) || 0,
-                  amount: Number(it.total_amount ?? it.amount) || 0,
-                }))
-              : []),
-        };
-
-        mappedDelivered.push(mergedOrder);
-
-        if (
-          !existing ||
-          existing.stage !== targetStage ||
-          (!existing.deliveredAt && bo.delivered && bo.delivered !== "—") ||
-          (typeof bo.cash_paid === "number" && existing.cashPaid == null) ||
-          (typeof bo.qr_paid === "number" && existing.qrPaid == null) ||
-          (typeof bo.return_amount === "number" && existing.returnAmount !== bo.return_amount) ||
-          (typeof bo.total_return_amount === "number" && existing.totalReturnAmount !== bo.total_return_amount) ||
-          (bo.utr_number && !existing.utrNumber) ||
-          (bo.vehicle_no && existing.vehicleNo !== bo.vehicle_no) ||
-          (bo.customer_name && existing.customerName !== bo.customer_name)
-        ) {
-          changed = true;
-          byOrderNo.set(orderNo, mergedOrder);
-        }
+            bo.payment_method === "QR" ? "QR" : bo.payment_method === "CASH_AND_QR" ? "Split" : "Cash",
+          cashPaid: typeof bo.cash_paid === "number" ? bo.cash_paid : undefined,
+          qrPaid: typeof bo.qr_paid === "number" ? bo.qr_paid : undefined,
+          returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : undefined,
+          totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : undefined,
+          utrNumber: bo.utr_number || undefined,
+          items: Array.isArray(bo.items)
+            ? bo.items.map((it: any) => ({
+                name: it.product_name || it.name || "Item",
+                unit: it.unit || "Unit",
+                qty: Number(it.quantity ?? it.qty) || 1,
+                price: Number(it.unit_price ?? it.price ?? it.rate) || 0,
+                rate: Number(it.unit_price ?? it.rate ?? it.price) || 0,
+                amount: Number(it.total_amount ?? it.amount) || 0,
+              }))
+            : [],
+        });
       }
 
       setBackendDeliveredOrders(mappedDelivered);
-
-      if (changed) {
-        try {
-          localStorage.setItem("crm_wholesale_pipeline_orders", JSON.stringify(Array.from(byOrderNo.values())));
-        } catch {
-          // Ignore localStorage quota overflow
-        }
-        setPipelineRevision((r) => r + 1);
-      }
+      setPipelineRevision((r) => r + 1);
     } catch {
-      // Fallback to localStorage data cleanly
+      // Ignore network errors cleanly
     }
   }, [todayStr]);
 
@@ -559,11 +500,7 @@ export function WholesaleSettlementView() {
     await new Promise((r) => setTimeout(r, 1200));
 
     setDuplicateReturns([]);
-    try {
-      localStorage.setItem("ai_smart_bazar_dup_returns_v1", JSON.stringify([]));
-      window.dispatchEvent(new Event("storage"));
-      window.dispatchEvent(new Event("settlements_updated"));
-    } catch (e) {}
+    window.dispatchEvent(new Event("settlements_updated"));
 
     setIsFixingDups(false);
     setShowDupFixModal(false);
@@ -576,20 +513,6 @@ export function WholesaleSettlementView() {
   const deliveredOrdersByGroup = useMemo(() => {
     const deliveredGroups: Record<string, any[]> = {};
     const combinedByOrderNo = new Map<string, any>();
-
-    if (typeof window !== "undefined") {
-      try {
-        const storedPipeline = localStorage.getItem("crm_wholesale_pipeline_orders");
-        const pipelineOrders = storedPipeline ? JSON.parse(storedPipeline) : [];
-        if (Array.isArray(pipelineOrders)) {
-          for (const po of pipelineOrders) {
-            if (isDeliveredPipelineOrder(po) && po.orderNo) {
-              combinedByOrderNo.set(po.orderNo, po);
-            }
-          }
-        }
-      } catch {}
-    }
 
     for (const po of backendDeliveredOrders) {
       if (isDeliveredPipelineOrder(po) && po.orderNo) {

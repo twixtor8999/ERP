@@ -47,7 +47,7 @@ apiClient.get = function cachedGet<T = any, R = AxiosResponse<T>, D = any>(
   config?: AxiosRequestConfig<D>
 ): Promise<R> {
   if (!shouldCacheGet(url, config)) {
-    return rawGet<T, R, D>(url, config);
+    return rawGet<T, R, D>(url, config) as unknown as Promise<R>;
   }
   const key = buildGetCacheKey(url, config);
   const hit = ramGetCache.get(key);
@@ -77,7 +77,7 @@ apiClient.get = function cachedGet<T = any, R = AxiosResponse<T>, D = any>(
       inflightGetRequests.delete(key);
     });
   inflightGetRequests.set(key, reqPromise as unknown as Promise<AxiosResponse<any>>);
-  return reqPromise;
+  return reqPromise as unknown as Promise<R>;
 } as typeof apiClient.get;
 
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {

@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { fetchSettlements, fetchVehicleDenominations } from "@/lib/api/apiService";
 import {
-  STORAGE_KEY_SETTLEMENTS,
   INITIAL_SETTLEMENTS,
   SettlementRow,
 } from "@/features/settlements/components/WholesaleSettlementView";
@@ -140,60 +139,19 @@ export function SalesVsCollectionView() {
       setRefreshKey((k) => k + 1);
       loadFromApi();
     };
-    window.addEventListener("storage", handleUpdate);
     window.addEventListener("settlements_updated", handleUpdate);
 
     loadFromApi();
 
     return () => {
       active = false;
-      window.removeEventListener("storage", handleUpdate);
       window.removeEventListener("settlements_updated", handleUpdate);
     };
   }, [todayIso]);
 
-  // Synchronize directly with Wholesale Settlement records (localStorage + Railway DB)
+  // Synchronize directly with Wholesale Settlement records from PostgreSQL
   const allSettlements = useMemo<SettlementRow[]>(() => {
-    let localRows: SettlementRow[] = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_SETTLEMENTS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) localRows = parsed;
-      }
-    } catch (e) {}
-
-    if (localRows.length === 0 && dbSettlements.length === 0) {
-      return INITIAL_SETTLEMENTS;
-    }
-
-    const merged = new Map<string, SettlementRow>();
-    for (const r of localRows) {
-      const iso = normalizeDateToIso(r.date) || r.date;
-      const key = `${iso}::${String(r.vehicleNumber || "").trim().toUpperCase()}`;
-      merged.set(key, r);
-    }
-    for (const dbRow of dbSettlements) {
-      const iso = normalizeDateToIso(dbRow.date) || dbRow.date;
-      const key = `${iso}::${String(dbRow.vehicleNumber || "").trim().toUpperCase()}`;
-      const existing = merged.get(key);
-      if (existing) {
-        merged.set(key, {
-          ...existing,
-          countedCash: dbRow.countedCash ?? existing.countedCash,
-          cashReceived: dbRow.cashReceived ?? existing.cashReceived,
-          qrPayment: dbRow.qrPayment ?? existing.qrPayment,
-          bankPayment: dbRow.bankPayment ?? existing.bankPayment,
-          diff: dbRow.diff ?? existing.diff,
-          denominations: dbRow.denominations || existing.denominations,
-          remarks: dbRow.remarks || existing.remarks,
-          enteredBy: dbRow.enteredBy || existing.enteredBy,
-        });
-      } else {
-        merged.set(key, dbRow);
-      }
-    }
-    return Array.from(merged.values());
+    return dbSettlements.length > 0 ? dbSettlements : INITIAL_SETTLEMENTS;
   }, [fromDate, toDate, refreshKey, dbSettlements]);
 
   // Filter settlements inside applied date range [appliedFromDate, appliedToDate]

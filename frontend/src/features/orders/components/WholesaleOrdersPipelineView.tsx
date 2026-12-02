@@ -730,28 +730,6 @@ export function WholesaleOrdersPipelineView() {
       return updated;
     });
 
-    // Also update in today's crm_reports if present so CRM Order Status updates instantly
-    try {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const stored = localStorage.getItem(`crm_reports_${todayIso}`);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed.my_orders && Array.isArray(parsed.my_orders)) {
-          parsed.my_orders = parsed.my_orders.map((mo: any) => {
-            if (mo.id === orderId || mo.order_number === orderId) {
-              return {
-                ...mo,
-                status: "PACKED",
-                packed_confirmed: timestampStr,
-              };
-            }
-            return mo;
-          });
-          localStorage.setItem(`crm_reports_${todayIso}`, JSON.stringify(parsed));
-        }
-      }
-    } catch { }
-
     // Notify backend for real-time CRM Order Status sync
     const ordRef = orders.find((o) => o.id === orderId);
     apiClient
@@ -857,20 +835,6 @@ export function WholesaleOrdersPipelineView() {
     setOrders((prev) => {
       const updated = prev.map((o) => (o.id === orderId ? { ...o, vehicleNo } : o));
       safeSavePipelineOrders(updated);
-      try {
-        const rawMaster = localStorage.getItem("crm_orders_master");
-        if (rawMaster) {
-          const list = JSON.parse(rawMaster);
-          if (Array.isArray(list)) {
-            const updatedMaster = list.map((m: any) =>
-              (m.id === orderId || m.order_number === targetOrder?.orderNo || m.orderNo === targetOrder?.orderNo)
-                ? { ...m, vehicle_no: vehicleNo, vehicleNo }
-                : m
-            );
-            localStorage.setItem("crm_orders_master", JSON.stringify(updatedMaster));
-          }
-        }
-      } catch { }
       window.dispatchEvent(new Event("settlements_updated"));
       return updated;
     });
@@ -1170,20 +1134,6 @@ export function WholesaleOrdersPipelineView() {
         return o;
       });
       safeSavePipelineOrders(updated);
-      try {
-        const rawMaster = localStorage.getItem("crm_orders_master");
-        if (rawMaster) {
-          const list = JSON.parse(rawMaster);
-          if (Array.isArray(list)) {
-            const updatedMaster = list.map((m: any) =>
-              (m.id === orderId || m.order_number === ordRef?.orderNo || m.orderNo === ordRef?.orderNo)
-                ? { ...m, vehicle_no: assignedVehicle, vehicleNo: assignedVehicle, status: "delivery" }
-                : m
-            );
-            localStorage.setItem("crm_orders_master", JSON.stringify(updatedMaster));
-          }
-        }
-      } catch {}
       window.dispatchEvent(new Event("settlements_updated"));
       return updated;
     });
