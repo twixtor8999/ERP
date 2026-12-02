@@ -2123,7 +2123,6 @@ export function WholesaleOrdersPipelineView() {
             <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs">
               <span className="text-[11px] text-slate-500 font-medium block">Total</span>
               <span className="text-xl sm:text-2xl font-bold text-slate-900 font-mono mt-0.5 block">
-                {viewingOrder.total.toLocaleString("en-IN")}
                 {effectiveViewingTotal.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
               </span>
             </div>
