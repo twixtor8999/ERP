@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Download } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
-import { fetchSettlements } from "@/lib/api/apiService";
+import { fetchSettlements, fetchVehicleDenominations } from "@/lib/api/apiService";
 import {
   STORAGE_KEY_SETTLEMENTS,
   INITIAL_SETTLEMENTS,
@@ -48,44 +48,89 @@ export function SalesVsCollectionView() {
     let active = true;
 
     const loadFromApi = () => {
-      fetchSettlements()
-        .then((rows) => {
-          if (!active || !Array.isArray(rows)) return;
-          const mapped: SettlementRow[] = rows.map((ds: any, idx: number) => {
-            let meta: any = {};
-            try {
-              meta = ds.notes ? JSON.parse(ds.notes) : {};
-            } catch {}
-            const dateStr = normalizeDateToIso(String(ds.settlement_date || ds.date || todayIso)) || todayIso;
-            const vehicleNumber = String(meta.vehicleNumber || ds.vehicle_number || ds.vehicle_no || "—").trim();
-            const netAmt = Number(ds.expected_total ?? ds.net_amount ?? 0);
-            const countedCash = Number(ds.cash_sales ?? ds.cash_collected ?? ds.counted_cash ?? 0);
-            const qrPayment = Number(ds.upi_sales ?? ds.upi_collected ?? ds.qr_payment ?? 0);
-            const bankPayment = Number(ds.card_sales ?? ds.bank_payment ?? 0);
-            const diff = Number(ds.discrepancy ?? ds.variance ?? (countedCash + qrPayment + bankPayment - netAmt));
+      Promise.allSettled([fetchSettlements(), fetchVehicleDenominations()])
+        .then(([sRes, vdRes]) => {
+          if (!active) return;
+          const byKey = new Map<string, SettlementRow>();
 
-            return {
-              sl: idx + 1,
-              date: dateStr,
-              vehicleNumber,
-              driverName: String(meta.driverName || ds.driver_name || "—"),
-              noOfOrders: Number(meta.noOfOrders ?? ds.orders_count ?? 0),
-              invoiceAmt: Number(meta.invoiceAmt ?? ds.invoice_amount ?? netAmt),
-              fullReturn: Number(meta.fullReturn ?? 0),
-              partialReturn: Number(meta.partialReturn ?? 0),
-              oldReturn: Number(meta.oldReturn ?? 0),
-              netAmt,
-              qrPayment,
-              bankPayment,
-              cashReceived: countedCash,
-              countedCash,
-              diff,
-              denominations: meta.denominations || null,
-              remarks: String(meta.remarks || (typeof ds.notes === "string" && !ds.notes.startsWith("{") ? ds.notes : "") || ""),
-              enteredBy: String(meta.enteredBy || "Vijaykumar Shantagiri"),
-            } as unknown as SettlementRow;
-          });
-          setDbSettlements(mapped);
+          if (vdRes.status === "fulfilled" && Array.isArray(vdRes.value)) {
+            vdRes.value.forEach((vd: any, idx: number) => {
+              const dateStr = normalizeDateToIso(String(vd.settlement_date || todayIso)) || todayIso;
+              const vehicleNumber = String(vd.vehicle_number || "—").trim();
+              const netAmt = Number(vd.net_amount ?? 0);
+              const countedCash = Number(vd.cash_total ?? 0);
+              const qrPayment = Number(vd.qr_total ?? 0);
+              const diff = Number(vd.difference ?? (countedCash + qrPayment - netAmt));
+              const key = `${dateStr}::${vehicleNumber.toUpperCase()}`;
+
+              byKey.set(key, {
+                sl: idx + 1,
+                date: dateStr,
+                vehicleNumber,
+                driverName: "—",
+                noOfOrders: Number(vd.orders_count ?? 0),
+                invoiceAmt: netAmt,
+                fullReturn: 0,
+                partialReturn: 0,
+                oldReturn: 0,
+                netAmt,
+                qrPayment,
+                bankPayment: 0,
+                cashReceived: countedCash,
+                countedCash,
+                diff,
+                denominations: vd.denominations || null,
+                remarks: String(vd.notes || ""),
+                enteredBy: "Vijaykumar Shantagiri",
+              } as unknown as SettlementRow);
+            });
+          }
+
+          if (sRes.status === "fulfilled" && Array.isArray(sRes.value)) {
+            sRes.value.forEach((ds: any, idx: number) => {
+              let meta: any = {};
+              try {
+                meta = ds.notes ? JSON.parse(ds.notes) : {};
+              } catch {}
+              const dateStr = normalizeDateToIso(String(ds.settlement_date || ds.date || todayIso)) || todayIso;
+              const vehicleNumber = String(meta.vehicleNumber || ds.vehicle_number || ds.vehicle_no || "—").trim();
+              const netAmt = Number(ds.expected_total ?? ds.net_amount ?? 0);
+              const countedCash = Number(ds.cash_sales ?? ds.cash_collected ?? ds.counted_cash ?? 0);
+              const qrPayment = Number(ds.upi_sales ?? ds.upi_collected ?? ds.qr_payment ?? 0);
+              const bankPayment = Number(ds.card_sales ?? ds.bank_payment ?? 0);
+              const diff = Number(ds.discrepancy ?? ds.variance ?? (countedCash + qrPayment + bankPayment - netAmt));
+              const key = `${dateStr}::${vehicleNumber.toUpperCase()}`;
+              const prev = byKey.get(key);
+
+              byKey.set(key, {
+                sl: prev?.sl ?? idx + 1,
+                date: dateStr,
+                vehicleNumber,
+                driverName: String(meta.driverName || ds.driver_name || prev?.driverName || "—"),
+                noOfOrders: Number(meta.noOfOrders ?? ds.orders_count ?? prev?.noOfOrders ?? 0),
+                invoiceAmt: Number(meta.invoiceAmt ?? ds.invoice_amount ?? prev?.invoiceAmt ?? netAmt),
+                fullReturn: Number(meta.fullReturn ?? prev?.fullReturn ?? 0),
+                partialReturn: Number(meta.partialReturn ?? prev?.partialReturn ?? 0),
+                oldReturn: Number(meta.oldReturn ?? prev?.oldReturn ?? 0),
+                netAmt,
+                qrPayment,
+                bankPayment,
+                cashReceived: countedCash,
+                countedCash,
+                diff,
+                denominations: meta.denominations || prev?.denominations || null,
+                remarks: String(
+                  meta.remarks ||
+                    (typeof ds.notes === "string" && !ds.notes.startsWith("{") ? ds.notes : "") ||
+                    prev?.remarks ||
+                    ""
+                ),
+                enteredBy: String(meta.enteredBy || prev?.enteredBy || "Vijaykumar Shantagiri"),
+              } as unknown as SettlementRow);
+            });
+          }
+
+          setDbSettlements(Array.from(byKey.values()));
           setRefreshKey((k) => k + 1);
         })
         .catch(() => {});

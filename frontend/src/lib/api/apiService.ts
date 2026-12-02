@@ -309,6 +309,11 @@ export async function fetchVehicleSettlementSummary(
   return res.data;
 }
 
+export async function fetchVehicleDenominations(): Promise<any[]> {
+  const res = await apiClient.get<any[]>("/api/v1/admin/vehicles/denominations");
+  return Array.isArray(res.data) ? res.data : [];
+}
+
 export async function saveVehicleDenomination(payload: {
   vehicle_number: string;
   settlement_date: string;

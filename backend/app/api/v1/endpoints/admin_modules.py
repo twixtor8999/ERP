@@ -7916,6 +7916,42 @@ def get_vehicle_settlement_summary(
     }
 
 
+@router.get("/vehicles/denominations", dependencies=[Depends(require_admin_user)])
+def list_vehicle_denominations(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.scalars(
+        select(VehicleSettlementDenomination)
+        .where(VehicleSettlementDenomination.organization_id == current_user.organization_id)
+        .order_by(VehicleSettlementDenomination.settlement_date.desc(), VehicleSettlementDenomination.created_at.desc())
+        .limit(500)
+    ).all()
+    return [
+        {
+            "id": d.id,
+            "settlement_date": d.settlement_date.isoformat(),
+            "vehicle_number": d.vehicle_number,
+            "orders_count": int(d.orders_count or 0),
+            "net_amount": float(d.net_amount or 0),
+            "cash_total": float(d.cash_total or 0),
+            "qr_total": float(d.qr_total or 0),
+            "difference": float(d.difference or 0),
+            "denominations": {
+                "500": int(d.note_500 or 0),
+                "200": int(d.note_200 or 0),
+                "100": int(d.note_100 or 0),
+                "50": int(d.note_50 or 0),
+                "20": int(d.note_20 or 0),
+                "10": int(d.note_10 or 0),
+                "1": float(d.coins_amount or 0),
+            },
+            "notes": d.notes or "",
+        }
+        for d in rows
+    ]
+
+
 @router.post("/vehicles/denomination", status_code=status.HTTP_200_OK, dependencies=[Depends(require_admin_user)])
 def save_vehicle_denomination(
     payload: SaveVehicleDenominationPayload,
