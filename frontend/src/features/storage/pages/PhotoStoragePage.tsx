@@ -29,6 +29,7 @@ export const PhotoStoragePage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [lang, setLang] = useState<'kn' | 'en'>('kn');
   const [items, setItems] = useState<PhotoItem[]>([]);
+  const [isMigrating, setIsMigrating] = useState(false);
 
   const loadLivePhotos = useCallback(async () => {
     try {
@@ -99,6 +100,19 @@ export const PhotoStoragePage: React.FC = () => {
   const photosRemaining = photoAudit.localCount;
   const photosMigrated = photoAudit.cloudCount;
   const dataSizeFreed = (photosMigrated * 0.05).toFixed(1);
+
+  const handleMigrateToR2 = async () => {
+    setIsMigrating(true);
+    try {
+      const res = await apiClient.post<{ migrated?: number; message?: string }>('/api/v1/admin/storage/migrate-to-r2');
+      toast.success(res.data?.message || `Migrated ${res.data?.migrated || 0} media item(s) to Cloudflare R2`);
+      await loadLivePhotos();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to migrate inline media to Cloudflare R2');
+    } finally {
+      setIsMigrating(false);
+    }
+  };
 
   const filteredPhotos = useMemo(() => {
     let list = photoAudit.items;
@@ -222,9 +236,25 @@ export const PhotoStoragePage: React.FC = () => {
             <span className="text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-600" />
               {lang === 'kn'
-                ? `${photosMigrated} R2 Cloud ನಲ್ಲಿ · ${photosRemaining} ಬಾಕಿ`
-                : `${photosMigrated} in R2 Cloud · ${photosRemaining} pending`}
+                ? `${photosMigrated} R2 Cloud ನಲ್ಲಿ · ${photosRemaining} DB Base64`
+                : `${photosMigrated} in R2 Cloud · ${photosRemaining} legacy DB base64`}
             </span>
+
+            {photosRemaining > 0 && (
+              <button
+                type="button"
+                disabled={isMigrating}
+                onClick={handleMigrateToR2}
+                className="px-4 py-2 rounded-xl font-bold text-xs bg-[#0f2d59] hover:bg-slate-900 text-white transition cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                {isMigrating
+                  ? 'Migrating to R2...'
+                  : lang === 'kn'
+                  ? `${photosRemaining} ಫೋಟೋಗಳನ್ನು R2 ಗೆ ಸರಿಸಿ`
+                  : `Migrate ${photosRemaining} to R2`}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -252,10 +282,10 @@ export const PhotoStoragePage: React.FC = () => {
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
           <div className="text-2xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
             <HardDrive className="w-3.5 h-3.5 text-amber-500" />
-            Local Stored
+            DB Inline (Base64)
           </div>
           <div className="text-lg font-black text-amber-700 mt-1">{photosRemaining}</div>
-          <div className="text-2xs text-slate-400 mt-0.5">Pending migration</div>
+          <div className="text-2xs text-slate-400 mt-0.5">Legacy DB-embedded (not localStorage)</div>
         </div>
 
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
@@ -306,7 +336,7 @@ export const PhotoStoragePage: React.FC = () => {
                     : 'bg-emerald-100 text-emerald-800'
                 }`}
               >
-                {item.isLocal ? 'Local Stored' : 'Cloud Storage'}
+                {item.isLocal ? 'DB Inline' : 'Cloudflare R2'}
               </span>
             </div>
           ))}

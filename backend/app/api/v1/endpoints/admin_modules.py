@@ -10030,6 +10030,92 @@ def export_hsn_gst_report(
     return rows
 
 
+@router.post("/storage/migrate-to-r2", dependencies=[Depends(require_admin_user)])
+def migrate_inline_media_to_r2(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Upload any remaining inline data:image/... strings in PostgreSQL to Cloudflare R2."""
+    r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+    if not (
+        r2_pub
+        and settings.S3_ENDPOINT_URL
+        and settings.S3_ACCESS_KEY_ID
+        and settings.S3_SECRET_ACCESS_KEY
+        and settings.S3_BUCKET_NAME
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Cloudflare R2 credentials (R2_PUBLIC_URL / S3_*) are not configured on the server.",
+        )
+
+    import boto3
+
+    s3_client = boto3.client(
+        "s3",
+        endpoint_url=settings.S3_ENDPOINT_URL,
+        aws_access_key_id=settings.S3_ACCESS_KEY_ID,
+        aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
+        region_name=settings.S3_REGION_NAME or "auto",
+    )
+
+    def _upload_data_url(data_url: str, key_prefix: str) -> str | None:
+        if not data_url or not data_url.startswith("data:image/"):
+            return None
+        header, b64_body = data_url.split(",", 1)
+        mime = header.split(";")[0].split(":", 1)[1] if ":" in header else "image/jpeg"
+        ext = "png" if "png" in mime else "webp" if "webp" in mime else "jpg"
+        raw_bytes = base64.b64decode(b64_body)
+        obj_key = f"{key_prefix}.{ext}"
+        s3_client.put_object(
+            Bucket=settings.S3_BUCKET_NAME,
+            Key=obj_key,
+            Body=raw_bytes,
+            ContentType=mime,
+            CacheControl="public, max-age=31536000",
+        )
+        return f"{r2_pub}/{obj_key}"
+
+    org_id = current_user.organization_id
+    migrated = 0
+
+    for p in db.scalars(select(Product).where(Product.organization_id == org_id)).all():
+        if p.image_url and p.image_url.startswith("data:image/"):
+            try:
+                url = _upload_data_url(p.image_url, f"products/{org_id}/{p.id}")
+                if url:
+                    p.image_url = url
+                    migrated += 1
+            except Exception:
+                pass
+
+    for v in db.scalars(
+        select(ProductVariant).join(Product, ProductVariant.product_id == Product.id).where(Product.organization_id == org_id)
+    ).all():
+        if v.image_url and v.image_url.startswith("data:image/"):
+            try:
+                url = _upload_data_url(v.image_url, f"variants/{org_id}/{v.id}")
+                if url:
+                    v.image_url = url
+                    migrated += 1
+            except Exception:
+                pass
+
+    for o in db.scalars(select(Order).where(Order.organization_id == org_id)).all():
+        slip = _extract_delivery_note_tag(o.delivery_notes, "SLIP")
+        if slip and slip.startswith("data:image/"):
+            try:
+                url = _upload_data_url(slip, f"slips/{org_id}/{o.id}")
+                if url:
+                    o.delivery_notes = _upsert_delivery_note_tag(o.delivery_notes, "SLIP", url.replace("]", ""))
+                    migrated += 1
+            except Exception:
+                pass
+
+    db.commit()
+    return {"migrated": migrated, "message": f"Migrated {migrated} inline image(s) to Cloudflare R2."}
+
+
 
 
 
