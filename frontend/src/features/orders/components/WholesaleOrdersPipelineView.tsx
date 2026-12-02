@@ -2476,7 +2476,7 @@ export function WholesaleOrdersPipelineView() {
               >
                 Item Wise Export
               </button>
-              {activeTab.includes("disp") && (
+              {activeTab.includes("deliv") && (
                 <>
                   <button
                     onClick={() => handleExportCSV("Dispatch PDF")}
