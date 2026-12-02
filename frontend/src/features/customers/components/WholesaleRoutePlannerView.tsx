@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, UserPlus, Eye, Check } from "lucide-react";
 import { toast } from "sonner";
@@ -8,19 +8,120 @@ import {
   saveStoredRoutes,
   getStoredCustomers,
   saveStoredCustomers,
+  loadCustomersFromApi,
   type RouteRecord,
   type CustomerRecord,
 } from "../data/mockCustomers";
 
 const DAYS_OF_WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+function buildRoutesFromCustomers(
+  custList: CustomerRecord[],
+  existingRoutes: RouteRecord[]
+): RouteRecord[] {
+  const existingMap = new Map(
+    existingRoutes.map((r) => [r.name.trim().toLowerCase(), r])
+  );
+  const routeMap = new Map<
+    string,
+    {
+      name: string;
+      beatDays: Set<string>;
+      villages: Map<string, { name: string; key: string; customerCount: number }>;
+      totalCustomers: number;
+    }
+  >();
+
+  for (const r of existingRoutes) {
+    const key = r.name.trim().toLowerCase();
+    const vMap = new Map<string, { name: string; key: string; customerCount: number }>();
+    for (const v of r.villages || []) {
+      vMap.set(v.name.trim().toLowerCase(), {
+        name: v.name,
+        key: v.key || "Nil",
+        customerCount: 0,
+      });
+    }
+    routeMap.set(key, {
+      name: r.name,
+      beatDays: new Set(r.beatDays || []),
+      villages: vMap,
+      totalCustomers: 0,
+    });
+  }
+
+  for (const c of custList) {
+    const rName = (c.route || "General").trim() || "General";
+    const rKey = rName.toLowerCase();
+    const vName = (c.village || "General").trim() || "General";
+    const vKey = vName.toLowerCase();
+
+    let rEntry = routeMap.get(rKey);
+    if (!rEntry) {
+      rEntry = {
+        name: rName,
+        beatDays: new Set<string>(),
+        villages: new Map(),
+        totalCustomers: 0,
+      };
+      routeMap.set(rKey, rEntry);
+    }
+    if (c.beat) {
+      c.beat
+        .split(",")
+        .map((d) => d.trim().slice(0, 3))
+        .filter(Boolean)
+        .forEach((d) => rEntry!.beatDays.add(d));
+    }
+    rEntry.totalCustomers += 1;
+
+    const existingVil = rEntry.villages.get(vKey);
+    if (existingVil) {
+      existingVil.customerCount += 1;
+    } else {
+      rEntry.villages.set(vKey, {
+        name: vName,
+        key: c.villageKey || "Nil",
+        customerCount: 1,
+      });
+    }
+  }
+
+  return Array.from(routeMap.values())
+    .map((r) => {
+      const prev = existingMap.get(r.name.toLowerCase());
+      const villages = Array.from(r.villages.values()).sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
+      return {
+        name: r.name,
+        beatDays:
+          prev?.beatDays?.length
+            ? prev.beatDays
+            : r.beatDays.size > 0
+            ? Array.from(r.beatDays)
+            : ["Mon"],
+        crmName: prev?.crmName || "Pushpa Patil",
+        villages,
+        totalCustomers: r.totalCustomers,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export function WholesaleRoutePlannerView() {
   const navigate = useNavigate();
-  const [routes, setRoutes] = useState<RouteRecord[]>(() => getStoredRoutes());
   const [customers, setCustomers] = useState<CustomerRecord[]>(() => getStoredCustomers());
+  const [routes, setRoutes] = useState<RouteRecord[]>(() => {
+    const storedCust = getStoredCustomers();
+    const storedRoutes = getStoredRoutes();
+    return storedCust.length > 0
+      ? buildRoutesFromCustomers(storedCust, storedRoutes)
+      : storedRoutes;
+  });
 
   const [activeTab, setActiveTab] = useState<"route" | "villageKey">("route");
-  const [selectedRouteForVk, setSelectedRouteForVk] = useState<string>(routes[0]?.name || "Basavan Bagewadi");
+  const [selectedRouteForVk, setSelectedRouteForVk] = useState<string>(routes[0]?.name || "");
 
   // Separate Sub-page Navigation (0 overlay modals)
   const [subPage, setSubPage] = useState<"list" | "newRoute" | "assignCrm">("list");
@@ -30,6 +131,27 @@ export function WholesaleRoutePlannerView() {
   const [assignRoute, setAssignRoute] = useState(routes[0]?.name || "");
   const [assignCrm, setAssignCrm] = useState("Pushpa Patil");
   const [assignDays, setAssignDays] = useState<string[]>(["Mon", "Thu"]);
+
+  useEffect(() => {
+    let active = true;
+    loadCustomersFromApi()
+      .then((liveCust) => {
+        if (!active || !Array.isArray(liveCust)) return;
+        setCustomers(liveCust);
+        saveStoredCustomers(liveCust);
+        setRoutes((prevRoutes) => {
+          const next = buildRoutesFromCustomers(liveCust, prevRoutes);
+          saveStoredRoutes(next);
+          setSelectedRouteForVk((cur) => cur || next[0]?.name || "");
+          setAssignRoute((cur) => cur || next[0]?.name || "");
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [villageModal, setVillageModal] = useState<{
     routeName: string;
