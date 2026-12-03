@@ -747,18 +747,16 @@ def ask_erp_ai_assistant(
         if d_from and d_to:
             stmt = stmt.where(VehicleSettlementDenomination.settlement_date >= d_from, VehicleSettlementDenomination.settlement_date <= d_to)
         denoms = db.scalars(stmt).all()
-        cash = round(sum(float(d.counted_cash or 0) for d in denoms), 2)
-        qr = round(sum(float(d.qr_payment or 0) for d in denoms), 2)
-        bank = round(sum(float(d.bank_payment or 0) for d in denoms), 2)
+        cash = round(sum(float(d.cash_total or 0) for d in denoms), 2)
+        qr = round(sum(float(d.qr_total or 0) for d in denoms), 2)
         diff = round(sum(float(d.difference or 0) for d in denoms), 2)
         return {
             "intent": intent,
             "period": period_label,
-            "answer": f"For **{period_label}** ({len(denoms)} denomination entries): Cash **{_fmt_inr(cash)}**, QR **{_fmt_inr(qr)}**, Bank **{_fmt_inr(bank)}**, Short/Excess **{_fmt_inr(diff)}**.",
+            "answer": f"For **{period_label}** ({len(denoms)} denomination entries): Cash **{_fmt_inr(cash)}**, QR **{_fmt_inr(qr)}**, Short/Excess **{_fmt_inr(diff)}**.",
             "metrics": [
                 {"label": "Cash Counted", "value": _fmt_inr(cash)},
                 {"label": "QR Collected", "value": _fmt_inr(qr)},
-                {"label": "Bank Collected", "value": _fmt_inr(bank)},
                 {"label": "Short / Excess", "value": _fmt_inr(diff)},
             ],
             "suggestions": ["What is our total profit?", "Returns summary"],

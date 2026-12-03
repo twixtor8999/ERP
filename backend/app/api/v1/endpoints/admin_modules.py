@@ -1196,8 +1196,8 @@ def import_product_batch(
             id=str(uuid.uuid4()),
             organization_id=current_user.organization_id,
             branch_id=branch.id,
-            name=f"{branch.name} Warehouse",
-            code=f"WH-{branch.code[:12]}",
+            name=f"{branch.branch_name} Warehouse",
+            code=f"WH-{branch.branch_code[:12]}",
             is_default=True,
             is_active=True,
         )
@@ -2553,7 +2553,10 @@ def _resolve_customer_branch_scope(
 ) -> tuple[str | None, bool]:
     """Return (effective_branch_id, is_hq_or_default) for customer scoping."""
     hq = db.scalar(
-        select(Branch).where(Branch.organization_id == org_id, Branch.is_headquarters == True)
+        select(Branch).where(
+            Branch.organization_id == org_id,
+            or_(Branch.branch_type == "HEADQUARTERS", Branch.branch_code == "HQ-01"),
+        )
     )
     if not hq:
         hq = db.scalar(
