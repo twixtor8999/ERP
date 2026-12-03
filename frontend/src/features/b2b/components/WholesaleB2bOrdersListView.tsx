@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { apiClient } from "@/lib/api/client";
 import { B2bOrderDetailView } from "./B2bOrderDetailView";
-import { PNL_ORDERS, PNL_SKUS, PNL_CUSTOMERS } from "@/features/pnl/data/mockPnlData";
 
 export interface B2bOrderRow {
   sl: number;
@@ -38,64 +38,64 @@ export function WholesaleB2bOrdersListView() {
   // Helper to format date into YYYY-MM-DD
   const toIsoDate = (dStr: string): string => normalizeDateToIso(dStr);
 
-  // Sync real-time orders from pipeline + backup master orders
+  // Sync real-time orders from PostgreSQL backend
   useEffect(() => {
-    const syncOrders = () => {
+    let active = true;
+    const syncOrders = async () => {
       try {
-        const skuMap = new Map(PNL_SKUS.map((s) => [String(s.id), s.name]));
-        const custMap = new Map(PNL_CUSTOMERS.map((c) => [String(c.id), c]));
+        const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
+        if (!active || !Array.isArray(res.data)) return;
 
-        const liveOrders: B2bOrderRow[] = [];
-        const seenNos = new Set<string>();
+        const mapped: B2bOrderRow[] = res.data
+          .filter((bo) => String(bo.status || "").toUpperCase() !== "CANCELLED")
+          .map((bo, idx) => {
+            const iso = normalizeDateToIso(String(bo.order_date || todayIso)) || todayIso;
+            const dParts = iso.split("-");
+            const dmy = dParts.length === 3 ? `${dParts[2]}-${dParts[1]}-${dParts[0]}` : iso;
+            const items = Array.isArray(bo.items)
+              ? bo.items.map((it: any) => ({
+                  name: it.product_name || it.name || "Item",
+                  qty: Number(it.quantity ?? it.qty ?? 1),
+                  price: Number(it.unit_price ?? it.price ?? 0),
+                }))
+              : [];
+            const sUpper = String(bo.status || "").toUpperCase();
+            let status: B2bOrderRow["status"] = "placed";
+            if (sUpper === "COMPLETED" || sUpper === "DELIVERED" || sUpper === "RETURNED") status = "delivered";
+            else if (sUpper === "DISPATCHED" || sUpper === "OUT_FOR_DELIVERY") status = "dispatched";
+            else if (sUpper === "INVOICED" || sUpper === "INVOICE") status = "invoiced";
+            else if (sUpper === "PACKED") status = "packed";
 
-        const backupMapped: B2bOrderRow[] = PNL_ORDERS.filter(
-          (po) => !seenNos.has((po.no || "").toLowerCase()) && po.st !== "cancelled"
-        ).map((po, idx) => {
-          const iso = toIsoDate(po.dsp || po.date || "");
-          const dParts = iso.split("-");
-          const dmy = dParts.length === 3 ? `${dParts[2]}-${dParts[1]}-${dParts[0]}` : iso;
-          const cust = custMap.get(String(po.cust));
-          const items = (po.items || []).map((it) => ({
-            name: skuMap.get(String(it.s)) || "Item",
-            qty: Number(it.q || 1),
-            price: Number(it.p || 0),
-          }));
-          const total = items.reduce((s, it) => s + it.qty * it.price, 0);
-          let status: B2bOrderRow["status"] = "placed";
-          if (po.st === "completed" || po.st === "delivered") status = "delivered";
-          else if (po.st === "dispatched") status = "dispatched";
-          else if (po.st === "invoiced") status = "invoiced";
-          else if (po.st === "packed") status = "packed";
+            return {
+              sl: idx + 1,
+              id: String(bo.id || bo.order_number),
+              orderNo: String(bo.order_number || `ORD-${bo.id}`).replace("-B", ""),
+              invoiceNo: bo.invoice_number || undefined,
+              date: dmy,
+              customerName: bo.shop_name || bo.customer_name || "Customer",
+              villageName: bo.village || bo.route || "Bijapur",
+              status,
+              total: Math.round(Number(bo.total_amount || 0)),
+              items,
+            };
+          });
 
-          return {
-            sl: liveOrders.length + idx + 1,
-            id: String(po.id),
-            orderNo: po.no,
-            invoiceNo: po.inv || undefined,
-            date: dmy,
-            customerName: po.custName || cust?.name || "Customer",
-            villageName: po.route || cust?.route || "Bijapur",
-            status,
-            total: Math.round(total),
-            items,
-          };
-        });
-
-        const combined = [...liveOrders, ...backupMapped].map((r, i) => ({ ...r, sl: i + 1 }));
-        setOrders(combined);
+        setOrders(mapped);
       } catch (e) {
         console.error("Failed to load pipeline orders in B2B Orders List", e);
       }
     };
 
-    syncOrders();
-    window.addEventListener("crm_order_placed", syncOrders);
-    window.addEventListener("settlements_updated", syncOrders);
-    window.addEventListener("storage", syncOrders);
+    void syncOrders();
+    const onRefresh = () => void syncOrders();
+    window.addEventListener("crm_order_placed", onRefresh);
+    window.addEventListener("orders_updated", onRefresh);
+    window.addEventListener("branch_changed", onRefresh);
     return () => {
-      window.removeEventListener("crm_order_placed", syncOrders);
-      window.removeEventListener("settlements_updated", syncOrders);
-      window.removeEventListener("storage", syncOrders);
+      active = false;
+      window.removeEventListener("crm_order_placed", onRefresh);
+      window.removeEventListener("orders_updated", onRefresh);
+      window.removeEventListener("branch_changed", onRefresh);
     };
   }, [todayIso]);
 
