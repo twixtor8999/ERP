@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Search, Award } from "lucide-react";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import {
   getAllCrmOrders,
   getOrdersInDateRange,
   cleanStaffName,
+  syncBackendCrmOrders,
   type CrmOrderRecord,
 } from "@/features/crm/data/mockCrmReports";
 import {
@@ -317,6 +318,8 @@ export function BusinessDashboardView() {
   const [appliedToDate, setAppliedToDate] = useState(() => getIstDateString());
   const [displaySubtitle, setDisplaySubtitle] = useState("Today");
   const [dataRevision, setDataRevision] = useState(0);
+  const appliedDateRangeRef = useRef({ from: appliedFromDate, to: appliedToDate });
+  appliedDateRangeRef.current = { from: appliedFromDate, to: appliedToDate };
 
   const [staffList, setStaffList] = useState<CrmStaffMember[]>(() =>
     getDynamicStaffList(getIstDateString(), getIstDateString())
@@ -325,7 +328,10 @@ export function BusinessDashboardView() {
   // Sync real-time orders directly from backend database into pipeline storage so Dashboard never stays stuck on stale/demo data
   const syncLiveBackendOrders = useCallback(async () => {
     try {
-      const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
+      const [res] = await Promise.all([
+        apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000"),
+        syncBackendCrmOrders(),
+      ]);
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
         const existingPipeline = getStoredPipelineOrders();
         const prevMap = new Map<string, any>(
@@ -337,8 +343,16 @@ export function BusinessDashboardView() {
           const orderNo = bo.order_number || `ORD-${bo.id}`;
           const existing = prevMap.get(orderNo);
           const sUpper = String(bo.status || "").toUpperCase();
+          const boTotVal = typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0;
+          const boTotRet = typeof bo.total_return_amount === "number"
+            ? bo.total_return_amount
+            : typeof bo.return_amount === "number"
+            ? bo.return_amount
+            : 0;
+          const isFullRet = boTotVal > 0 && boTotRet >= boTotVal;
           let stage = existing?.stage || "packing";
-          if (sUpper === "DELIVERED") stage = "completed";
+          if (sUpper === "RETURNED" || ((sUpper === "DELIVERED" || sUpper === "COMPLETED") && isFullRet)) stage = "return";
+          else if (sUpper === "DELIVERED" || sUpper === "COMPLETED") stage = "completed";
           else if (sUpper === "OUT_FOR_DELIVERY") stage = "delivery";
           else if (sUpper === "DISPATCHED") stage = "dispatch";
           else if (sUpper === "INVOICED" || sUpper === "INVOICE" || sUpper === "PACKED") stage = "invoice";
@@ -370,6 +384,9 @@ export function BusinessDashboardView() {
             stage,
             status: bo.status || existing?.status,
             phone: bo.customer_phone || existing?.phone,
+            returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : existing?.returnAmount,
+            totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
+            deliveredAt: bo.delivered && bo.delivered !== "—" ? bo.delivered : existing?.deliveredAt,
             items:
               Array.isArray(bo.items) && bo.items.length > 0
                 ? bo.items.map((it: any) => ({
@@ -389,6 +406,9 @@ export function BusinessDashboardView() {
 
         const nextPipeline = [...merged, ...Array.from(prevMap.values())];
         memDashboardPipelineOrders = nextPipeline;
+        setStaffList(
+          getDynamicStaffList(appliedDateRangeRef.current.from, appliedDateRangeRef.current.to)
+        );
         setDataRevision((v) => v + 1);
       }
     } catch {
@@ -499,9 +519,11 @@ export function BusinessDashboardView() {
         continue;
       }
 
+      const poStatusLower = String(po.status || "").toLowerCase();
       const isDelivered =
         po.stage === "completed" ||
-        (po.status && String(po.status).toLowerCase() === "delivered");
+        poStatusLower === "delivered" ||
+        poStatusLower === "completed";
       if (!isDelivered) continue;
 
       const key = `${dIso}_${po.vehicleNo || "KA28AA6256"}`;
