@@ -1,11 +1,13 @@
-"""Deterministic In-Code ERP AI Assistant (Zero External LLM / Zero Cloud Calls).
+"""Deterministic In-Code ERP Personal Assistant (Zero External LLM / Zero Cloud Calls).
 
-Parses natural-language admin queries (dates, GST flags, vehicle/order numbers, intents)
-and executes exact, read-only PostgreSQL queries scoped by organization_id and X-Branch-ID.
+Supports all-time queries by default (no forced 'today' filter unless requested),
+dynamic Metric x Dimension queries across Orders, Profit, Customers, SKUs, CRMs,
+Vehicles, Trips, Expenses, Returns, Collection, Stock, plus universal DB search.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -14,7 +16,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.v1.endpoints.admin_modules import (
     _extract_delivery_note_tag,
@@ -25,6 +27,7 @@ from app.database.dependencies import AuthContext, get_current_user
 from app.database.session import get_db
 from app.models import (
     Customer,
+    CustomerAddress,
     DeliveryTrip,
     Expense,
     Invoice,
@@ -57,6 +60,14 @@ MONTH_MAP = {
     "dec": 12, "december": 12,
 }
 
+STOP_WORDS = {
+    "what", "is", "the", "are", "was", "were", "how", "much", "many", "show", "me",
+    "tell", "find", "search", "get", "give", "list", "all", "total", "our", "my",
+    "for", "of", "in", "on", "at", "by", "to", "from", "with", "without", "and",
+    "or", "a", "an", "please", "can", "you", "do", "we", "have", "has", "did",
+    "about", "detail", "details", "info", "information", "check", "who", "which",
+}
+
 
 class AiQueryPayload(BaseModel):
     question: str = Field(..., min_length=1, max_length=500)
@@ -82,7 +93,6 @@ def _parse_single_date(text: str, today: date) -> date | None:
     if t == "yesterday":
         return today - timedelta(days=1)
 
-    # ISO: YYYY-MM-DD
     m_iso = re.search(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b", t)
     if m_iso:
         try:
@@ -90,7 +100,6 @@ def _parse_single_date(text: str, today: date) -> date | None:
         except ValueError:
             pass
 
-    # DD/MM/YYYY or DD-MM-YYYY
     m_dmy = re.search(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", t)
     if m_dmy:
         try:
@@ -98,7 +107,6 @@ def _parse_single_date(text: str, today: date) -> date | None:
         except ValueError:
             pass
 
-    # "nov 5", "nov 5th", "november 5 2026"
     m_md = re.search(
         r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(20\d{2}))?\b",
         t,
@@ -112,7 +120,6 @@ def _parse_single_date(text: str, today: date) -> date | None:
         except ValueError:
             pass
 
-    # "5 nov", "5th november 2026"
     m_dm = re.search(
         r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s*,?\s*(20\d{2}))?\b",
         t,
@@ -129,9 +136,12 @@ def _parse_single_date(text: str, today: date) -> date | None:
     return None
 
 
-def _parse_date_range(question: str, today: date) -> tuple[date, date, str]:
+def _parse_date_range(question: str, today: date) -> tuple[date | None, date | None, str]:
+    """Return (d_from, d_to, label). Only filters by date if user explicitly mentions a date."""
     q = question.lower()
 
+    if "today" in q:
+        return today, today, f"Today ({today.strftime('%d %b %Y')})"
     if "yesterday" in q and "to" not in q:
         y = today - timedelta(days=1)
         return y, y, f"Yesterday ({y.strftime('%d %b %Y')})"
@@ -146,11 +156,7 @@ def _parse_date_range(question: str, today: date) -> tuple[date, date, str]:
         last_prev = first_this - timedelta(days=1)
         first_prev = last_prev.replace(day=1)
         return first_prev, last_prev, f"Last Month ({first_prev.strftime('%d %b')} – {last_prev.strftime('%d %b %Y')})"
-    if "all time" in q or "overall" in q or "total till now" in q:
-        d_from = date(2026, 10, 1)
-        return d_from, today, f"Overall ({d_from.strftime('%d %b %Y')} – {today.strftime('%d %b %Y')})"
 
-    # Explicit range: "<date1> to <date2>" or "between <date1> and <date2>"
     m_range = re.split(r"\b(?:to|and|-)\b", q, maxsplit=1)
     if len(m_range) == 2:
         d1 = _parse_single_date(m_range[0], today)
@@ -164,26 +170,50 @@ def _parse_date_range(question: str, today: date) -> tuple[date, date, str]:
     if single:
         return single, single, single.strftime("%d %b %Y")
 
-    return today, today, f"Today ({today.strftime('%d %b %Y')})"
+    return None, None, "All Data (Database)"
+
+
+def _in_date_range(d_val: date | None, d_from: date | None, d_to: date | None) -> bool:
+    if d_from is None or d_to is None:
+        return True
+    return bool(d_val and d_from <= d_val <= d_to)
+
+
+def _extract_search_terms(question: str) -> list[str]:
+    cleaned = re.sub(r"[^a-zA-Z0-9\s-]", " ", question).lower()
+    tokens = [t.strip("-") for t in cleaned.split() if len(t.strip("-")) >= 2]
+    return [t for t in tokens if t not in STOP_WORDS and t not in MONTH_MAP]
 
 
 def _detect_intent(question: str) -> str:
-    q = question.lower()
-    if re.search(r"\bord-\d+\b", q):
-        return "order_lookup"
+    q = question.lower().strip()
+    if re.fullmatch(r"(hi+|hello+|hey+|hlo|namaste|good\s+(morning|afternoon|evening)|thanks?|thank\s+you|ok|okay|who\s+are\s+you|what\s+can\s+you\s+do)[!?. ]*", q):
+        return "greeting"
+    if re.search(r"\b(ord|inv)-\d+\b", q):
+        return "order_or_invoice_lookup"
     if re.search(r"\bka\d{2}[a-z]{1,2}\d{3,4}\b", q) or any(
         w in q for w in ("vehicle", "trip", "fuel", "diesel", "toll", "driver", "allowance", "gaadi")
     ):
         return "vehicle_trip"
-    if any(w in q for w in ("return", "loss", "lost", "cancel", "damage", "shortage")):
+    if any(w in q for w in ("return", "loss", "lost", "damage", "shortage")):
         return "returns_loss"
+    if any(w in q for w in ("expense", "expenses", "spent", "spend", "rent", "repair", "salary")):
+        return "expenses"
     if any(w in q for w in ("cash", "qr", "upi", "collection", "collected", "denomination", "short", "excess")):
         return "collection"
-    if any(w in q for w in ("stock", "inventory", "low stock", "out of stock", "top sku", "best selling", "top product")):
+    if any(w in q for w in ("crm", "staff", "telecaller", "dhruthi", "pushpa", "arun", "shilpa", "prashant", "mahalaxmi", "vijaykumar")):
+        return "crm_performance"
+    if any(w in q for w in ("top sku", "top product", "top item", "best selling", "most sold", "selling sku", "selling product")):
+        return "top_skus"
+    if any(w in q for w in ("stock", "inventory", "low stock", "out of stock")):
         return "stock_skus"
+    if any(w in q for w in ("top customer", "best customer", "customer", "customers", "shop", "shops", "route", "village")):
+        return "customers_query"
+    if any(w in q for w in ("pending", "packed", "dispatched", "cancelled", "order count", "how many order", "orders status")):
+        return "orders_status"
     if any(w in q for w in ("profit", "margin", "earning", "munafa", "fayda", "sales", "revenue", "turnover", "gst", "billed")):
         return "profit_sales"
-    return "help"
+    return "universal_search"
 
 
 def _query_profit_and_sales(
@@ -191,9 +221,8 @@ def _query_profit_and_sales(
     org_id: str,
     eff_branch_id: str | None,
     allowed_branches: list[str] | None,
-    d_from: date,
-    d_to: date,
-    include_gst: bool,
+    d_from: date | None,
+    d_to: date | None,
 ) -> dict[str, Any]:
     stmt = select(Order).where(
         Order.organization_id == org_id,
@@ -205,11 +234,10 @@ def _query_profit_and_sales(
         stmt = stmt.where(Order.branch_id.in_(allowed_branches))
     orders = db.scalars(stmt).all()
 
-    matched_orders: list[Order] = []
-    for o in orders:
-        del_day = _to_ist_date(o.delivered_at or o.dispatched_at, o.order_date)
-        if del_day and d_from <= del_day <= d_to:
-            matched_orders.append(o)
+    matched_orders = [
+        o for o in orders
+        if _in_date_range(_to_ist_date(o.delivered_at or o.dispatched_at, o.order_date), d_from, d_to)
+    ]
 
     order_ids = [o.id for o in matched_orders]
     ret_by_order: dict[str, float] = {}
@@ -255,11 +283,10 @@ def _query_profit_and_sales(
     delivered_count = 0
 
     for o in matched_orders:
-        o_items = items_by_order.get(o.id, [])
         o_sales_excl = 0.0
         o_tax = 0.0
         o_cogs_excl = 0.0
-        for oi in o_items:
+        for oi in items_by_order.get(o.id, []):
             var = variant_map.get(oi.product_variant_id) if oi.product_variant_id else None
             raw_gst = tax_by_prod.get(var.product_id, float(oi.tax_rate or 0)) if var else float(oi.tax_rate or 0)
             gst_r = raw_gst / 100.0 if raw_gst > 100 else raw_gst
@@ -285,80 +312,55 @@ def _query_profit_and_sales(
         gst_total += o_tax
         cogs_excl_gst += o_cogs_excl
 
-    # Trip & other expenses in range
-    trip_stmt = select(DeliveryTrip).where(
-        DeliveryTrip.organization_id == org_id,
-        DeliveryTrip.trip_date >= d_from,
-        DeliveryTrip.trip_date <= d_to,
-    )
+    trip_stmt = select(DeliveryTrip).where(DeliveryTrip.organization_id == org_id)
     if eff_branch_id:
         trip_stmt = trip_stmt.where(DeliveryTrip.branch_id == eff_branch_id)
-    trips = db.scalars(trip_stmt).all()
+    if d_from and d_to:
+        trip_stmt = trip_stmt.where(DeliveryTrip.trip_date >= d_from, DeliveryTrip.trip_date <= d_to)
     trip_exp = sum(
         float(t.fuel_expense or 0) + float(t.toll_expense or 0) + float(t.driver_allowance or 0)
-        for t in trips
+        for t in db.scalars(trip_stmt).all()
     )
 
-    exp_stmt = select(Expense).where(
-        Expense.organization_id == org_id,
-        Expense.expense_date >= d_from,
-        Expense.expense_date <= d_to,
-    )
+    exp_stmt = select(Expense).where(Expense.organization_id == org_id)
     if eff_branch_id:
         exp_stmt = exp_stmt.where(Expense.branch_id == eff_branch_id)
+    if d_from and d_to:
+        exp_stmt = exp_stmt.where(Expense.expense_date >= d_from, Expense.expense_date <= d_to)
     other_exp = sum(float(e.total_amount or e.amount or 0) for e in db.scalars(exp_stmt).all())
 
-    total_exp = trip_exp + other_exp
     gross_profit = sales_excl_gst - cogs_excl_gst
-    net_profit = gross_profit - total_exp
-    sales_incl_gst = sales_excl_gst + gst_total
-    profit_with_gst = net_profit + gst_total
-    margin_pct = round((net_profit / sales_excl_gst) * 100, 2) if sales_excl_gst > 0 else 0.0
-
+    net_profit = gross_profit - (trip_exp + other_exp)
     return {
         "orders": delivered_count,
         "sales_excl_gst": round(sales_excl_gst, 2),
         "gst": round(gst_total, 2),
-        "sales_incl_gst": round(sales_incl_gst, 2),
+        "sales_incl_gst": round(sales_excl_gst + gst_total, 2),
         "cogs_excl_gst": round(cogs_excl_gst, 2),
         "gross_profit": round(gross_profit, 2),
         "trip_expenses": round(trip_exp, 2),
         "other_expenses": round(other_exp, 2),
         "net_profit": round(net_profit, 2),
-        "profit_with_gst": round(profit_with_gst, 2),
-        "margin_pct": margin_pct,
-        "include_gst": include_gst,
+        "profit_with_gst": round(net_profit + gst_total, 2),
     }
 
 
 def _query_vehicle_trips(
-    db: Session,
-    org_id: str,
-    eff_branch_id: str | None,
-    d_from: date,
-    d_to: date,
-    vehicle_filter: str | None,
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None, vehicle_filter: str | None
 ) -> dict[str, Any]:
-    vehs = {
-        v.id: v.vehicle_number
-        for v in db.scalars(select(Vehicle).where(Vehicle.organization_id == org_id)).all()
-    }
-    trip_stmt = select(DeliveryTrip).where(
-        DeliveryTrip.organization_id == org_id,
-        DeliveryTrip.trip_date >= d_from,
-        DeliveryTrip.trip_date <= d_to,
-    )
+    vehs = {v.id: v.vehicle_number for v in db.scalars(select(Vehicle).where(Vehicle.organization_id == org_id)).all()}
+    trip_stmt = select(DeliveryTrip).where(DeliveryTrip.organization_id == org_id)
     if eff_branch_id:
         trip_stmt = trip_stmt.where(DeliveryTrip.branch_id == eff_branch_id)
+    if d_from and d_to:
+        trip_stmt = trip_stmt.where(DeliveryTrip.trip_date >= d_from, DeliveryTrip.trip_date <= d_to)
     trips = db.scalars(trip_stmt).all()
 
-    exp_stmt = select(Expense).where(
-        Expense.organization_id == org_id,
-        Expense.expense_date >= d_from,
-        Expense.expense_date <= d_to,
-    )
+    exp_stmt = select(Expense).where(Expense.organization_id == org_id)
     if eff_branch_id:
         exp_stmt = exp_stmt.where(Expense.branch_id == eff_branch_id)
+    if d_from and d_to:
+        exp_stmt = exp_stmt.where(Expense.expense_date >= d_from, Expense.expense_date <= d_to)
     exps = db.scalars(exp_stmt).all()
 
     by_veh: dict[str, dict[str, Any]] = {}
@@ -366,12 +368,11 @@ def _query_vehicle_trips(
         vno = (vehs.get(t.vehicle_id) or "UNASSIGNED").upper()
         if vehicle_filter and vno != vehicle_filter.upper():
             continue
-        row = by_veh.setdefault(vno, {"vehicle": vno, "trips": 0, "fuel": 0.0, "toll": 0.0, "allowance": 0.0, "veh_exp": 0.0, "invoice_amt": 0.0})
+        row = by_veh.setdefault(vno, {"vehicle": vno, "trips": 0, "fuel": 0.0, "toll": 0.0, "allowance": 0.0, "veh_exp": 0.0})
         row["trips"] += 1
         row["fuel"] += float(t.fuel_expense or 0)
         row["toll"] += float(t.toll_expense or 0)
         row["allowance"] += float(t.driver_allowance or 0)
-        row["invoice_amt"] += float(t.total_invoice_amount or 0)
 
     for e in exps:
         v_tag = _extract_delivery_note_tag(e.description, "VEH")
@@ -380,14 +381,10 @@ def _query_vehicle_trips(
         vno = v_tag.strip().upper()
         if vehicle_filter and vno != vehicle_filter.upper():
             continue
-        row = by_veh.setdefault(vno, {"vehicle": vno, "trips": 0, "fuel": 0.0, "toll": 0.0, "allowance": 0.0, "veh_exp": 0.0, "invoice_amt": 0.0})
+        row = by_veh.setdefault(vno, {"vehicle": vno, "trips": 0, "fuel": 0.0, "toll": 0.0, "allowance": 0.0, "veh_exp": 0.0})
         row["veh_exp"] += float(e.total_amount or e.amount or 0)
 
-    rows = []
-    for vno, r in sorted(by_veh.items()):
-        total_paid = r["fuel"] + r["toll"] + r["allowance"] + r["veh_exp"]
-        rows.append({**r, "total_paid": round(total_paid, 2)})
-
+    rows = [{**r, "total_paid": round(r["fuel"] + r["toll"] + r["allowance"] + r["veh_exp"], 2)} for _, r in sorted(by_veh.items())]
     return {
         "rows": rows,
         "total_trips": sum(r["trips"] for r in rows),
@@ -398,94 +395,169 @@ def _query_vehicle_trips(
 
 
 def _query_returns_and_loss(
-    db: Session,
-    org_id: str,
-    eff_branch_id: str | None,
-    d_from: date,
-    d_to: date,
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None
 ) -> dict[str, Any]:
-    rets = db.execute(
-        select(SalesReturn.total_amount, SalesReturn.return_date, Order.order_number, Order.order_date, Order.dispatched_at)
+    stmt = (
+        select(SalesReturn.total_amount, SalesReturn.return_date, Order.order_date, Order.dispatched_at)
         .join(Order, SalesReturn.order_id == Order.id)
-        .where(
-            SalesReturn.organization_id == org_id,
-            SalesReturn.return_date >= d_from,
-            SalesReturn.return_date <= d_to,
-        )
-    ).all()
+        .where(SalesReturn.organization_id == org_id)
+    )
+    if d_from and d_to:
+        stmt = stmt.where(SalesReturn.return_date >= d_from, SalesReturn.return_date <= d_to)
+    rets = db.execute(stmt).all()
 
     same_day_ret = 0.0
     old_ret = 0.0
-    for r_amt, r_date, _ono, o_date, dsp_at in rets:
+    for r_amt, r_date, o_date, dsp_at in rets:
         amt = float(r_amt or 0)
-        dsp_d = _to_ist_date(dsp_at, o_date)
-        if dsp_d == r_date:
+        if _to_ist_date(dsp_at, o_date) == r_date:
             same_day_ret += amt
         else:
             old_ret += amt
 
-    canc_stmt = select(Order).where(
-        Order.organization_id == org_id,
-        Order.status.in_(["CANCELLED", "cancelled"]),
-        Order.order_date >= d_from,
-        Order.order_date <= d_to,
-    )
+    canc_stmt = select(Order).where(Order.organization_id == org_id, Order.status.in_(["CANCELLED", "cancelled"]))
     if eff_branch_id:
         canc_stmt = canc_stmt.where(Order.branch_id == eff_branch_id)
+    if d_from and d_to:
+        canc_stmt = canc_stmt.where(Order.order_date >= d_from, Order.order_date <= d_to)
     cancelled_orders = db.scalars(canc_stmt).all()
-    cancelled_amt = sum(float(o.total_amount or 0) for o in cancelled_orders)
-
     return {
         "return_count": len(rets),
         "same_day_return": round(same_day_ret, 2),
         "old_return": round(old_ret, 2),
         "total_return": round(same_day_ret + old_ret, 2),
         "cancelled_count": len(cancelled_orders),
-        "cancelled_amount": round(cancelled_amt, 2),
+        "cancelled_amount": round(sum(float(o.total_amount or 0) for o in cancelled_orders), 2),
     }
 
 
-def _query_collection(db: Session, org_id: str, d_from: date, d_to: date) -> dict[str, Any]:
-    denoms = db.scalars(
-        select(VehicleSettlementDenomination).where(
-            VehicleSettlementDenomination.organization_id == org_id,
-            VehicleSettlementDenomination.settlement_date >= d_from,
-            VehicleSettlementDenomination.settlement_date <= d_to,
-        )
-    ).all()
-    return {
-        "entries": len(denoms),
-        "cash_counted": round(sum(float(d.counted_cash or 0) for d in denoms), 2),
-        "qr_collected": round(sum(float(d.qr_payment or 0) for d in denoms), 2),
-        "bank_collected": round(sum(float(d.bank_payment or 0) for d in denoms), 2),
-        "net_expected": round(sum(float(d.net_amount or 0) for d in denoms), 2),
-        "short_excess": round(sum(float(d.difference or 0) for d in denoms), 2),
-    }
-
-
-def _query_stock_summary(db: Session, org_id: str, eff_branch_id: str | None) -> dict[str, Any]:
-    stmt = select(StockBalance).where(StockBalance.organization_id == org_id)
+def _query_expenses(
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None
+) -> dict[str, Any]:
+    stmt = select(Expense).where(Expense.organization_id == org_id)
     if eff_branch_id:
-        stmt = stmt.where(StockBalance.branch_id == eff_branch_id)
-    balances = db.scalars(stmt).all()
-    total_val = sum(float(b.total_value or 0) for b in balances)
-    out_of_stock = sum(1 for b in balances if float(b.quantity_available or 0) <= 0)
-    low_stock = sum(1 for b in balances if 0 < float(b.quantity_available or 0) < 10)
-    return {
-        "sku_count": len(balances),
-        "out_of_stock": out_of_stock,
-        "low_stock": low_stock,
-        "total_stock_value": round(total_val, 2),
-    }
+        stmt = stmt.where(Expense.branch_id == eff_branch_id)
+    if d_from and d_to:
+        stmt = stmt.where(Expense.expense_date >= d_from, Expense.expense_date <= d_to)
+    exps = db.scalars(stmt).all()
+    by_cat: dict[str, float] = {}
+    for e in exps:
+        cat = _extract_delivery_note_tag(e.description, "CAT") or "General"
+        by_cat[cat] = by_cat.get(cat, 0.0) + float(e.total_amount or e.amount or 0)
+    top_cats = sorted(by_cat.items(), key=lambda x: x[1], reverse=True)
+    return {"count": len(exps), "total": round(sum(by_cat.values()), 2), "categories": top_cats[:6]}
 
 
-def _query_order_lookup(db: Session, org_id: str, order_no: str) -> dict[str, Any] | None:
-    o = db.scalar(
-        select(Order).where(
-            Order.organization_id == org_id,
-            or_(Order.order_number == order_no, Order.order_number == f"{order_no}-B"),
-        )
+def _query_top_skus(
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None
+) -> list[dict[str, Any]]:
+    stmt = select(Order).where(
+        Order.organization_id == org_id,
+        Order.status.in_(["DELIVERED", "COMPLETED", "delivered", "completed"]),
     )
+    if eff_branch_id:
+        stmt = stmt.where(Order.branch_id == eff_branch_id)
+    orders = [
+        o for o in db.scalars(stmt).all()
+        if _in_date_range(_to_ist_date(o.delivered_at or o.dispatched_at, o.order_date), d_from, d_to)
+    ]
+    if not orders:
+        return []
+    oids = [o.id for o in orders]
+    sku_map: dict[str, dict[str, Any]] = {}
+    for oi in db.scalars(select(OrderItem).where(OrderItem.order_id.in_(oids))).all():
+        name = oi.product_name or oi.sku or "Item"
+        entry = sku_map.setdefault(name, {"name": name, "qty": 0.0, "sales": 0.0})
+        entry["qty"] += float(oi.quantity or 0)
+        entry["sales"] += float(oi.total_amount or (float(oi.quantity or 0) * float(oi.unit_price or 0)))
+    return sorted(sku_map.values(), key=lambda x: x["sales"], reverse=True)[:6]
+
+
+def _query_crm_performance(
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None, question: str
+) -> list[dict[str, Any]]:
+    stmt = select(Order).where(
+        Order.organization_id == org_id,
+        Order.status.notin_(["CANCELLED", "cancelled"]),
+    )
+    if eff_branch_id:
+        stmt = stmt.where(Order.branch_id == eff_branch_id)
+    orders = [o for o in db.scalars(stmt).all() if _in_date_range(o.order_date, d_from, d_to)]
+    by_crm: dict[str, dict[str, Any]] = {}
+    for o in orders:
+        crm = "Staff"
+        if o.notes:
+            try:
+                parsed = json.loads(o.notes)
+                if isinstance(parsed, dict) and parsed.get("by"):
+                    crm = str(parsed["by"]).strip()
+            except Exception:
+                pass
+        row = by_crm.setdefault(crm, {"crm": crm, "orders": 0, "sales": 0.0})
+        row["orders"] += 1
+        row["sales"] += float(o.total_amount or 0)
+    rows = sorted(by_crm.values(), key=lambda x: x["sales"], reverse=True)
+    q_low = question.lower()
+    matched = [r for r in rows if r["crm"].lower().split()[0] in q_low]
+    return matched if matched else rows[:6]
+
+
+def _query_customers(
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None, question: str
+) -> dict[str, Any]:
+    c_stmt = select(Customer).options(joinedload(Customer.addresses)).where(Customer.organization_id == org_id, Customer.is_active == True)
+    if eff_branch_id:
+        c_stmt = c_stmt.where(or_(Customer.branch_id.is_(None), Customer.branch_id == eff_branch_id))
+    total_custs = db.scalars(c_stmt).unique().all()
+
+    o_stmt = select(Order).where(Order.organization_id == org_id, Order.status.in_(["DELIVERED", "COMPLETED", "delivered", "completed"]))
+    if eff_branch_id:
+        o_stmt = o_stmt.where(Order.branch_id == eff_branch_id)
+    orders = [o for o in db.scalars(o_stmt).all() if _in_date_range(_to_ist_date(o.delivered_at or o.dispatched_at, o.order_date), d_from, d_to)]
+
+    sales_by_cid: dict[str, float] = {}
+    cnt_by_cid: dict[str, int] = {}
+    for o in orders:
+        if o.customer_id:
+            sales_by_cid[o.customer_id] = sales_by_cid.get(o.customer_id, 0.0) + float(o.total_amount or 0)
+            cnt_by_cid[o.customer_id] = cnt_by_cid.get(o.customer_id, 0) + 1
+
+    cname = {c.id: (c.company_name or c.display_name) for c in total_custs}
+    top_custs = [
+        {"name": cname.get(cid, "Customer"), "orders": cnt_by_cid[cid], "sales": round(amt, 2)}
+        for cid, amt in sorted(sales_by_cid.items(), key=lambda x: x[1], reverse=True)[:5]
+    ]
+    return {"total_customers": len(total_custs), "top_customers": top_custs}
+
+
+def _query_orders_status(
+    db: Session, org_id: str, eff_branch_id: str | None, d_from: date | None, d_to: date | None
+) -> dict[str, Any]:
+    stmt = select(Order).where(Order.organization_id == org_id)
+    if eff_branch_id:
+        stmt = stmt.where(Order.branch_id == eff_branch_id)
+    orders = [o for o in db.scalars(stmt).all() if _in_date_range(o.order_date, d_from, d_to)]
+    by_st: dict[str, tuple[int, float]] = {}
+    for o in orders:
+        st = (o.status or "unknown").lower()
+        cnt, tot = by_st.get(st, (0, 0.0))
+        by_st[st] = (cnt + 1, tot + float(o.total_amount or 0))
+    return {"total": len(orders), "by_status": by_st}
+
+
+def _query_order_or_invoice_lookup(db: Session, org_id: str, token: str) -> dict[str, Any] | None:
+    o: Order | None = None
+    if token.startswith("INV-"):
+        inv = db.scalar(select(Invoice).where(Invoice.organization_id == org_id, Invoice.invoice_number == token))
+        if inv and inv.order_id:
+            o = db.scalar(select(Order).where(Order.id == inv.order_id))
+    else:
+        o = db.scalar(
+            select(Order).where(
+                Order.organization_id == org_id,
+                or_(Order.order_number == token, Order.order_number == f"{token}-B"),
+            )
+        )
     if not o:
         return None
     cust = db.scalar(select(Customer).where(Customer.id == o.customer_id)) if o.customer_id else None
@@ -503,6 +575,49 @@ def _query_order_lookup(db: Session, org_id: str, order_no: str) -> dict[str, An
     }
 
 
+def _universal_db_search(db: Session, org_id: str, terms: list[str]) -> dict[str, Any]:
+    """Search Customers, Villages/Routes, Products, Orders, and Vehicles for any keyword."""
+    if not terms:
+        return {"hits": [], "metrics": []}
+    pat = f"%{terms[0]}%"
+    metrics: list[dict[str, str]] = []
+    summaries: list[str] = []
+
+    custs = db.scalars(
+        select(Customer)
+        .options(joinedload(Customer.addresses))
+        .where(
+            Customer.organization_id == org_id,
+            or_(Customer.display_name.ilike(pat), Customer.company_name.ilike(pat), Customer.first_name.ilike(pat), Customer.phone.ilike(pat)),
+        )
+        .limit(5)
+    ).unique().all()
+    if custs:
+        summaries.append(f"**{len(custs)}+ customer(s)** matching `{terms[0]}`")
+        for c in custs[:3]:
+            v = c.addresses[0].city if c.addresses else "—"
+            metrics.append({"label": f"Customer ({v})", "value": c.company_name or c.display_name})
+
+    addrs = db.scalars(
+        select(CustomerAddress).where(or_(CustomerAddress.city.ilike(pat), CustomerAddress.address_line2.ilike(pat))).limit(50)
+    ).all()
+    if addrs:
+        summaries.append(f"**{len(addrs)}** customer address(es) in `{terms[0]}`")
+        metrics.append({"label": f"Locations matching {terms[0]}", "value": f"{len(addrs)} customers"})
+
+    prods = db.scalars(
+        select(Product).where(Product.organization_id == org_id, or_(Product.name.ilike(pat), Product.code.ilike(pat))).limit(5)
+    ).all()
+    if prods:
+        summaries.append(f"**{len(prods)}+ SKU(s)** matching `{terms[0]}`")
+        for p in prods[:3]:
+            var = db.scalar(select(ProductVariant).where(ProductVariant.product_id == p.id))
+            price_str = _fmt_inr(float(var.selling_price or 0)) if var else "—"
+            metrics.append({"label": p.name[:24], "value": f"Sell {price_str}"})
+
+    return {"summaries": summaries, "metrics": metrics[:8]}
+
+
 @router.post("/query", dependencies=[Depends(require_admin_user)])
 def ask_erp_ai_assistant(
     payload: AiQueryPayload,
@@ -510,7 +625,7 @@ def ask_erp_ai_assistant(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Answer admin ERP questions deterministically from live PostgreSQL data."""
+    """Answer any admin ERP question directly from live PostgreSQL data."""
     question = payload.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty")
@@ -524,160 +639,217 @@ def ask_erp_ai_assistant(
     q_low = question.lower()
     include_gst = any(w in q_low for w in ("with gst", "incl gst", "including gst"))
     veh_match = re.search(r"\b(KA\d{2}[A-Z]{1,2}\d{3,4})\b", question, re.IGNORECASE)
-    ord_match = re.search(r"\b(ORD-\d+)\b", question, re.IGNORECASE)
+    ord_inv_match = re.search(r"\b((?:ORD|INV)-\d+)\b", question, re.IGNORECASE)
 
-    if intent == "order_lookup" and ord_match:
-        info = _query_order_lookup(db, org_id, ord_match.group(1).upper())
+    if intent == "greeting":
+        return {
+            "intent": intent,
+            "period": "PK AI ERP Brain",
+            "answer": "Hi! I'm your **in-house PostgreSQL ERP Assistant**. Ask me anything — total profit, Nov 5 profit with GST, top customers, top SKUs, CRM sales, vehicle trips, expenses, or search any customer/SKU/order.",
+            "metrics": [],
+            "suggestions": ["What is our total profit?", "Top 5 customers", "Top 5 selling SKUs", "CRM wise sales", "Orders status summary"],
+        }
+
+    if intent == "order_or_invoice_lookup" and ord_inv_match:
+        tok = ord_inv_match.group(1).upper()
+        info = _query_order_or_invoice_lookup(db, org_id, tok)
         if not info:
-            return {
-                "intent": intent,
-                "period": period_label,
-                "answer": f"No order found matching **{ord_match.group(1).upper()}** in PostgreSQL.",
-                "metrics": [],
-                "suggestions": ["What is today's profit?", "Show Nov 5 profit", "Returns on Nov 5"],
-            }
+            return {"intent": intent, "period": period_label, "answer": f"No order or invoice found for **{tok}**.", "metrics": [], "suggestions": ["Orders status summary", "What is our total profit?"]}
         return {
             "intent": intent,
             "period": info["order_date"],
-            "answer": f"Order **{info['order_no']}** ({info['invoice_no']}) for **{info['customer']}** is **{info['status']}**.",
+            "answer": f"**{info['order_no']}** ({info['invoice_no']}) for **{info['customer']}** is **{info['status']}**.",
             "metrics": [
                 {"label": "Order Amount", "value": _fmt_inr(info["total_amount"])},
                 {"label": "Returned", "value": _fmt_inr(info["return_amount"])},
                 {"label": "Vehicle", "value": info["vehicle"]},
                 {"label": "Order Date", "value": info["order_date"]},
             ],
-            "suggestions": ["What is Nov 5 profit?", "Returns on Nov 5", "Vehicle trips on Nov 5"],
+            "suggestions": ["What is our total profit?", "Returns summary", "Orders status summary"],
         }
 
     if intent == "profit_sales":
-        data = _query_profit_and_sales(db, org_id, eff_branch_id, allowed_branches, d_from, d_to, include_gst)
-        headline_profit = data["profit_with_gst"] if include_gst else data["net_profit"]
+        data = _query_profit_and_sales(db, org_id, eff_branch_id, allowed_branches, d_from, d_to)
+        headline = data["profit_with_gst"] if include_gst else data["net_profit"]
         gst_tag = "with GST" if include_gst else "excl. GST"
-        answer = (
-            f"For **{period_label}** ({data['orders']} delivered orders): "
-            f"Net Profit ({gst_tag}) is **{_fmt_inr(headline_profit)}** "
-            f"(Sales {_fmt_inr(data['sales_incl_gst'] if include_gst else data['sales_excl_gst'])}, "
-            f"COGS {_fmt_inr(data['cogs_excl_gst'])}, Expenses {_fmt_inr(data['trip_expenses'] + data['other_expenses'])})."
-        )
         return {
             "intent": intent,
             "period": period_label,
-            "answer": answer,
+            "answer": (
+                f"For **{period_label}** ({data['orders']} delivered orders): Net Profit ({gst_tag}) is **{_fmt_inr(headline)}** "
+                f"(Sales {_fmt_inr(data['sales_incl_gst'] if include_gst else data['sales_excl_gst'])}, "
+                f"COGS {_fmt_inr(data['cogs_excl_gst'])}, Expenses {_fmt_inr(data['trip_expenses'] + data['other_expenses'])})."
+            ),
             "metrics": [
-                {"label": f"Net Profit ({gst_tag})", "value": _fmt_inr(headline_profit)},
+                {"label": f"Net Profit ({gst_tag})", "value": _fmt_inr(headline)},
                 {"label": "Sales (excl. GST)", "value": _fmt_inr(data["sales_excl_gst"])},
-                {"label": "GST Collected", "value": _fmt_inr(data["gst"])},
+                {"label": "GST", "value": _fmt_inr(data["gst"])},
                 {"label": "Sales (incl. GST)", "value": _fmt_inr(data["sales_incl_gst"])},
                 {"label": "COGS (excl. GST)", "value": _fmt_inr(data["cogs_excl_gst"])},
                 {"label": "Gross Profit", "value": _fmt_inr(data["gross_profit"])},
-                {"label": "Trip & Vehicle Exp", "value": _fmt_inr(data["trip_expenses"])},
-                {"label": "Other Expenses", "value": _fmt_inr(data["other_expenses"])},
+                {"label": "Trip Exp", "value": _fmt_inr(data["trip_expenses"])},
+                {"label": "Other Exp", "value": _fmt_inr(data["other_expenses"])},
             ],
-            "suggestions": [
-                f"Profit with GST on {d_from.strftime('%d %b %Y')}" if not include_gst else f"Profit excl GST on {d_from.strftime('%d %b %Y')}",
-                f"Vehicle trip cost on {d_from.strftime('%d %b %Y')}",
-                f"Returns on {d_from.strftime('%d %b %Y')}",
-            ],
+            "suggestions": ["Profit with GST", "Top 5 selling SKUs", "CRM wise sales", "Vehicle trip expenses"],
         }
 
     if intent == "vehicle_trip":
         v_filter = veh_match.group(1).upper() if veh_match else None
         data = _query_vehicle_trips(db, org_id, eff_branch_id, d_from, d_to, v_filter)
         scope = f" for **{v_filter}**" if v_filter else ""
-        answer = (
-            f"For **{period_label}**{scope}: **{data['total_trips']}** trip(s), "
-            f"Total Trip & Vehicle Cost paid = **{_fmt_inr(data['total_paid'])}** "
-            f"(Trip Cost {_fmt_inr(data['total_trip_cost'])}, Vehicle Expenses {_fmt_inr(data['total_veh_exp'])})."
-        )
         metrics = [
             {"label": "Total Paid", "value": _fmt_inr(data["total_paid"])},
             {"label": "Trips", "value": str(data["total_trips"])},
             {"label": "Trip Cost (Fuel/Toll/Driver)", "value": _fmt_inr(data["total_trip_cost"])},
             {"label": "Vehicle Expenses", "value": _fmt_inr(data["total_veh_exp"])},
-        ]
-        for r in data["rows"]:
-            metrics.append({"label": f"{r['vehicle']} ({r['trips']} trips)", "value": _fmt_inr(r["total_paid"])})
+        ] + [{"label": f"{r['vehicle']} ({r['trips']} trips)", "value": _fmt_inr(r["total_paid"])} for r in data["rows"]]
         return {
             "intent": intent,
             "period": period_label,
-            "answer": answer,
+            "answer": f"For **{period_label}**{scope}: **{data['total_trips']}** trip(s), Total Paid = **{_fmt_inr(data['total_paid'])}**.",
             "metrics": metrics,
-            "suggestions": [f"Profit on {d_from.strftime('%d %b %Y')}", f"Returns on {d_from.strftime('%d %b %Y')}", "This month vehicle trips"],
+            "suggestions": ["What is our total profit?", "Returns summary", "Total expenses"],
         }
 
     if intent == "returns_loss":
         data = _query_returns_and_loss(db, org_id, eff_branch_id, d_from, d_to)
-        answer = (
-            f"For **{period_label}**: **{data['return_count']}** sales return(s) totaling **{_fmt_inr(data['total_return'])}** "
-            f"(Same-day {_fmt_inr(data['same_day_return'])}, Old Returns {_fmt_inr(data['old_return'])}) "
-            f"and **{data['cancelled_count']}** cancelled order(s) totaling **{_fmt_inr(data['cancelled_amount'])}**."
-        )
         return {
             "intent": intent,
             "period": period_label,
-            "answer": answer,
+            "answer": (
+                f"For **{period_label}**: **{data['return_count']}** sales return(s) totaling **{_fmt_inr(data['total_return'])}** "
+                f"(Same-day {_fmt_inr(data['same_day_return'])}, Old Returns {_fmt_inr(data['old_return'])}) and "
+                f"**{data['cancelled_count']}** cancelled order(s) ({_fmt_inr(data['cancelled_amount'])})."
+            ),
             "metrics": [
                 {"label": "Total Returns", "value": _fmt_inr(data["total_return"])},
                 {"label": "Same-Day Returns", "value": _fmt_inr(data["same_day_return"])},
                 {"label": "Old Returns", "value": _fmt_inr(data["old_return"])},
-                {"label": "Cancelled Orders", "value": f"{data['cancelled_count']} ({_fmt_inr(data['cancelled_amount'])})"},
+                {"label": "Cancelled", "value": f"{data['cancelled_count']} ({_fmt_inr(data['cancelled_amount'])})"},
             ],
-            "suggestions": [f"Profit on {d_from.strftime('%d %b %Y')}", f"Vehicle trips on {d_from.strftime('%d %b %Y')}"],
+            "suggestions": ["What is our total profit?", "Vehicle trip expenses"],
         }
 
-    if intent == "collection":
-        data = _query_collection(db, org_id, d_from, d_to)
-        answer = (
-            f"For **{period_label}** ({data['entries']} settlement entry/entries): "
-            f"Counted Cash **{_fmt_inr(data['cash_counted'])}**, QR **{_fmt_inr(data['qr_collected'])}**, "
-            f"Bank **{_fmt_inr(data['bank_collected'])}**, Short/Excess **{_fmt_inr(data['short_excess'])}**."
-        )
+    if intent == "expenses":
+        data = _query_expenses(db, org_id, eff_branch_id, d_from, d_to)
+        metrics = [{"label": "Total Expenses", "value": _fmt_inr(data["total"])}, {"label": "Entries", "value": str(data["count"])}]
+        metrics.extend({"label": cat, "value": _fmt_inr(amt)} for cat, amt in data["categories"])
         return {
             "intent": intent,
             "period": period_label,
-            "answer": answer,
+            "answer": f"For **{period_label}**: **{data['count']}** expense entries totaling **{_fmt_inr(data['total'])}**.",
+            "metrics": metrics,
+            "suggestions": ["Vehicle trip expenses", "What is our total profit?"],
+        }
+
+    if intent == "collection":
+        stmt = select(VehicleSettlementDenomination).where(VehicleSettlementDenomination.organization_id == org_id)
+        if d_from and d_to:
+            stmt = stmt.where(VehicleSettlementDenomination.settlement_date >= d_from, VehicleSettlementDenomination.settlement_date <= d_to)
+        denoms = db.scalars(stmt).all()
+        cash = round(sum(float(d.counted_cash or 0) for d in denoms), 2)
+        qr = round(sum(float(d.qr_payment or 0) for d in denoms), 2)
+        bank = round(sum(float(d.bank_payment or 0) for d in denoms), 2)
+        diff = round(sum(float(d.difference or 0) for d in denoms), 2)
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"For **{period_label}** ({len(denoms)} denomination entries): Cash **{_fmt_inr(cash)}**, QR **{_fmt_inr(qr)}**, Bank **{_fmt_inr(bank)}**, Short/Excess **{_fmt_inr(diff)}**.",
             "metrics": [
-                {"label": "Cash Counted", "value": _fmt_inr(data["cash_counted"])},
-                {"label": "QR Collected", "value": _fmt_inr(data["qr_collected"])},
-                {"label": "Bank Collected", "value": _fmt_inr(data["bank_collected"])},
-                {"label": "Short / Excess", "value": _fmt_inr(data["short_excess"])},
+                {"label": "Cash Counted", "value": _fmt_inr(cash)},
+                {"label": "QR Collected", "value": _fmt_inr(qr)},
+                {"label": "Bank Collected", "value": _fmt_inr(bank)},
+                {"label": "Short / Excess", "value": _fmt_inr(diff)},
             ],
-            "suggestions": ["What is today's profit?", "Returns this month"],
+            "suggestions": ["What is our total profit?", "Returns summary"],
+        }
+
+    if intent == "crm_performance":
+        rows = _query_crm_performance(db, org_id, eff_branch_id, d_from, d_to, question)
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"CRM performance for **{period_label}** (top {len(rows)} by sales):",
+            "metrics": [{"label": f"{r['crm']} ({r['orders']} ord)", "value": _fmt_inr(r["sales"])} for r in rows],
+            "suggestions": ["What is our total profit?", "Top 5 customers", "Top 5 selling SKUs"],
+        }
+
+    if intent == "top_skus":
+        rows = _query_top_skus(db, org_id, eff_branch_id, d_from, d_to)
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"Top selling SKUs for **{period_label}**:",
+            "metrics": [{"label": f"{r['name'][:22]} ({int(r['qty'])})", "value": _fmt_inr(r["sales"])} for r in rows],
+            "suggestions": ["Current stock summary", "What is our total profit?", "Top 5 customers"],
         }
 
     if intent == "stock_skus":
-        data = _query_stock_summary(db, org_id, eff_branch_id)
-        answer = (
-            f"Current Stock Summary: **{data['sku_count']}** SKU stock rows, "
-            f"Total Stock Value **{_fmt_inr(data['total_stock_value'])}**, "
-            f"**{data['out_of_stock']}** out of stock, **{data['low_stock']}** low stock (< 10 units)."
-        )
+        stmt = select(StockBalance).where(StockBalance.organization_id == org_id)
+        if eff_branch_id:
+            stmt = stmt.where(StockBalance.branch_id == eff_branch_id)
+        balances = db.scalars(stmt).all()
+        total_val = round(sum(float(b.total_value or 0) for b in balances), 2)
+        out_cnt = sum(1 for b in balances if float(b.quantity_available or 0) <= 0)
+        low_cnt = sum(1 for b in balances if 0 < float(b.quantity_available or 0) < 10)
         return {
             "intent": intent,
             "period": "Live Stock",
-            "answer": answer,
+            "answer": f"Live Stock: **{len(balances)}** SKU rows, Value **{_fmt_inr(total_val)}**, **{out_cnt}** out of stock, **{low_cnt}** low stock (<10).",
             "metrics": [
-                {"label": "Total Stock Value", "value": _fmt_inr(data["total_stock_value"])},
-                {"label": "Tracked SKUs", "value": str(data["sku_count"])},
-                {"label": "Out of Stock", "value": str(data["out_of_stock"])},
-                {"label": "Low Stock (<10)", "value": str(data["low_stock"])},
+                {"label": "Stock Value", "value": _fmt_inr(total_val)},
+                {"label": "Tracked SKUs", "value": str(len(balances))},
+                {"label": "Out of Stock", "value": str(out_cnt)},
+                {"label": "Low Stock (<10)", "value": str(low_cnt)},
             ],
-            "suggestions": ["What is today's profit?", "This month vehicle trips"],
+            "suggestions": ["Top 5 selling SKUs", "What is our total profit?"],
+        }
+
+    if intent == "customers_query":
+        data = _query_customers(db, org_id, eff_branch_id, d_from, d_to, question)
+        metrics = [{"label": "Active Customers", "value": str(data["total_customers"])}]
+        metrics.extend({"label": f"{c['name'][:22]} ({c['orders']} ord)", "value": _fmt_inr(c["sales"])} for c in data["top_customers"])
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"You have **{data['total_customers']}** active customers. Top customers by delivered sales ({period_label}):",
+            "metrics": metrics,
+            "suggestions": ["CRM wise sales", "Orders status summary", "What is our total profit?"],
+        }
+
+    if intent == "orders_status":
+        data = _query_orders_status(db, org_id, eff_branch_id, d_from, d_to)
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"Orders breakdown for **{period_label}** (**{data['total']}** total orders):",
+            "metrics": [
+                {"label": f"{st.title()} ({cnt})", "value": _fmt_inr(tot)}
+                for st, (cnt, tot) in sorted(data["by_status"].items(), key=lambda x: x[1][0], reverse=True)
+            ],
+            "suggestions": ["What is our total profit?", "Returns summary", "Check ORD-1040"],
+        }
+
+    # Universal DB search for any arbitrary name/SKU/village/keyword
+    terms = _extract_search_terms(question)
+    found = _universal_db_search(db, org_id, terms)
+    if found["summaries"]:
+        return {
+            "intent": "universal_search",
+            "period": "Database Search",
+            "answer": "Here is what I found in PostgreSQL: " + ", ".join(found["summaries"]) + ".",
+            "metrics": found["metrics"],
+            "suggestions": ["What is our total profit?", "Top 5 customers", "Orders status summary"],
         }
 
     return {
         "intent": "help",
         "period": period_label,
         "answer": (
-            "I can answer live ERP questions directly from PostgreSQL — try asking about **Profit** (with/excl GST), "
-            "**Sales**, **Vehicle Trip Costs**, **Returns & Cancellations**, **Cash/QR Collection**, **Stock**, or an **Order No (`ORD-1040`)**."
+            f"I searched the database for **{question}** but didn't find a direct match. "
+            "Try asking about **total profit**, **Nov 5 profit with GST**, **top customers**, **top SKUs**, "
+            "**CRM sales**, **vehicle trips**, **expenses**, **returns**, **orders status**, or any **customer / SKU / village name**."
         ),
         "metrics": [],
-        "suggestions": [
-            "What is today's profit?",
-            "What is Nov 5 profit with GST?",
-            "How much did we pay for vehicle trips on Nov 5?",
-            "What is our return loss on Nov 5?",
-            "Check ORD-1040",
-        ],
+        "suggestions": ["What is our total profit?", "Top 5 customers", "Top 5 selling SKUs", "CRM wise sales", "Orders status summary"],
     }
