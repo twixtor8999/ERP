@@ -168,10 +168,10 @@ export const FloatingAiAssistant: React.FC = () => {
           </button>
           <div className="flex items-center gap-1.5 min-w-0">
             <Sparkles className="w-4 h-4 text-cyan-300 shrink-0" />
-            <span className="text-xs font-black truncate">PK AI Assistant</span>
+            <span className="text-sm font-black truncate">PK AI Assistant</span>
           </div>
         </div>
-        <span className="text-[10px] font-semibold text-cyan-200 shrink-0">Live DB</span>
+        <span className="text-xs font-semibold text-cyan-200 shrink-0">Live DB</span>
       </div>
 
       {/* Chat Thread */}
@@ -188,14 +188,14 @@ export const FloatingAiAssistant: React.FC = () => {
             )}
 
             <div
-              className={`max-w-[85%] rounded-2xl px-3 py-2.5 text-xs leading-relaxed space-y-2 ${
+              className={`max-w-[85%] rounded-2xl px-3.5 py-3 text-sm leading-relaxed space-y-2.5 ${
                 m.role === "user"
                   ? "bg-[#0f2d59] text-white rounded-tr-sm"
                   : "bg-white border border-slate-200 text-slate-700 rounded-tl-sm shadow-2xs"
               }`}
             >
               {m.period && m.role === "assistant" && (
-                <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
                   {m.period}
                 </div>
               )}
@@ -203,16 +203,16 @@ export const FloatingAiAssistant: React.FC = () => {
               <div>{m.role === "assistant" ? renderFormattedText(m.text) : m.text}</div>
 
               {m.metrics && m.metrics.length > 0 && (
-                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <div className="grid grid-cols-2 gap-2 pt-1">
                   {m.metrics.map((met, idx) => (
                     <div
                       key={idx}
-                      className="bg-slate-50 rounded-lg border border-slate-200 px-2 py-1.5"
+                      className="bg-slate-50 rounded-lg border border-slate-200 px-2.5 py-2"
                     >
-                      <div className="text-[10px] font-semibold text-slate-500 truncate">
+                      <div className="text-xs font-semibold text-slate-500 truncate">
                         {met.label}
                       </div>
-                      <div className="text-[11px] font-black text-slate-900 font-mono">
+                      <div className="text-sm font-black text-slate-900 font-mono">
                         {met.value}
                       </div>
                     </div>
@@ -221,14 +221,14 @@ export const FloatingAiAssistant: React.FC = () => {
               )}
 
               {m.suggestions && m.suggestions.length > 0 && (
-                <div className="flex flex-wrap gap-1 pt-1">
+                <div className="flex flex-wrap gap-1.5 pt-1">
                   {m.suggestions.map((sug, idx) => (
                     <button
                       key={idx}
                       type="button"
                       onClick={() => void askQuestion(sug)}
                       disabled={loading}
-                      className="px-2 py-0.5 rounded-full bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-[10px] font-semibold text-slate-700 hover:text-indigo-700 transition cursor-pointer"
+                      className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-xs font-semibold text-slate-700 hover:text-indigo-700 transition cursor-pointer"
                     >
                       {sug}
                     </button>
@@ -264,12 +264,12 @@ export const FloatingAiAssistant: React.FC = () => {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask about profit, trips, returns..."
-          className="flex-1 min-w-0 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-900"
+          className="flex-1 min-w-0 px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-900"
         />
         <button
           type="submit"
           disabled={loading || !input.trim()}
-          className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg flex items-center gap-1 text-xs font-bold cursor-pointer transition shrink-0"
+          className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-3.5 py-2.5 rounded-lg flex items-center gap-1 text-sm font-bold cursor-pointer transition shrink-0"
         >
           <Send className="w-3.5 h-3.5" />
         </button>
