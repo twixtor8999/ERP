@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Search, Award } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { fetchSettlements } from "@/lib/api/apiService";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { IstLiveClockText } from "@/lib/utilities/IstLiveClockText";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
@@ -15,10 +16,7 @@ import {
   syncBackendCrmOrders,
   type CrmOrderRecord,
 } from "@/features/crm/data/mockCrmReports";
-import {
-  INITIAL_SETTLEMENTS,
-  type SettlementRow,
-} from "@/features/settlements/components/WholesaleSettlementView";
+import { type SettlementRow } from "@/features/settlements/components/WholesaleSettlementView";
 import { getStoredSkus } from "@/features/inventory/data/mockInventory";
 
 interface CrmStaffMember {
@@ -325,9 +323,44 @@ export function BusinessDashboardView() {
     getDynamicStaffList(getIstDateString(), getIstDateString())
   );
 
-  // Sync real-time orders directly from backend database into pipeline storage so Dashboard never stays stuck on stale/demo data
+  const [apiSettlementRows, setApiSettlementRows] = useState<SettlementRow[]>([]);
+
+  // Sync real-time orders & settlements directly from backend database
   const syncLiveBackendOrders = useCallback(async () => {
     try {
+      fetchSettlements()
+        .then((dbList) => {
+          if (!Array.isArray(dbList)) return;
+          setApiSettlementRows(
+            dbList.map((ds, idx) => {
+              let meta: any = {};
+              try {
+                meta = ds.notes ? JSON.parse(ds.notes) : {};
+              } catch {
+                meta = {};
+              }
+              return {
+                sl: idx + 1,
+                date: ds.settlement_date,
+                vehicleNumber: meta.vehicleNumber || "KA28AA6256",
+                driverName: meta.driverName || "Staff",
+                noOfOrders: Number(meta.noOfOrders) || 0,
+                invoiceAmt: Number(meta.invoiceAmt) || 0,
+                fullReturn: Number(meta.fullReturn) || 0,
+                partialReturn: Number(meta.partialReturn) || 0,
+                oldReturn: Number(meta.oldReturn) || 0,
+                netAmt: Number(ds.expected_total) || 0,
+                qrPayment: Number(ds.upi_sales) || 0,
+                bankPayment: Number(ds.card_sales) || 0,
+                cashReceived: Number(ds.cash_sales) || 0,
+                countedCash: ds.cash_sales,
+                diff: ds.discrepancy,
+              };
+            })
+          );
+        })
+        .catch(() => {});
+
       const [res] = await Promise.all([
         apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000"),
         syncBackendCrmOrders(),
@@ -493,7 +526,7 @@ export function BusinessDashboardView() {
     let qr = 0;
     let returnsAmt = 0;
 
-    const settlementRows: SettlementRow[] = INITIAL_SETTLEMENTS;
+    const settlementRows: SettlementRow[] = apiSettlementRows;
 
     const settledVehDates = new Set<string>();
     for (const s of settlementRows) {
@@ -550,7 +583,7 @@ export function BusinessDashboardView() {
       qrCollected: qr,
       returnsTotal: returnsAmt,
     };
-  }, [appliedFromDate, appliedToDate, dataRevision]);
+  }, [appliedFromDate, appliedToDate, dataRevision, apiSettlementRows]);
 
   // Total Sales & Order stats
   const totalSalesAmount = useMemo((): number => {

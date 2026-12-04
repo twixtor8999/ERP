@@ -18,7 +18,7 @@ import {
 } from './mockPnlData';
 import { getAllCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { getStoredExpenses, type ExpenseRecord } from '@/features/expenses/data/mockExpenses';
-import type { VehicleRecord, VehicleTripRecord } from '@/features/vehicles/data/mockVehicles';
+import { getStoredTrips, type VehicleRecord, type VehicleTripRecord } from '@/features/vehicles/data/mockVehicles';
 import { getStoredSkus } from '@/features/products/data/mockProducts';
 import { normalizeDateToIso } from '@/lib/utilities/istTime';
 
@@ -232,8 +232,22 @@ export function computePnlCore(fromDate: string, toDate: string): PnlCoreResult 
   let waitingVehicleExp = 0;
   const tripVehicleStatus: Record<string, string> = {};
 
-  // Trips in range
-  for (const trip of PNL_TRIPS) {
+  // Trips in range (combine PNL_TRIPS with live Vehicle Trips loaded from PostgreSQL)
+  const seenTripIds = new Set(PNL_TRIPS.map((t) => String(t.id)));
+  const extraLiveTrips = getStoredTrips()
+    .filter((t) => !seenTripIds.has(String(t.id)))
+    .map((t) => ({
+      id: t.id,
+      veh: t.vehId || 0,
+      date: t.date,
+      st: t.status,
+      rent: Number(t.fixedRent) || 0,
+      cost: (Number(t.dieselCost) || 0) + (Number(t.tollCost) || 0) + (Number(t.otherCost) || 0),
+      ords: Array.isArray(t.orders) ? t.orders.map((o) => o.id) : [],
+    }));
+  const allTrips = [...PNL_TRIPS, ...extraLiveTrips];
+
+  for (const trip of allTrips) {
     if (!inRange(trip.date)) continue;
     const tripTotal =
       (trip.st === 'closed' ? +(trip.rent || 0) : 0) + +(trip.cost || 0);
