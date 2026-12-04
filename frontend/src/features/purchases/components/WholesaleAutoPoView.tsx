@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Zap } from "lucide-react";
 import { toast } from "sonner";
@@ -6,8 +6,10 @@ import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { PURCHASE_ACTION_CODES } from "@/features/roles/constants";
 import { getIstDateString } from "@/lib/utilities/istTime";
+import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import {
-  INITIAL_AUTO_PO,
+  loadPurchasesFromApi,
+  loadVendorsFromApi,
   type AutoPoItem,
 } from "../data/mockPurchases";
 
@@ -15,7 +17,56 @@ export function WholesaleAutoPoView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const canGenerateAutoPo = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.AUTO_PO_GENERATE);
-  const [items] = useState<AutoPoItem[]>(INITIAL_AUTO_PO);
+  const [items, setItems] = useState<AutoPoItem[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([
+      fetchRealtimeInventory(),
+      loadPurchasesFromApi(),
+      loadVendorsFromApi(),
+    ]).then(([invRes, purRes, venRes]) => {
+      if (cancelled || invRes.status !== "fulfilled") return;
+      const skus = invRes.value || [];
+      const purchases = purRes.status === "fulfilled" ? purRes.value : [];
+      const vendors = venRes.status === "fulfilled" ? venRes.value : [];
+      const vendorByName = new Map(vendors.map((v) => [v.name.trim().toLowerCase(), v.id]));
+      const lastVendorBySku = new Map<string, { vendorId: number; vendorName: string; price: number }>();
+      for (const p of purchases) {
+        for (const l of p.lines || []) {
+          const k = String(l.skuName || "").trim().toLowerCase();
+          if (k && !lastVendorBySku.has(k)) {
+            lastVendorBySku.set(k, {
+              vendorId: p.vendorId || vendorByName.get(p.vendorName.trim().toLowerCase()) || 0,
+              vendorName: p.vendorName,
+              price: Number(l.grnPrice) || 0,
+            });
+          }
+        }
+      }
+
+      const lowStock: AutoPoItem[] = skus
+        .filter((s) => s.available < s.minStock)
+        .map((s) => {
+          const vInfo = lastVendorBySku.get(s.name.trim().toLowerCase());
+          const reqQty = Math.max(1, s.minStock * 2 - Math.max(0, s.available));
+          return {
+            id: s.id,
+            skuName: s.name,
+            stock: s.available,
+            min: s.minStock,
+            soldPerDay: s.sales || 0,
+            suggestedQty: reqQty,
+            vendorId: vInfo?.vendorId || 0,
+            vendorName: vInfo?.vendorName || "",
+          };
+        });
+      setItems(lowStock);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const todayStr = getIstDateString();
   const [fromDate, setFromDate] = useState(todayStr);

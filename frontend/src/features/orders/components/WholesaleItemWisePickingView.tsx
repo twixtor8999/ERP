@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Download, Printer, Search, CheckCircle2, AlertTriangle, Truck, Filter } from 'lucide-react';
 import { PipelineOrder } from './WholesaleOrdersPipelineView';
-import { PNL_SKUS } from '@/features/pnl/data/mockPnlData';
+import { fetchRealtimeInventory, type ApiRealtimeSku } from '@/lib/api/apiService';
 import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
 
@@ -28,6 +28,24 @@ export const WholesaleItemWisePickingView: React.FC<Props> = ({ orders }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedVehicle, setSelectedVehicle] = useState<string>('all');
   const [stageFilter, setStageFilter] = useState<'all' | 'packing' | 'invoice'>('all');
+  const [liveSkus, setLiveSkus] = useState<ApiRealtimeSku[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadStock = () => {
+      fetchRealtimeInventory()
+        .then((rows) => {
+          if (!cancelled && Array.isArray(rows)) setLiveSkus(rows);
+        })
+        .catch(() => {});
+    };
+    loadStock();
+    window.addEventListener('inventory_updated', loadStock);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('inventory_updated', loadStock);
+    };
+  }, []);
 
   // Available vehicle list
   const vehiclesList = useMemo(() => {
@@ -49,13 +67,13 @@ export const WholesaleItemWisePickingView: React.FC<Props> = ({ orders }) => {
       return true;
     });
 
-    // Stock lookup map from PNL_SKUS
+    // Stock lookup map from live Railway PostgreSQL inventory
     const stockMap = new Map<string, { stock: number; category: string; cost: number }>();
-    PNL_SKUS.forEach((s) => {
+    liveSkus.forEach((s) => {
       stockMap.set(s.name.toLowerCase().trim(), {
-        stock: s.stock ?? 25,
-        category: s.cat || 'General',
-        cost: s.cost ?? 100,
+        stock: Number(s.available ?? s.closing ?? 0),
+        category: s.category || 'General',
+        cost: Number(s.cost ?? 0),
       });
     });
 
@@ -65,7 +83,7 @@ export const WholesaleItemWisePickingView: React.FC<Props> = ({ orders }) => {
       o.items.forEach((item) => {
         const key = item.name.trim();
         const lowerKey = key.toLowerCase();
-        const stockInfo = stockMap.get(lowerKey) || { stock: 35, category: 'General', cost: item.price };
+        const stockInfo = stockMap.get(lowerKey) || { stock: 0, category: 'General', cost: item.price };
 
         if (!map.has(key)) {
           map.set(key, {

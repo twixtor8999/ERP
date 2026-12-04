@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -11,12 +11,13 @@ import { useAuthStore } from "@/stores/auth.store";
 import {
   getStoredInwardExpenses,
   saveStoredInwardExpenses,
+  loadExpensesFromApi,
   type InwardExpenseRecord,
   getStoredExpenses,
   saveStoredExpenses,
   type ExpenseRecord,
 } from "../data/mockExpenses";
-import { getStoredPurchases, saveStoredPurchases } from "@/features/purchases/data/mockPurchases";
+import { getStoredPurchases, saveStoredPurchases, loadPurchasesFromApi } from "@/features/purchases/data/mockPurchases";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { WholesaleInwardExpenseDetailView } from "./WholesaleInwardExpenseDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
@@ -36,6 +37,30 @@ export function WholesaleInwardExpensesView() {
     getStoredInwardExpenses()
   );
   const [viewExpense, setViewExpense] = useState<InwardExpenseRecord | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([loadPurchasesFromApi(), loadExpensesFromApi()]).then(([purRes]) => {
+      if (cancelled) return;
+      if (purRes.status === "fulfilled" && Array.isArray(purRes.value) && purRes.value.length > 0) {
+        const mapped: InwardExpenseRecord[] = purRes.value.map((p, idx) => ({
+          id: p.id || idx + 1,
+          purchaseId: p.id || idx + 1,
+          date: p.date,
+          invoiceNo: p.invoiceNo,
+          invoiceTotal: Number(p.totalAmount) || 0,
+          vendorName: p.vendorName,
+          expenseType: "Purchase (Stock Inward)",
+          ap: p.status === "approved" ? { by: "Admin", date: p.date, at: p.createdAt || p.date } : undefined,
+        }));
+        setInwardExpenses(mapped);
+        saveStoredInwardExpenses(mapped);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Filtered expenses based on date & search
   const filteredExpenses = useMemo(() => {
