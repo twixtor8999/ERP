@@ -46,6 +46,7 @@ from app.models import (
     Branch,
     BranchProductSetting,
     BranchSetting,
+    Brand,
     CallLog,
     Cart,
     CartItem,
@@ -10475,10 +10476,16 @@ def _build_hsn_gst_order_report_rows(
             ret_by_order[oid] = ret_by_order.get(oid, 0.0) + float(r_amt)
 
     emp_by_name: dict[str, tuple[str, str]] = {}
+    emp_by_id: dict[str, tuple[str, str, str]] = {}
     for emp in db.scalars(select(Employee).where(Employee.organization_id == org_id)).all():
-        full_n = f"{emp.first_name} {emp.last_name or ''}".strip().lower()
+        full_n = f"{emp.first_name} {emp.last_name or ''}".strip()
         if full_n:
-            emp_by_name[full_n] = (emp.employee_code or "", emp.email or "")
+            emp_by_name[full_n.lower()] = (emp.employee_code or "", emp.email or "")
+        emp_by_id[emp.id] = (emp.employee_code or "", full_n, emp.email or "")
+
+    branch_map: dict[str, str] = {}
+    for br in db.scalars(select(Branch).where(Branch.organization_id == org_id)).all():
+        branch_map[br.id] = (getattr(br, "code", None) or br.branch_name or "BJPR").strip()
 
     items_by_order: dict[str, list[OrderItem]] = {}
     variant_ids: set[str] = set()
@@ -10492,6 +10499,7 @@ def _build_hsn_gst_order_report_rows(
     variant_map: dict[str, ProductVariant] = {}
     product_map: dict[str, Product] = {}
     cat_map: dict[str, ProductCategory] = {}
+    brand_map: dict[str, Brand] = {}
     tax_map: dict[str, ProductTaxConfiguration] = {}
     uom_map: dict[str, UnitOfMeasure] = {}
 
@@ -10503,11 +10511,15 @@ def _build_hsn_gst_order_report_rows(
             for p in db.scalars(select(Product).where(Product.id.in_(prod_ids))).all():
                 product_map[p.id] = p
             cat_ids = list({p.category_id for p in product_map.values() if p.category_id})
+            brand_ids = list({p.brand_id for p in product_map.values() if p.brand_id})
             tax_ids = list({p.tax_config_id for p in product_map.values() if p.tax_config_id})
             uom_ids = list({p.uom_id for p in product_map.values() if p.uom_id})
             if cat_ids:
                 for cat in db.scalars(select(ProductCategory).where(ProductCategory.id.in_(cat_ids))).all():
                     cat_map[cat.id] = cat
+            if brand_ids:
+                for br_obj in db.scalars(select(Brand).where(Brand.id.in_(brand_ids))).all():
+                    brand_map[br_obj.id] = br_obj
             if tax_ids:
                 for tc in db.scalars(select(ProductTaxConfiguration).where(ProductTaxConfiguration.id.in_(tax_ids))).all():
                     tax_map[tc.id] = tc
@@ -10544,6 +10556,9 @@ def _build_hsn_gst_order_report_rows(
             except Exception:
                 pass
         emp_id, taken_email = emp_by_name.get(taken_by.lower(), ("", ""))
+        if not taken_by and o.delivery_employee_id and o.delivery_employee_id in emp_by_id:
+            emp_id, taken_by, taken_email = emp_by_id[o.delivery_employee_id]
+        dc_name = branch_map.get(o.branch_id, "BJPR") if o.branch_id else "BJPR"
 
         cust_name = (cust.display_name if cust else None) or o.shipping_recipient_name or ""
         shop_name = (cust.company_name if cust else None) or cust_name
@@ -10590,15 +10605,21 @@ def _build_hsn_gst_order_report_rows(
         source_val = "CRM" if o.order_type == "TELECALLER_CRM" else "STORE"
 
         order_items = items_by_order.get(o.id, [])
-        for oi in order_items:
+        for item_idx, oi in enumerate(order_items):
             var = variant_map.get(oi.product_variant_id) if oi.product_variant_id else None
             prod = product_map.get(var.product_id) if var and var.product_id else None
             cat = cat_map.get(prod.category_id) if prod and prod.category_id else None
+            brand_obj = brand_map.get(prod.brand_id) if prod and prod.brand_id else None
             tc = tax_map.get(prod.tax_config_id) if prod and prod.tax_config_id else None
             uom = uom_map.get(prod.uom_id) if prod and prod.uom_id else None
 
             sku_no = oi.sku or (var.sku if var else "") or (prod.code if prod else "") or ""
             item_name = oi.product_name or (prod.name if prod else "") or ""
+            local_name = (
+                prod.display_name
+                if prod and prod.display_name and prod.display_name != item_name
+                else ""
+            )
             qty = float(oi.quantity or 0)
             net_amt = round(float(oi.total_amount or (qty * float(oi.unit_price or 0))), 2)
 
@@ -10609,9 +10630,13 @@ def _build_hsn_gst_order_report_rows(
             tax_amt = round(net_amt - taxable_val, 2)
             half_tax = round(tax_amt / 2.0, 2)
 
+            row_cash = round(o_cash, 2) if item_idx == 0 else 0
+            row_bank = bank_name if (item_idx == 0 and o_qr > 0) else ""
+            row_qr = round(o_qr, 2) if item_idx == 0 else 0
+
             rows.append({
                 "Sl No": sl_idx,
-                "Dc Name": "BJPR",
+                "Dc Name": dc_name,
                 "Sku No": sku_no,
                 "Order Created On": order_created_str,
                 "UUID": cust_uuid,
@@ -10624,15 +10649,15 @@ def _build_hsn_gst_order_report_rows(
                 "Order Taken By": taken_by,
                 "Order Taken Email": taken_email,
                 "Main Category": cat.name if cat else "",
-                "Brand": "",
+                "Brand": brand_obj.name if brand_obj else "",
                 "Customer Name": cust_name,
                 "Party GSTIN": party_gstin,
                 "HSN Code": (tc.hsn_sac_code if tc and tc.hsn_sac_code else "") or "",
                 "Item Name": item_name,
-                "Local Name": "",
+                "Local Name": local_name,
                 "UOM": (uom.symbol or uom.name) if uom else "Unit",
                 "Quantity": qty,
-                "Move Back": "FALSE",
+                "Move Back": 0,
                 "Prime Qty": 1,
                 "Total Prime Qty": qty,
                 "GST Rate": gst_rate,
@@ -10644,9 +10669,9 @@ def _build_hsn_gst_order_report_rows(
                 "CESS": 0,
                 "IGST Amount": 0,
                 "Net Amount": net_amt,
-                "Cash Received": round(o_cash, 2),
-                "Bank Name": bank_name,
-                "Bank Paid": round(o_qr, 2),
+                "Cash Received": row_cash,
+                "Bank Name": row_bank,
+                "Bank Paid": row_qr,
                 "Partial Return Remarks": part_ret_rem,
                 "Reason for Partial Return Remarks": "",
                 "Full Return Remarks": full_ret_rem,
