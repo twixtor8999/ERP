@@ -904,7 +904,7 @@ def ask_erp_ai_assistant(
         if prod_terms:
             matched = [(sb, pname, sku) for sb, pname, sku in rows if any(t in (pname or "").lower() or t in (sku or "").lower() for t in prod_terms)]
             if matched:
-                ref_day = d_from or today_ist
+                ref_day = d_from or today
                 day_start_utc = datetime.combine(ref_day, datetime.min.time(), tzinfo=IST).astimezone(UTC)
                 day_end_utc = day_start_utc + timedelta(days=1)
                 metrics = []
