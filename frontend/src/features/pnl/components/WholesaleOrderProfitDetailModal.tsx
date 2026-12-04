@@ -130,7 +130,7 @@ export function WholesaleOrderProfitDetailModal({
             </div>
             <div>
               <span className="font-semibold text-slate-700">Placed / Billed By:</span>{' '}
-              {order.by || 'Pushpa Patil'}
+              {order.by || '—'}
             </div>
           </div>
         </div>

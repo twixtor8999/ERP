@@ -23,6 +23,7 @@ import { WholesaleExpenseDetailView } from "./WholesaleExpenseDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { EXPENSE_ACTION_CODES } from "@/features/roles/constants";
+import { loadVehiclesFromApi } from "@/features/vehicles/data/mockVehicles";
 
 export function WholesaleExpensesView() {
   const navigate = useNavigate();
@@ -68,7 +69,20 @@ export function WholesaleExpensesView() {
   const [billNo, setBillNo] = useState("");
   const [remarks, setRemarks] = useState("");
 
-  const vehicles = ["KA28AA6256", "KA28AC0349", "KA28B1092"];
+  const [vehicles, setVehicles] = useState<string[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    loadVehiclesFromApi()
+      .then((list) => {
+        if (!active) return;
+        setVehicles(list.map((v) => v.no.trim()).filter(Boolean));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Client EXC444 Categories
   const CATEGORIES: Record<string, string[]> = {

@@ -91,7 +91,7 @@ export function WholesaleQrPaymentsView() {
         sl: rows.length + 1,
         date: dateIso,
         customerName: bo.customer_name || bo.shop_name || "Customer",
-        vehicleNo: bo.vehicle_no || "KA28AA6256",
+        vehicleNo: bo.vehicle_no || "Unassigned",
         village: bo.village || bo.route || "Bijapur",
         utrNumber: utr,
         invoiceNumber: bo.invoice_number || orderNo.replace("ORD-", "INV-"),

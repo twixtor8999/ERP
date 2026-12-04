@@ -108,7 +108,7 @@ export async function fetchAndMergeCrmPipelineOrders(fallbackDateIso: string): P
               ? "Store"
               : bo.source || existing?.source || "CRM",
           orderDate: bo.order_date || existing?.orderDate || fallbackDateIso,
-          vehicleNo: existing?.vehicleNo || bo.vehicle_no || "KA28AA6256",
+          vehicleNo: existing?.vehicleNo || bo.vehicle_no || "",
           total: typeof bo.total_amount === "number" ? bo.total_amount : existing?.total || 0,
           stage,
           status: bo.status || existing?.status,

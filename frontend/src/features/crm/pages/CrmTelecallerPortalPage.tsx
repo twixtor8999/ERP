@@ -699,7 +699,7 @@ export function CrmTelecallerPortalPage() {
           customer_phone: ro.customerPhone || "",
           total_amount: ro.total || 0,
           status: (ro.status || "PLACED").toUpperCase(),
-          telecaller_name: ro.staffName || "Pushpa Patil",
+          telecaller_name: ro.staffName || "Staff",
           order_placed: ro.placedTimestamp || `${ro.orderDate} 10:00 am`,
           packed_confirmed: ro.packedTimestamp || "—",
           dispatched: ro.dispatchedTimestamp || "—",
@@ -776,9 +776,7 @@ export function CrmTelecallerPortalPage() {
         !target ||
         sName === target ||
         sName.includes(target) ||
-        target.includes(sName) ||
-        sName === "pushpa patil" ||
-        target === "pushpa patil"
+        target.includes(sName)
       );
     });
 
@@ -970,7 +968,7 @@ export function CrmTelecallerPortalPage() {
     return "Good evening,";
   };
 
-  const userName = user?.fullName?.trim() || "Pushpa Patil";
+  const userName = user?.fullName?.trim() || "Staff";
   const userInitial = (userName.charAt(0) || "P").toUpperCase();
   const userDoubleInitials = useMemo(() => {
     const parts = userName.split(/\s+/).filter(Boolean);
@@ -1550,7 +1548,7 @@ export function CrmTelecallerPortalPage() {
       customer_phone: ro.customerPhone || "",
       total_amount: ro.total || 0,
       status: (ro.status || "PLACED").toUpperCase(),
-      telecaller_name: ro.staffName || "Pushpa Patil",
+      telecaller_name: ro.staffName || "Staff",
       order_placed: ro.placedTimestamp || `${ro.orderDate} 10:00 am`,
       packed_confirmed: ro.packedTimestamp || "—",
       dispatched: ro.dispatchedTimestamp || "—",
@@ -2083,7 +2081,7 @@ export function CrmTelecallerPortalPage() {
           customer_phone: orderCustomer.phone || "9590705355",
           total_amount: 106,
           status: "PLACED",
-          telecaller_name: "Pushpa Patil",
+          telecaller_name: userName,
           order_placed: "23-11-2026 09:30",
           items: [
             {
@@ -2121,7 +2119,7 @@ export function CrmTelecallerPortalPage() {
         customer_phone: orderCustomer.phone || "9590705355",
         total_amount: 106,
         status: "PLACED",
-        telecaller_name: "Pushpa Patil",
+        telecaller_name: userName,
         items_count: 1,
         items: [
           {
@@ -2266,7 +2264,7 @@ export function CrmTelecallerPortalPage() {
   const handleLogCall = async () => {
     if (!activeCallCust) return;
     const targetCustId = activeCallCust.id;
-    const noteText = callNotes.trim() || `Called (${callOutcome}) by ${user?.fullName || "Pushpa Patil"}`;
+    const noteText = callNotes.trim() || `Called (${callOutcome}) by ${user?.fullName || "Staff"}`;
     setIsLoggingCall(true);
     try {
       await apiClient.post("/api/v1/admin/crm/log-call", {
@@ -2326,7 +2324,7 @@ export function CrmTelecallerPortalPage() {
         };
       });
 
-      const staffName = user?.fullName || (user as any)?.name || "Pushpa Patil";
+      const staffName = user?.fullName || (user as any)?.name || "Staff";
       const deliveryNotes = orderRemarks.trim() || `Punched via Telecaller CRM by ${staffName}`;
 
       const res = await apiClient.post("/api/v1/admin/crm/quick-order", {
@@ -3908,7 +3906,7 @@ export function CrmTelecallerPortalPage() {
                             <div className="text-slate-600 font-medium">
                               Order taken by{" "}
                               <strong className="text-slate-900">
-                                {customerTodayOrder.telecaller_name || "Pushpa Patil"}
+                                {customerTodayOrder.telecaller_name || userName}
                               </strong>{" "}
                               · {customerTodayOrder.order_number} ·{" "}
                               {customerTodayOrder.order_date || "23-11-2026"} · ₹
@@ -4112,7 +4110,7 @@ export function CrmTelecallerPortalPage() {
                                       </h4>
                                       <p className="text-[11px] text-slate-500 font-medium">
                                         {order.order_date} · {order.items_count || order.items?.length || 1} item(s) ·{" "}
-                                        {order.telecaller_name || "Pushpa Patil"}
+                                        {order.telecaller_name || userName}
                                       </p>
                                       <div className="flex items-center gap-3 pt-0.5">
                                         <span
@@ -4169,7 +4167,7 @@ export function CrmTelecallerPortalPage() {
                                     </h4>
                                     <p className="text-[11px] text-slate-500 font-medium">
                                       {order.order_date} · {order.items_count || order.items?.length || 1} item(s) ·{" "}
-                                      {order.telecaller_name || "Pushpa Patil"}
+                                      {order.telecaller_name || userName}
                                     </p>
                                     <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider bg-amber-100 text-amber-800">
                                       {order.status || "PLACED"}
@@ -5641,7 +5639,7 @@ export function CrmTelecallerPortalPage() {
                           <span className="font-bold text-[10px] uppercase block text-amber-800 tracking-wider">DELIVERY NOTES</span>
                           <p className="mt-1 text-slate-700 text-xs">
                             {selectedStatusOrder.delivery_notes ||
-                              `Punched via Telecaller CRM by ${selectedStatusOrder.telecaller_name || user?.fullName || (user as any)?.name || "Pushpa Patil"}`}
+                              `Punched via Telecaller CRM by ${selectedStatusOrder.telecaller_name || user?.fullName || (user as any)?.name || "Staff"}`}
                           </p>
                         </div>
                       </div>
@@ -6769,7 +6767,7 @@ export function CrmTelecallerPortalPage() {
               </p>
               <p className="text-xs text-slate-300 font-medium">
                 {viewingOrderDetails.order_date || "23-11-2026"} · Order taken by{" "}
-                <span className="font-bold text-white">{viewingOrderDetails.telecaller_name || "Pushpa Patil"}</span> ·{" "}
+                <span className="font-bold text-white">{viewingOrderDetails.telecaller_name || userName}</span> ·{" "}
                 <span className="capitalize">{viewingOrderDetails.status?.toLowerCase() || "placed"}</span>
               </p>
             </div>
@@ -6846,7 +6844,7 @@ export function CrmTelecallerPortalPage() {
             <div>
               <h3 className="text-xl font-bold text-blue-400">Customer Visited</h3>
               <p className="text-xs text-slate-400 font-medium mt-1">
-                {userName || "Pushpa Patil"} · {reportStartDate ? reportStartDate.split("-").reverse().join("-") : "23-11-2026"} to {reportEndDate ? reportEndDate.split("-").reverse().join("-") : "23-11-2026"}
+                {userName} · {reportStartDate ? reportStartDate.split("-").reverse().join("-") : "23-11-2026"} to {reportEndDate ? reportEndDate.split("-").reverse().join("-") : "23-11-2026"}
               </p>
             </div>
 

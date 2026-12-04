@@ -342,7 +342,7 @@ export function BusinessDashboardView() {
               return {
                 sl: idx + 1,
                 date: ds.settlement_date,
-                vehicleNumber: meta.vehicleNumber || "KA28AA6256",
+                vehicleNumber: meta.vehicleNumber || "Unassigned",
                 driverName: meta.driverName || "Staff",
                 noOfOrders: Number(meta.noOfOrders) || 0,
                 invoiceAmt: Number(meta.invoiceAmt) || 0,
@@ -559,7 +559,7 @@ export function BusinessDashboardView() {
         poStatusLower === "completed";
       if (!isDelivered) continue;
 
-      const key = `${dIso}_${po.vehicleNo || "KA28AA6256"}`;
+      const key = `${dIso}_${po.vehicleNo || "Unassigned"}`;
       if (settledVehDates.has(key)) continue;
 
       const poRet = Number(po.returnAmount) || 0;

@@ -64,7 +64,7 @@ const TYPE_TO_DELETE_CODE: Record<Props['type'], string> = {
   ord: INCENTIVE_ACTION_CODES.ORDER_DELETE,
 };
 
-const DEFAULT_CRM_STAFF = ['All CRM staff', 'Pushpa Patil', 'Dhruthi A S', 'Mahalaxmi Hiremath'];
+const DEFAULT_CRM_STAFF = ['All CRM staff'];
 
 export const WholesaleTargetSectionView: React.FC<Props> = ({
   type,

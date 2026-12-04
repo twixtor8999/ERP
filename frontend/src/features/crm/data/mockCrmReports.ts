@@ -428,9 +428,9 @@ export function syncBackendOrdersToLocalStore(backendOrders: any[]): void {
     for (const bo of backendOrders) {
       const orderNo = bo.order_number || bo.orderNo;
       if (!orderNo) continue;
-      const rawStaff = (bo.created_by || bo.telecaller_name || "Pushpa Patil").trim();
+      const rawStaff = (bo.created_by || bo.telecaller_name || "Staff").trim();
       // Guard against raw UUIDs leaking as staff names
-      const staffName = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawStaff) ? "Pushpa Patil" : rawStaff;
+      const staffName = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawStaff) ? "Staff" : rawStaff;
       const statusLower = String(bo.status || "placed").toLowerCase();
       const mappedStatus =
         statusLower === "cancelled"
@@ -488,7 +488,7 @@ export function cleanStaffName(raw?: string): string {
     .replace(/\s*\[[^\]]*\]/g, "")
     .replace(/\s*\([^)]*\)\s*$/g, "")
     .trim();
-  return cleaned || "Pushpa Patil";
+  return cleaned || "Staff";
 }
 
 // Helper: Aggregate staff performance for a given date range
@@ -582,7 +582,7 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
             shopName: bo.shop_name || existing?.shopName || "Store",
             village: bo.village || existing?.village || "Bijapur",
             route: bo.route || existing?.route || "Bijapur Route",
-            createdBy: (bo.created_by || existing?.createdBy || "Pushpa Patil")
+            createdBy: (bo.created_by || existing?.createdBy || "Staff")
               .replace(/\s*\([^)]*\)\s*$/g, "")
               .trim(),
             source:

@@ -105,7 +105,7 @@ function mapPipelineOrdersToInvoiceOrders(orders: any[], fallbackDate: string): 
       createdBy: po.createdBy || "Staff",
       orderDate: po.orderDate || fallbackDate,
       orderTime: po.orderTime,
-      vehicleNo: po.vehicleNo || "KA28AA6256",
+      vehicleNo: po.vehicleNo || "Unassigned",
       invoiceAmount: total,
       returnAmount,
       qr,
@@ -227,7 +227,7 @@ export function WholesaleSettlementView() {
           for (const ds of dbSettlements) {
             let meta: any = {};
             try { meta = ds.notes ? JSON.parse(ds.notes) : {}; } catch {}
-            const veh = meta.vehicleNumber || "KA28AA6256";
+            const veh = meta.vehicleNumber || "Unassigned";
             const idx = next.findIndex((r) => r.date === ds.settlement_date && r.vehicleNumber === veh);
             if (idx >= 0) {
               const cur = next[idx]!;
@@ -354,7 +354,7 @@ export function WholesaleSettlementView() {
       customerRoute: order.route || "Bijapur",
       customerGstin: "N/A",
       vehicleNo: order.vehicleNo,
-      createdBy: order.createdBy || "Arun Patil",
+      createdBy: order.createdBy || "Staff",
       creatorPhone: order.creatorPhone || "9916801495",
       items: order.items.map((i: any) => ({
         name: i.name,
@@ -537,7 +537,7 @@ export function WholesaleSettlementView() {
 
     for (const po of combinedByOrderNo.values()) {
       const dateIso = normalizeDateToIso(po.deliveredAt || po.orderDate) || todayStr;
-      const veh: string = (po.vehicleNo && String(po.vehicleNo).trim()) || "KA28AA6256";
+      const veh: string = (po.vehicleNo && String(po.vehicleNo).trim()) || "Unassigned";
       const key = `${dateIso}_${veh}`;
       if (!deliveredGroups[key]) deliveredGroups[key] = [];
       deliveredGroups[key].push(po);
@@ -576,8 +576,8 @@ export function WholesaleSettlementView() {
       list.push({
         sl: list.length + 1,
         date: dIso || todayStr,
-        vehicleNumber: veh || "KA28AA6256",
-        driverName: saved?.driverName || (veh === "KA28AA6256" ? "Arun Patil" : "Ramesh Biradar"),
+        vehicleNumber: veh || "Unassigned",
+        driverName: saved?.driverName || "—",
         noOfOrders: orders.length,
         invoiceAmt: totals.invoiceAmt,
         fullReturn: totals.fullReturn,
@@ -922,7 +922,7 @@ export function WholesaleSettlementView() {
             </span>
           </div>
           <p className="text-xs text-slate-600 font-medium">
-            {selectedInvoiceOrder.customerName}, {selectedInvoiceOrder.village} · {selectedInvoiceOrder.orderDate} · taken by {selectedInvoiceOrder.createdBy || "Arun Patil"} · Vehicle {selectedInvoiceOrder.vehicleNo} · Paid Cash {selectedInvoiceOrder.cash.toLocaleString("en-IN")}
+            {selectedInvoiceOrder.customerName}, {selectedInvoiceOrder.village} · {selectedInvoiceOrder.orderDate} · taken by {selectedInvoiceOrder.createdBy || "Staff"} · Vehicle {selectedInvoiceOrder.vehicleNo} · Paid Cash {selectedInvoiceOrder.cash.toLocaleString("en-IN")}
           </p>
         </div>
 

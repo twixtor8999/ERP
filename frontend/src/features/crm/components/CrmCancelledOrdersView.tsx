@@ -52,7 +52,7 @@ export function CrmCancelledOrdersView() {
         cancelledDate: o.orderDate,
         stage: "Placed",
         reason: "Customer cancelled on call",
-        cancelledBy: o.staffName || "Pushpa Patil",
+        cancelledBy: o.staffName || "Staff",
         amount: o.total,
       }));
   }, [appliedFrom, appliedTo, revision]);

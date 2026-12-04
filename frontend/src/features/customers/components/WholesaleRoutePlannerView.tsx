@@ -6,6 +6,7 @@ import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { CUSTOMER_ACTION_CODES } from "@/features/roles/constants";
 import { WholesaleVillageCustomersDetailView } from "./WholesaleVillageCustomersDetailView";
+import { fetchEmployees, type ApiEmployee } from "@/lib/api/apiService";
 import {
   getStoredRoutes,
   saveStoredRoutes,
@@ -107,7 +108,7 @@ function buildRoutesFromCustomers(
             : r.beatDays.size > 0
             ? Array.from(r.beatDays)
             : ["Mon"],
-        crmName: prev?.crmName || "Pushpa Patil",
+        crmName: prev?.crmName || "Unassigned",
         villages,
         totalCustomers: r.totalCustomers,
       };
@@ -137,8 +138,25 @@ export function WholesaleRoutePlannerView() {
   const [newRouteDays, setNewRouteDays] = useState<string[]>(["Mon", "Thu"]);
 
   const [assignRoute, setAssignRoute] = useState(routes[0]?.name || "");
-  const [assignCrm, setAssignCrm] = useState("Pushpa Patil");
+  const [assignCrm, setAssignCrm] = useState("");
   const [assignDays, setAssignDays] = useState<string[]>(["Mon", "Thu"]);
+  const [staffOptions, setStaffOptions] = useState<ApiEmployee[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchEmployees()
+      .then((emps) => {
+        if (!active || !Array.isArray(emps)) return;
+        setStaffOptions(emps);
+        if (emps.length > 0) {
+          setAssignCrm((cur) => cur || emps[0]!.full_name || "");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -212,7 +230,7 @@ export function WholesaleRoutePlannerView() {
     const created: RouteRecord = {
       name: newRouteName.trim(),
       beatDays: newRouteDays.length ? newRouteDays : ["Mon"],
-      crmName: "Pushpa Patil",
+      crmName: assignCrm || staffOptions[0]?.full_name || "Unassigned",
       villages: [
         { name: `${newRouteName.trim()} Main`, key: "V1", customerCount: 0 },
         { name: `${newRouteName.trim()} Rural`, key: "V2", customerCount: 0 },
@@ -446,9 +464,15 @@ export function WholesaleRoutePlannerView() {
                 onChange={(e) => setAssignCrm(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
-                <option value="Pushpa Patil">Pushpa Patil (CRM Telecaller)</option>
-                <option value="Dhruthi A S">Dhruthi A S (CRM Telecaller)</option>
-                <option value="Vijaykumar Shantagiri">Vijaykumar Shantagiri (Super Admin)</option>
+                {staffOptions.length === 0 ? (
+                  <option value="">Select staff...</option>
+                ) : (
+                  staffOptions.map((emp) => (
+                    <option key={emp.id} value={emp.full_name}>
+                      {emp.full_name}{emp.role ? ` (${emp.role})` : ""}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

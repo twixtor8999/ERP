@@ -22,7 +22,7 @@ import {
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";
 import { useAuthStore } from "@/stores/auth.store";
-import { getStoredVehicles } from "@/features/vehicles/data/mockVehicles";
+import { getStoredVehicles, loadVehiclesFromApi } from "@/features/vehicles/data/mockVehicles";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import realCustomersData from "@/data/realCustomers.json";
@@ -207,13 +207,6 @@ export function compareOrdersRouteVillageCustomer(
 
 export const INITIAL_PIPELINE_ORDERS: PipelineOrder[] = [];
 
-const VEHICLES_LIST = [
-  "Select vehicle",
-  "KA28AA6256",
-  "KA28AC0349",
-  "KA28B1092",
-];
-
 function stripRoleSuffix(name?: string): string {
   return (name || "Staff").replace(/\s*\([^)]*\)\s*$/g, "").trim();
 }
@@ -256,7 +249,21 @@ export function WholesaleOrdersPipelineView() {
   }, [allowedOrdersTabs, activeTab, navigate]);
 
   const [orders, setOrders] = useState<PipelineOrder[]>([]);
+  const [apiVehicles, setApiVehicles] = useState<string[]>([]);
   const [isLoadingOrders, setIsLoadingOrders] = useState<boolean>(true);
+
+  useEffect(() => {
+    let active = true;
+    loadVehiclesFromApi()
+      .then((list) => {
+        if (!active) return;
+        setApiVehicles(list.map((v) => v.no.trim()).filter(Boolean));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
   const [justMovedToInvoiceIds, setJustMovedToInvoiceIds] = useState<Set<string>>(new Set());
@@ -396,7 +403,7 @@ export function WholesaleOrdersPipelineView() {
               shopName: bo.shop_name || existing?.shopName || "Store",
               village: bo.village || existing?.village || "Bijapur",
               route: bo.route || existing?.route || "Bijapur Route",
-              createdBy: stripRoleSuffix(bo.created_by || existing?.createdBy || "Pushpa Patil"),
+              createdBy: stripRoleSuffix(bo.created_by || existing?.createdBy || "Staff"),
               source:
                 bo.source?.toUpperCase() === "STORE" || bo.source === "Admin"
                   ? "Store"
@@ -822,7 +829,7 @@ export function WholesaleOrdersPipelineView() {
   };
 
   const availableVehicleOptions = useMemo(() => {
-    const vSet = new Set<string>(VEHICLES_LIST.filter((v) => v !== "Select vehicle"));
+    const vSet = new Set<string>(apiVehicles);
     try {
       getStoredVehicles().forEach((v) => {
         if (v.no) vSet.add(v.no.trim());
@@ -833,7 +840,7 @@ export function WholesaleOrdersPipelineView() {
       if (v && !/^\d{10,}$/.test(v)) vSet.add(v);
     });
     return Array.from(vSet).filter(Boolean);
-  }, [orders]);
+  }, [orders, apiVehicles]);
 
   const handleUpdateOrderVehicle = (orderId: string, vehicleNo: string) => {
     setDispatchError(null);
