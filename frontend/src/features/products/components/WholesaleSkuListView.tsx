@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +18,7 @@ export function WholesaleSkuListView() {
   const canSaveSku = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.SAVE_SKU);
   const canExportSkus = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.LIST_EXPORT);
   const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
+  const backendIdByNumRef = useRef<Map<number, string>>(new Map());
 
   const loadProductsFromApi = useCallback(() => {
     let cancelled = false;
@@ -31,8 +32,10 @@ export function WholesaleSkuListView() {
           const stock = Number(v?.stock_on_hand ?? p.stock_on_hand ?? 0);
           const rawGst = Number(p.tax_rate ?? 5);
           const gst = rawGst > 100 ? rawGst / 100 : rawGst;
+          const numId = Number(String(p.id).replace(/\D/g, "").slice(0, 12)) || idx + 1;
+          if (p.id) backendIdByNumRef.current.set(numId, String(p.id));
           mapped.push({
-            id: Number(String(p.id).replace(/\D/g, "").slice(0, 12)) || idx + 1,
+            id: numId,
             name: p.display_name || p.name,
             code: v?.sku || p.code || `SKU-${idx + 1}`,
             category: p.category || "General",
@@ -102,8 +105,9 @@ export function WholesaleSkuListView() {
     const target = skus.find((s) => s.id === skuId);
     if (!target) return;
     const newStatus: "Active" | "Inactive" = target.status === "Active" ? "Inactive" : "Active";
+    const apiId = backendIdByNumRef.current.get(skuId) || String(skuId);
     try {
-      await apiClient.put(`/api/v1/admin/products/${skuId}`, {
+      await apiClient.put(`/api/v1/admin/products/${apiId}`, {
         is_active: newStatus === "Active",
       });
       const updated = skus.map((s) => (s.id === skuId ? { ...s, status: newStatus } : s));
@@ -117,8 +121,9 @@ export function WholesaleSkuListView() {
 
   const handleDelete = async (skuId: number, skuName: string) => {
     if (!confirm(`Delete SKU "${skuName}"?`)) return;
+    const apiId = backendIdByNumRef.current.get(skuId) || String(skuId);
     try {
-      await apiClient.delete(`/api/v1/admin/products/${skuId}`);
+      await apiClient.delete(`/api/v1/admin/products/${apiId}`);
       const updated = skus.filter((s) => s.id !== skuId);
       setSkus(updated);
       saveStoredSkuProducts(updated);
@@ -147,8 +152,9 @@ export function WholesaleSkuListView() {
     const m = parseInt(editMin) || 0;
     const g = parseInt(editGst) || 0;
 
+    const apiId = backendIdByNumRef.current.get(editingSku.id) || String(editingSku.id);
     try {
-      await apiClient.put(`/api/v1/admin/products/${editingSku.id}`, {
+      await apiClient.put(`/api/v1/admin/products/${apiId}`, {
         name: editName,
         hsn_code: editHsn,
         tax_rate: g,

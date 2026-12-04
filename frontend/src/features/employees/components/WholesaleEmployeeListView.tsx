@@ -107,10 +107,8 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
       try {
         await apiClient.delete(`/api/v1/admin/employees/${id}`);
       } catch (err: any) {
-        if (err?.response?.status && err.response.status !== 404) {
-          toast.error(err?.response?.data?.detail || 'Failed to delete employee on server');
-          return;
-        }
+        toast.error(err?.response?.data?.detail || 'Failed to delete employee on server');
+        return;
       }
       const updated = employees.filter((e) => e.id !== id);
       setEmployees(updated);

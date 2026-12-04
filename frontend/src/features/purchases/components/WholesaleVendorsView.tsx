@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -29,6 +29,7 @@ export function WholesaleVendorsView() {
   const canSaveVendor = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.SAVE_VENDOR);
   const canDeleteVendor = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.DELETE_VENDOR);
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
+  const backendIdByNumRef = useRef<Map<number, string>>(new Map());
   const purchases = getStoredPurchases();
 
   useEffect(() => {
@@ -39,8 +40,10 @@ export function WholesaleVendorsView() {
         const mapped: VendorRecord[] = list.map((s: any, idx: number) => {
           const g = String(s.gstin || "").trim().toUpperCase();
           const st = g.length >= 2 ? STATE_CODE_MAP[g.slice(0, 2)] || "Karnataka" : "Karnataka";
+          const numId = Number(String(s.id).replace(/\D/g, "").slice(0, 12)) || idx + 1;
+          if (s.id) backendIdByNumRef.current.set(numId, String(s.id));
           return {
-            id: Number(String(s.id).replace(/\D/g, "").slice(0, 12)) || idx + 1,
+            id: numId,
             name: s.name || s.company_name || "Vendor",
             gstin: g,
             ph: s.phone || "",
@@ -168,13 +171,12 @@ export function WholesaleVendorsView() {
     }
 
     if (confirm(`Are you sure you want to delete vendor "${name}"?`)) {
+      const apiId = backendIdByNumRef.current.get(id) || String(id);
       try {
-        await apiClient.delete(`/api/v1/admin/suppliers/${id}`);
+        await apiClient.delete(`/api/v1/admin/suppliers/${apiId}`);
       } catch (err: any) {
-        if (err?.response?.status && err.response.status !== 404) {
-          toast.error(err?.response?.data?.detail || "Failed to delete vendor on server");
-          return;
-        }
+        toast.error(err?.response?.data?.detail || "Failed to delete vendor on server");
+        return;
       }
       const updated = vendors.filter((v) => v.id !== id);
       setVendors(updated);
@@ -218,18 +220,17 @@ export function WholesaleVendorsView() {
         vendor={editVendor}
         onBack={() => setEditVendor(null)}
         onSave={async (updated) => {
+          const apiId = backendIdByNumRef.current.get(updated.id) || String(updated.id);
           try {
-            await apiClient.put(`/api/v1/admin/suppliers/${updated.id}`, {
+            await apiClient.put(`/api/v1/admin/suppliers/${apiId}`, {
               company_name: updated.name,
               contact_person: updated.name,
               phone: updated.ph || "9999999999",
               gstin: updated.gstin || undefined,
             });
           } catch (err: any) {
-            if (err?.response?.status && err.response.status !== 404) {
-              toast.error(err?.response?.data?.detail || "Failed to update vendor on server");
-              return;
-            }
+            toast.error(err?.response?.data?.detail || "Failed to update vendor on server");
+            return;
           }
           const next = vendors.map((v) => (v.id === updated.id ? updated : v));
           setVendors(next);

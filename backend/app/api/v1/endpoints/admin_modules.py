@@ -5046,6 +5046,10 @@ def receive_purchase_stock(
                 PurchaseOrder.po_number == inv_num,
             )
         )
+        if existing_po and (existing_po.status or "").upper() == "DELETED":
+            existing_po.po_number = f"{inv_num[:38]}__DEL_{existing_po.id[:6]}"
+            db.flush()
+            existing_po = None
         if not existing_po:
             supplier = db.scalar(
                 select(Supplier).where(
