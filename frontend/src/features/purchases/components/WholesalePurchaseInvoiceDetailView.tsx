@@ -1,6 +1,8 @@
-import React from "react";
+import React, { useState } from "react";
 import { ArrowLeft, Printer, Download, CheckCircle2, Trash2, FileText, Building2, Calendar, Package, Receipt, IndianRupee, Truck, ShieldCheck } from "lucide-react";
 import { PurchaseRecord, PurchaseLine } from "../data/mockPurchases";
+import { apiClient } from "@/lib/api/client";
+import { openPurchaseVoucherWindow, PurchaseVoucherData } from "../utils/purchaseVoucherPrinter";
 import { toast } from "sonner";
 
 interface Props {
@@ -34,6 +36,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
   onApprove,
   onDelete,
 }) => {
+  const [isPrinting, setIsPrinting] = useState(false);
   const isInterState = Boolean(purchase.isInterState);
 
   // Reconcile and calculate exact metrics for every row with complete decimal safety
@@ -142,8 +145,48 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
     ? purchase.netLandingAmount
     : Math.round((grandNetAmount + totalUnloading) * 100) / 100;
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    if (isPrinting) return;
+    setIsPrinting(true);
+    try {
+      let voucherData: PurchaseVoucherData | null = null;
+      try {
+        const res = await apiClient.get<PurchaseVoucherData>(
+          `/api/v1/admin/purchases/${encodeURIComponent(String(purchase.id))}/voucher`
+        );
+        if (res.data && Array.isArray(res.data.items)) {
+          voucherData = { ...res.data, is_inter_state: res.data.is_inter_state ?? isInterState };
+        }
+      } catch {
+        // Fall back to local purchase props if record is unsaved/offline
+      }
+
+      if (!voucherData) {
+        voucherData = {
+          id: purchase.id,
+          po_number: purchase.invoiceNo,
+          po_date: purchase.date,
+          received_date: purchase.createdAt,
+          status: purchase.status,
+          is_inter_state: isInterState,
+          vendor: { name: purchase.vendorName },
+          items: computedLines.map((l) => ({
+            product_name: l.skuName,
+            quantity: l.qty,
+            unit_price: l.rateExclGst,
+            tax_rate: l.gstPercent,
+            tax_amount: l.cgst + l.sgst + l.igst,
+            total_amount: l.netAmount,
+          })),
+        };
+      }
+
+      if (!openPurchaseVoucherWindow(voucherData)) {
+        toast.error("Please allow pop-ups to print the purchase voucher.");
+      }
+    } finally {
+      setIsPrinting(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -221,10 +264,11 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
           <button
             type="button"
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors shadow-2xs cursor-pointer"
+            disabled={isPrinting}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
           >
             <Printer className="w-3.5 h-3.5 text-slate-500" />
-            Print Voucher
+            {isPrinting ? "Preparing..." : "Print Voucher"}
           </button>
           <button
             type="button"

@@ -83,6 +83,7 @@ from app.models import (
     StockSplitBatch,
     StockSplitItem,
     Supplier,
+    SupplierAddress,
     UnitConversion,
     UnitOfMeasure,
     User,
@@ -4537,6 +4538,106 @@ def list_admin_purchases(
         }
         for p in pos
     ]
+
+
+@router.get("/purchases/{purchase_id}/voucher", dependencies=[Depends(require_admin_user)])
+def get_admin_purchase_voucher(
+    purchase_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return full supplier, buyer, and HSN/unit line-item data for printing an A4 GST Purchase Invoice."""
+    org_id = current_user.organization_id
+    po = db.scalar(
+        select(PurchaseOrder)
+        .options(joinedload(PurchaseOrder.items))
+        .where(
+            PurchaseOrder.organization_id == org_id,
+            or_(PurchaseOrder.id == purchase_id, PurchaseOrder.po_number == purchase_id),
+        )
+    )
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase invoice not found")
+
+    sup = db.scalar(select(Supplier).where(Supplier.id == po.supplier_id)) if po.supplier_id else None
+    sup_addr = (
+        db.scalar(
+            select(SupplierAddress)
+            .where(SupplierAddress.supplier_id == sup.id)
+            .order_by(SupplierAddress.created_at.asc())
+        )
+        if sup
+        else None
+    )
+    org = db.scalar(select(Organization).where(Organization.id == org_id))
+
+    variant_ids = [it.product_variant_id for it in (po.items or []) if it.product_variant_id]
+    variant_meta: dict[str, dict[str, str]] = {}
+    if variant_ids:
+        rows = db.execute(
+            select(
+                ProductVariant.id,
+                ProductVariant.sku,
+                Product.name,
+                UnitOfMeasure.code,
+                ProductTaxConfiguration.hsn_sac_code,
+            )
+            .join(Product, ProductVariant.product_id == Product.id)
+            .outerjoin(UnitOfMeasure, Product.uom_id == UnitOfMeasure.id)
+            .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+            .where(ProductVariant.id.in_(variant_ids))
+        ).all()
+        for vid, sku, pname, uom_code, hsn in rows:
+            variant_meta[vid] = {
+                "sku": sku or "",
+                "name": pname or "Item",
+                "unit": (uom_code or "PCS").upper(),
+                "hsn": hsn or "",
+            }
+
+    return {
+        "id": po.id,
+        "po_number": po.po_number,
+        "po_date": po.po_date.isoformat() if po.po_date else None,
+        "received_date": po.created_at.date().isoformat() if po.created_at else (po.po_date.isoformat() if po.po_date else None),
+        "status": po.status,
+        "subtotal": float(po.subtotal or 0),
+        "tax_amount": float(po.tax_amount or 0),
+        "total_amount": float(po.total_amount or 0),
+        "notes": po.notes or "",
+        "vendor": {
+            "name": sup.company_name if sup else "Vendor Partner",
+            "gstin": (sup.gstin or "") if sup else "",
+            "phone": (sup.phone or "") if sup else "",
+            "address_line1": (sup_addr.address_line1 or "") if sup_addr else "",
+            "address_line2": (sup_addr.address_line2 or "") if sup_addr else "",
+            "city": (sup_addr.city or "") if sup_addr else "",
+            "state": (sup_addr.state or "") if sup_addr else "",
+            "postal_code": (sup_addr.postal_code or "") if sup_addr else "",
+        },
+        "buyer": {
+            "name": (org.name or org.legal_name) if org else "",
+            "gstin": (org.gstin or "") if org else "",
+            "phone": (org.phone or "") if org else "",
+            "address": (org.address or "") if org else "",
+            "state": (org.state or "") if org else "",
+        },
+        "items": [
+            {
+                "id": it.id,
+                "product_name": variant_meta.get(it.product_variant_id, {}).get("name", "Item"),
+                "sku_code": variant_meta.get(it.product_variant_id, {}).get("sku", ""),
+                "hsn": variant_meta.get(it.product_variant_id, {}).get("hsn", ""),
+                "unit": variant_meta.get(it.product_variant_id, {}).get("unit", "PCS"),
+                "quantity": float(it.quantity or 0),
+                "unit_price": float(it.unit_price or 0),
+                "tax_rate": float(it.tax_rate or 0),
+                "tax_amount": float(it.tax_amount or 0),
+                "total_amount": float(it.total_amount or 0),
+            }
+            for it in (po.items or [])
+        ],
+    }
 
 
 @router.put("/suppliers/{supplier_id}", dependencies=[Depends(require_admin_user)])
