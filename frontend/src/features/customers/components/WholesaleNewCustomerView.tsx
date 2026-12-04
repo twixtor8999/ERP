@@ -26,6 +26,125 @@ const BEAT_DAYS_LIST = [
   "Saturday",
 ];
 
+const VOWEL_STANDALONE: Array<[string, string]> = [
+  ["aa", "ಆ"],
+  ["ai", "ಐ"],
+  ["au", "ಔ"],
+  ["ou", "ಔ"],
+  ["ee", "ಈ"],
+  ["ii", "ಈ"],
+  ["oo", "ಊ"],
+  ["uu", "ಊ"],
+  ["a", "ಅ"],
+  ["e", "ಎ"],
+  ["i", "ಇ"],
+  ["o", "ಒ"],
+  ["u", "ಉ"],
+];
+
+const VOWEL_MATRA: Array<[string, string]> = [
+  ["aa", "ಾ"],
+  ["ai", "ೈ"],
+  ["au", "ೌ"],
+  ["ou", "ೌ"],
+  ["ee", "ೀ"],
+  ["ii", "ೀ"],
+  ["oo", "ೂ"],
+  ["uu", "ೂ"],
+  ["a", ""],
+  ["e", "ೇ"],
+  ["i", "ಿ"],
+  ["o", "ೋ"],
+  ["u", "ು"],
+];
+
+const CONSONANTS: Array<[string, string]> = [
+  ["ksh", "ಕ್ಷ"],
+  ["shh", "ಷ"],
+  ["chh", "ಛ"],
+  ["kh", "ಖ"],
+  ["gh", "ಘ"],
+  ["ch", "ಚ"],
+  ["jh", "ಝ"],
+  ["th", "ಥ"],
+  ["dh", "ಧ"],
+  ["ph", "ಫ"],
+  ["bh", "ಭ"],
+  ["sh", "ಶ"],
+  ["k", "ಕ"],
+  ["q", "ಕ"],
+  ["g", "ಗ"],
+  ["c", "ಕ"],
+  ["j", "ಜ"],
+  ["t", "ತ"],
+  ["d", "ದ"],
+  ["n", "ನ"],
+  ["p", "ಪ"],
+  ["f", "ಫ"],
+  ["b", "ಬ"],
+  ["m", "ಮ"],
+  ["y", "ಯ"],
+  ["r", "ರ"],
+  ["l", "ಲ"],
+  ["v", "ವ"],
+  ["w", "ವ"],
+  ["s", "ಸ"],
+  ["h", "ಹ"],
+  ["z", "ಜ"],
+];
+
+function transliterateWordToKannada(word: string): string {
+  const w = word.toLowerCase();
+  if (!w) return "";
+  if (!/^[a-z]+$/.test(w)) return word;
+
+  let out = "";
+  let i = 0;
+  while (i < w.length) {
+    // Try consonant match first
+    const consMatch = CONSONANTS.find(([pat]) => w.startsWith(pat, i));
+    if (consMatch) {
+      const [cPat, cKn] = consMatch;
+      i += cPat.length;
+      // Check if followed by a vowel
+      const vMatch = VOWEL_MATRA.find(([vPat]) => w.startsWith(vPat, i));
+      if (vMatch) {
+        out += cKn + vMatch[1];
+        i += vMatch[0].length;
+      } else if (
+        (cPat === "n" || cPat === "m") &&
+        i < w.length &&
+        CONSONANTS.some(([nextPat]) => w.startsWith(nextPat, i))
+      ) {
+        out += "ಂ";
+      } else {
+        out += cKn + "್";
+      }
+      continue;
+    }
+
+    // Try standalone vowel
+    const vMatch = VOWEL_STANDALONE.find(([vPat]) => w.startsWith(vPat, i));
+    if (vMatch) {
+      out += vMatch[1];
+      i += vMatch[0].length;
+      continue;
+    }
+
+    out += w[i];
+    i += 1;
+  }
+  return out;
+}
+
+function toKannadaPhonetic(text: string): string {
+  if (!text) return "";
+  return text
+    .split(/(\s+)/)
+    .map((part) => (/^\s+$/.test(part) ? part : transliterateWordToKannada(part)))
+    .join("");
+}
+
 export function WholesaleNewCustomerView() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -48,6 +167,7 @@ export function WholesaleNewCustomerView() {
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [qrStatusMsg, setQrStatusMsg] = useState("");
   const [isLockedName, setIsLockedName] = useState(false);
+  const [isKannadaEdited, setIsKannadaEdited] = useState(false);
 
   const [routeOptions, setRouteOptions] = useState<string[]>(() =>
     Array.from(new Set(getStoredRoutes().map((r) => r.name.trim()).filter(Boolean))).sort((a, b) =>
@@ -119,6 +239,7 @@ export function WholesaleNewCustomerView() {
   const handleClearAadhaar = () => {
     setCustomerName("");
     setKannadaName("");
+    setIsKannadaEdited(false);
     setAadhaar("");
     setIsLockedName(false);
     setQrStatusMsg("");
@@ -374,7 +495,13 @@ export function WholesaleNewCustomerView() {
               placeholder="e.g. Basavaraj Patil"
               value={customerName}
               readOnly={isLockedName}
-              onChange={(e) => setCustomerName(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCustomerName(val);
+                if (!isKannadaEdited) {
+                  setKannadaName(toKannadaPhonetic(val));
+                }
+              }}
               className={`w-full px-3.5 py-2.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium ${
                 isLockedName ? "bg-slate-100 text-slate-700 border-slate-300 cursor-not-allowed" : "bg-slate-50 border-slate-200 focus:bg-white"
               }`}
@@ -384,14 +511,32 @@ export function WholesaleNewCustomerView() {
 
           {/* Customer name in Kannada */}
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Customer name in Kannada (ಕನ್ನಡ ಹೆಸರು)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Customer name in Kannada (ಕನ್ನಡ ಹೆಸರು)
+              </label>
+              {isKannadaEdited && customerName.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsKannadaEdited(false);
+                    setKannadaName(toKannadaPhonetic(customerName));
+                  }}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  Auto-fill from name
+                </button>
+              )}
+            </div>
             <input
               type="text"
-              placeholder="Fills in from the Aadhaar card"
+              placeholder="Auto-fills in Kannada (editable)"
               value={kannadaName}
-              onChange={(e) => setKannadaName(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setKannadaName(val);
+                setIsKannadaEdited(val.trim().length > 0);
+              }}
               className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
             />
           </div>
