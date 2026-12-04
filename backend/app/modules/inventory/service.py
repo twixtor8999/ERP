@@ -356,7 +356,18 @@ def release_order_reservations_on_cancel(
             total_released += rel_qty
         return float(total_released)
 
-    # Order was already finalized to Sales (or legacy pre-Phase-2): restore on-hand stock once
+    # Only restore on-hand stock if this order was actually finalized to Sales (ORDER_SALE movement exists)
+    was_finalized_to_sales = db.scalar(
+        select(StockMovement.id).where(
+            StockMovement.organization_id == org_id,
+            StockMovement.reference_id == order.id,
+            StockMovement.reference_type == "ORDER_SALE",
+        )
+    )
+    if not was_finalized_to_sales:
+        return 0.0
+
+    # Order was already finalized to Sales: restore on-hand stock once
     order_items = db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
     total_restored = Decimal("0.0000")
     for oi in order_items:

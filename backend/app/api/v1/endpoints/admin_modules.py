@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Date, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.core.security import hash_password
 from app.core.websocket_manager import ws_manager
 from app.database.dependencies import AuthContext, get_current_user
@@ -10227,18 +10228,6 @@ def migrate_inline_media_to_r2(
                 url = _upload_data_url(p.image_url, f"products/{org_id}/{p.id}")
                 if url:
                     p.image_url = url
-                    migrated += 1
-            except Exception:
-                pass
-
-    for v in db.scalars(
-        select(ProductVariant).join(Product, ProductVariant.product_id == Product.id).where(Product.organization_id == org_id)
-    ).all():
-        if v.image_url and v.image_url.startswith("data:image/"):
-            try:
-                url = _upload_data_url(v.image_url, f"variants/{org_id}/{v.id}")
-                if url:
-                    v.image_url = url
                     migrated += 1
             except Exception:
                 pass
