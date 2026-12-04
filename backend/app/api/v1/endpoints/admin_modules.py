@@ -3695,6 +3695,36 @@ def create_admin_incentive(
     }
 
 
+@router.delete("/incentives/{incentive_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_incentive(
+    incentive_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    scheme = db.scalar(
+        select(IncentiveScheme).where(
+            IncentiveScheme.id == incentive_id,
+            IncentiveScheme.organization_id == org_id,
+        )
+    )
+    if not scheme:
+        scheme = db.scalar(
+            select(IncentiveScheme).where(
+                IncentiveScheme.code == incentive_id,
+                IncentiveScheme.organization_id == org_id,
+            )
+        )
+    if not scheme:
+        raise HTTPException(status_code=404, detail="Incentive scheme not found")
+
+    for rule in db.scalars(select(IncentiveRule).where(IncentiveRule.scheme_id == scheme.id)).all():
+        db.delete(rule)
+    db.delete(scheme)
+    db.commit()
+    return {"id": scheme.id, "message": "Incentive scheme deleted"}
+
+
 # ---------------------------------------------------------------------------
 # 9b. Dashboard Target & Team Announcement Management (PostgreSQL Persistence)
 # ---------------------------------------------------------------------------

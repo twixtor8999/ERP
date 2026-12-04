@@ -26,6 +26,7 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
   const canSaveSkuTarget = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.SKU_SAVE);
   const canDeleteSkuTarget = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.SKU_DELETE);
   const [skuTargets, setSkuTargets] = useState<SkuTargetItem[]>(() => getStoredSkuTargets());
+  const backendIdByNameRef = React.useRef<Map<string, string>>(new Map());
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyScheme, setOnlyScheme] = useState(false);
 
@@ -49,7 +50,9 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
         if (incRes.status === 'fulfilled' && Array.isArray(incRes.value.data)) {
           for (const sc of incRes.value.data) {
             if (String(sc.calculation_basis || '').toUpperCase() === 'SKU_UNIT') {
-              incByName.set(String(sc.name || '').trim().toLowerCase(), sc);
+              const key = String(sc.name || '').trim().toLowerCase();
+              incByName.set(key, sc);
+              if (sc.id) backendIdByNameRef.current.set(key, String(sc.id));
             }
           }
         }
@@ -61,7 +64,7 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
           if (Array.isArray(rawProds) && rawProds.length > 0) {
             setSkuTargets((prev) => {
               const prevByName = new Map(prev.map((p) => [p.skuName.trim().toLowerCase(), p]));
-              return rawProds.map((p: any, idx: number) => {
+              const next = rawProds.map((p: any, idx: number) => {
                 const name = String(p.name || p.skuName || 'SKU');
                 const key = name.trim().toLowerCase();
                 const dbInc = incByName.get(key);
@@ -71,15 +74,17 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
                   skuName: name,
                   category: String(p.category || p.category_name || 'General FMCG'),
                   price: Number(p.price ?? p.selling_price ?? 0),
-                  inc: dbInc ? Number(dbInc.fixed_bonus) || 0 : old?.inc || 0,
-                  incMin: dbInc ? Number(dbInc.min_target) || 1 : old?.incMin || 1,
-                  incF: dbInc?.start_date ? String(dbInc.start_date).slice(0, 10) : old?.incF || today,
-                  incT: dbInc?.end_date ? String(dbInc.end_date).slice(0, 10) : old?.incT || today,
+                  inc: dbInc ? Number(dbInc.fixed_bonus) || 0 : 0,
+                  incMin: dbInc ? Number(dbInc.min_target) || 1 : 1,
+                  incF: dbInc?.start_date ? String(dbInc.start_date).slice(0, 10) : today,
+                  incT: dbInc?.end_date ? String(dbInc.end_date).slice(0, 10) : today,
                   incImg: old?.incImg || p.image_url,
-                  status: dbInc ? (dbInc.is_active === false ? ('ended' as const) : ('running' as const)) : (old?.status || ('ended' as const)),
-                  isActive: dbInc ? Boolean(dbInc.is_active) : old?.isActive ?? false,
+                  status: dbInc ? (dbInc.is_active === false ? ('ended' as const) : ('running' as const)) : ('ended' as const),
+                  isActive: dbInc ? Boolean(dbInc.is_active) : false,
                 };
               });
+              saveStoredSkuTargets(next);
+              return next;
             });
           }
         }
@@ -201,8 +206,20 @@ export const WholesaleSkuTargetView: React.FC<Props> = ({ onBack }) => {
     setEditingSku(null);
   };
 
-  const handleDelete = (id: number, name: string) => {
+  const handleDelete = async (id: number, name: string) => {
     if (confirm(`Remove scheme from SKU "${name}"?`)) {
+      const backendId = backendIdByNameRef.current.get(name.trim().toLowerCase());
+      if (backendId) {
+        try {
+          await apiClient.delete(`/api/v1/admin/incentives/${backendId}`);
+          backendIdByNameRef.current.delete(name.trim().toLowerCase());
+        } catch (err: any) {
+          if (err?.response?.status && err.response.status !== 404) {
+            toast.error(err?.response?.data?.detail || 'Failed to delete SKU scheme on server');
+            return;
+          }
+        }
+      }
       const updated = skuTargets.map((s) =>
         s.id === id ? { ...s, inc: 0, status: 'ended' as const, isActive: false } : s
       );

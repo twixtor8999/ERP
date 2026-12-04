@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -16,7 +16,9 @@ import {
 import {
   SkuTargetItem,
   getStoredSkuTargets,
+  saveStoredSkuTargets,
 } from '../data/mockIncentives';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { useAuthStore } from '@/stores/auth.store';
@@ -30,7 +32,7 @@ interface Props {
 export const WholesaleSchemePosterView: React.FC<Props> = ({ onBack }) => {
   const currentUser = useAuthStore((s) => s.user);
   const canPrintPoster = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.POSTER_PRINT);
-  const [skuTargets] = useState<SkuTargetItem[]>(() => getStoredSkuTargets());
+  const [skuTargets, setSkuTargets] = useState<SkuTargetItem[]>(() => getStoredSkuTargets());
   const [searchTerm, setSearchTerm] = useState('');
   const [activePill, setActivePill] = useState<'sku' | 'sales'>('sku');
   const [page, setPage] = useState(1);
@@ -38,6 +40,57 @@ export const WholesaleSchemePosterView: React.FC<Props> = ({ onBack }) => {
   // Top Date range filters
   const [fromDate, setFromDate] = useState(() => getIstDateString());
   const [toDate, setToDate] = useState(() => getIstDateString());
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [prodRes, incRes] = await Promise.allSettled([
+          apiClient.get('/api/v1/admin/products'),
+          apiClient.get('/api/v1/admin/incentives'),
+        ]);
+        if (cancelled) return;
+        const incList =
+          incRes.status === 'fulfilled' && Array.isArray(incRes.value.data) ? incRes.value.data : [];
+        const prodList =
+          prodRes.status === 'fulfilled' && Array.isArray(prodRes.value.data)
+            ? prodRes.value.data
+            : [];
+
+        const prodByName = new Map<string, any>();
+        for (const p of prodList) {
+          prodByName.set(String(p.name || p.display_name || '').trim().toLowerCase(), p);
+        }
+
+        const liveTargets: SkuTargetItem[] = [];
+        let idx = 1;
+        for (const sc of incList) {
+          if (String(sc.calculation_basis || '').toUpperCase() !== 'SKU_UNIT') continue;
+          const p = prodByName.get(String(sc.name || '').trim().toLowerCase());
+          liveTargets.push({
+            id: idx++,
+            skuName: String(sc.name || 'SKU'),
+            category: String(p?.category || 'General FMCG'),
+            price: Number(p?.selling_price ?? p?.price ?? 0),
+            inc: Number(sc.fixed_bonus) || 0,
+            incMin: Number(sc.min_target) || 1,
+            incF: sc.start_date ? String(sc.start_date).slice(0, 10) : fromDate,
+            incT: sc.end_date ? String(sc.end_date).slice(0, 10) : toDate,
+            incImg: p?.image_url,
+            status: sc.is_active === false ? 'ended' : 'running',
+            isActive: Boolean(sc.is_active),
+          });
+        }
+        setSkuTargets(liveTargets);
+        saveStoredSkuTargets(liveTargets);
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fromDate, toDate]);
 
   const runningSkus = useMemo(() => {
     return skuTargets.filter((s) => s.isActive && s.inc > 0);

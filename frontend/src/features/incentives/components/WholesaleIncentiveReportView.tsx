@@ -4,12 +4,9 @@ import {
   Search,
   Download,
 } from 'lucide-react';
-import {
-  TargetStatusRow,
-  getStoredSkuTargets,
-} from '../data/mockIncentives';
+import { TargetStatusRow, type SkuTargetItem } from '../data/mockIncentives';
 import { toast } from 'sonner';
-import { getOrdersInDateRange } from '@/features/crm/data/mockCrmReports';
+import { apiClient } from '@/lib/api/client';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { fetchIncentives, type ApiIncentive } from '@/lib/api/apiService';
 import { useAuthStore } from '@/stores/auth.store';
@@ -24,6 +21,8 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
   const currentUser = useAuthStore((s) => s.user);
   const canExportReport = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.REPORT_EXPORT);
   const [apiIncentives, setApiIncentives] = useState<ApiIncentive[]>([]);
+  const [liveOrders, setLiveOrders] = useState<any[]>([]);
+  const [liveSkuTargets, setLiveSkuTargets] = useState<SkuTargetItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState('');
 
@@ -33,18 +32,52 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
   const [toDate, setToDate] = useState(() => today);
 
   useEffect(() => {
+    let cancelled = false;
     fetchIncentives(fromDate.slice(0, 7))
       .then((list) => {
-        if (Array.isArray(list)) setApiIncentives(list);
+        if (!cancelled && Array.isArray(list)) setApiIncentives(list);
       })
       .catch(() => {});
-  }, [fromDate]);
+
+    Promise.allSettled([
+      apiClient.get('/api/v1/admin/crm/orders', {
+        params: { limit: 5000, start_date: fromDate, end_date: toDate },
+      }),
+      apiClient.get('/api/v1/admin/incentives'),
+    ]).then(([ordRes, scRes]) => {
+      if (cancelled) return;
+      if (ordRes.status === 'fulfilled' && Array.isArray(ordRes.value.data)) {
+        setLiveOrders(ordRes.value.data);
+      }
+      if (scRes.status === 'fulfilled' && Array.isArray(scRes.value.data)) {
+        const skus: SkuTargetItem[] = scRes.value.data
+          .filter((s: any) => String(s.calculation_basis || '').toUpperCase() === 'SKU_UNIT' && s.is_active !== false && Number(s.fixed_bonus) > 0)
+          .map((s: any, idx: number) => ({
+            id: idx + 1,
+            skuName: String(s.name || 'SKU'),
+            category: 'General FMCG',
+            price: 0,
+            inc: Number(s.fixed_bonus) || 0,
+            incMin: Number(s.min_target) || 1,
+            incF: s.start_date ? String(s.start_date).slice(0, 10) : fromDate,
+            incT: s.end_date ? String(s.end_date).slice(0, 10) : toDate,
+            status: 'running' as const,
+            isActive: true,
+          }));
+        setLiveSkuTargets(skus);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fromDate, toDate]);
 
   // Compute live incentive rows based on actual orders placed in the selected date range or API incentives
   const rows = useMemo((): TargetStatusRow[] => {
     try {
-      const orders = getOrdersInDateRange(fromDate, toDate).filter((o) => o.status !== "cancelled");
-      const skuTargets = getStoredSkuTargets().filter((s) => s.isActive && s.inc > 0);
+      const orders = liveOrders.filter((o) => String(o.status || '').toUpperCase() !== 'CANCELLED');
+      const skuTargets = liveSkuTargets;
 
       if (orders.length === 0) {
         if (apiIncentives.length > 0) {
@@ -70,7 +103,7 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
       // Group orders by staff
       const staffOrdersMap = new Map<string, typeof orders>();
       for (const ord of orders) {
-        const staff = ord.staffName?.trim() || (ord as any).createdBy?.trim() || "Sales Staff";
+        const staff = String(ord.created_by || 'Sales Staff').trim();
         const list = staffOrdersMap.get(staff) || [];
         list.push(ord);
         staffOrdersMap.set(staff, list);
@@ -78,7 +111,7 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
 
       // 1. Process SKU incentives for each staff based on items sold
       for (const [staff, sOrders] of staffOrdersMap.entries()) {
-        const staffSalesTotal = sOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+        const staffSalesTotal = sOrders.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
 
         // Check each SKU target
         for (const st of skuTargets) {
@@ -86,10 +119,10 @@ export const WholesaleIncentiveReportView: React.FC<Props> = ({ onBack }) => {
           for (const ord of sOrders) {
             if (Array.isArray(ord.items)) {
               for (const it of ord.items) {
-                const itName = (it.name || "").toLowerCase().trim();
+                const itName = String(it.product_name || it.name || '').toLowerCase().trim();
                 const stName = st.skuName.toLowerCase().trim();
                 if (itName.includes(stName) || stName.includes(itName)) {
-                  totalQtySold += Number(it.qty) || 0;
+                  totalQtySold += Number(it.quantity ?? it.qty) || 0;
                 }
               }
             }

@@ -15,11 +15,10 @@ import {
   AchievedTargetRecord,
   getStoredSchemeTargets,
   saveStoredSchemeTargets,
-  getStoredAchievedTargets,
 } from '../data/mockIncentives';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
-import { getIstDateString } from '@/lib/utilities/istTime';
+import { getIstDateString, normalizeDateToIso } from '@/lib/utilities/istTime';
 import { fetchEmployees } from '@/lib/api/apiService';
 
 const BASIS_TO_TYPE: Record<string, Props['type']> = {
@@ -77,9 +76,9 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
   const canSaveTarget = hasActionPermission(currentUser, TYPE_TO_SAVE_CODE[type]);
   const canDeleteTarget = hasActionPermission(currentUser, TYPE_TO_DELETE_CODE[type]);
   const [allTargets, setAllTargets] = useState<SchemeTarget[]>(() => getStoredSchemeTargets());
-  const [allAchieved] = useState<AchievedTargetRecord[]>(() =>
-    getStoredAchievedTargets()
-  );
+  const [liveOrders, setLiveOrders] = useState<any[]>([]);
+  const [liveCustomers, setLiveCustomers] = useState<any[]>([]);
+  const backendIdByKeyRef = React.useRef<Map<string, string>>(new Map());
   const [searchTerm, setSearchTerm] = useState('');
   const [staffList, setStaffList] = useState<string[]>(DEFAULT_CRM_STAFF);
 
@@ -100,6 +99,7 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
       .then((res) => {
         if (cancelled || !Array.isArray(res.data)) return;
         const mapped: SchemeTarget[] = [];
+        backendIdByKeyRef.current.clear();
         res.data.forEach((s: any, idx: number) => {
           const t = BASIS_TO_TYPE[String(s.calculation_basis || '').toUpperCase()];
           if (!t) return;
@@ -107,10 +107,12 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
           const rewardStr = String(s.reward || '');
           const pctMatch = rewardStr.match(/([\d.]+)%/);
           const pctVal = pctMatch && pctMatch[1] ? Number(pctMatch[1]) : 0;
+          const name = String(s.name || 'Scheme');
+          if (s.id) backendIdByKeyRef.current.set(`${t}:${name.toLowerCase()}`, String(s.id));
           mapped.push({
             id: idx + 900000,
             type: t,
-            name: String(s.name || 'Scheme'),
+            name,
             f: String(s.start_date || getIstDateString()).slice(0, 10),
             t: String(s.end_date || getIstDateString()).slice(0, 10),
             daily: false,
@@ -121,22 +123,121 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
             st: s.is_active === false ? 'stopped' : 'active',
           });
         });
-        if (mapped.length > 0) {
-          setAllTargets((prev) => {
-            const byName = new Map(prev.map((x) => [`${x.type}:${x.name.toLowerCase()}`, x]));
-            for (const m of mapped) {
-              byName.set(`${m.type}:${m.name.toLowerCase()}`, m);
-            }
-            return Array.from(byName.values());
-          });
-        }
+        setAllTargets(mapped);
+        saveStoredSchemeTargets(mapped);
       })
       .catch(() => {});
+
+    Promise.allSettled([
+      apiClient.get('/api/v1/admin/crm/orders?limit=2000'),
+      apiClient.get('/api/v1/admin/customers?limit=2000'),
+    ]).then(([ordRes, custRes]) => {
+      if (cancelled) return;
+      if (ordRes.status === 'fulfilled' && Array.isArray(ordRes.value.data)) {
+        setLiveOrders(ordRes.value.data);
+      }
+      if (custRes.status === 'fulfilled' && Array.isArray(custRes.value.data)) {
+        setLiveCustomers(custRes.value.data);
+      }
+    });
 
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const allAchieved = useMemo<AchievedTargetRecord[]>(() => {
+    const out: AchievedTargetRecord[] = [];
+    const activeByType = allTargets.filter((t) => t.type === type && t.st === 'active');
+    if (activeByType.length === 0) return out;
+
+    const validOrders = liveOrders.filter((o) => {
+      const st = String(o.status || '').toUpperCase();
+      return st !== 'CANCELLED' && st !== 'RETURNED';
+    });
+
+    let achId = 1;
+    for (const sc of activeByType) {
+      const inWindowOrders = validOrders.filter((o) => {
+        const d = normalizeDateToIso(o.order_date || '');
+        return (!sc.f || d >= sc.f) && (!sc.t || d <= sc.t);
+      });
+
+      const byEmp = new Map<string, { val: number; ordCount: number; custs: Set<string>; vills: Set<string>; orders: any[] }>();
+      for (const o of inWindowOrders) {
+        const emp = String(o.created_by || 'Staff').trim();
+        if (sc.emp !== 'All CRM staff' && emp.toLowerCase() !== sc.emp.toLowerCase()) continue;
+        const entry = byEmp.get(emp) || { val: 0, ordCount: 0, custs: new Set(), vills: new Set(), orders: [] };
+        entry.val += Number(o.total_amount || 0);
+        entry.ordCount += 1;
+        if (o.customer_name || o.shop_name) entry.custs.add(String(o.customer_name || o.shop_name));
+        if (o.village) entry.vills.add(String(o.village));
+        entry.orders.push({
+          inv: o.order_number || `ORD-${o.id}`,
+          cust: o.shop_name || o.customer_name || 'Customer',
+          village: o.village || '—',
+          value: Number(o.total_amount || 0),
+        });
+        byEmp.set(emp, entry);
+      }
+
+      if (type === 'newc') {
+        const newCusts = liveCustomers.filter((c) => {
+          if (c.is_active === false || c.status === 'inactive') return false;
+          const d = normalizeDateToIso(String(c.created_at || '').slice(0, 10));
+          return (!sc.f || d >= sc.f) && (!sc.t || d <= sc.t);
+        });
+        const ach = newCusts.length;
+        const inc = ach >= sc.target && sc.target > 0 ? (sc.rt === 'pct' ? Math.round((ach * sc.rv) / 100) : sc.rv) : 0;
+        out.push({
+          id: achId++,
+          targetId: sc.id,
+          targetName: sc.name,
+          type,
+          by: sc.emp,
+          date: sc.t || sc.f,
+          ach,
+          rw: inc,
+          orders: newCusts.slice(0, 20).map((c) => ({
+            inv: c.customer_code || String(c.id).slice(0, 8),
+            cust: c.display_name || c.company_name || 'Customer',
+            village: c.village || '—',
+            value: 0,
+          })),
+        });
+        continue;
+      }
+
+      for (const [emp, data] of byEmp.entries()) {
+        const ach =
+          type === 'sale'
+            ? Math.round(data.val)
+            : type === 'cust'
+              ? data.custs.size
+              : type === 'vill'
+                ? data.vills.size
+                : data.ordCount;
+        const inc =
+          ach >= sc.target && sc.target > 0
+            ? sc.rt === 'pct'
+              ? Math.round((data.val * sc.rv) / 100)
+              : sc.rv
+            : 0;
+        out.push({
+          id: achId++,
+          targetId: sc.id,
+          targetName: sc.name,
+          type,
+          by: emp,
+          date: sc.t || sc.f,
+          ach,
+          rw: inc,
+          orders: data.orders.slice(0, 30),
+        });
+      }
+    }
+    return out;
+  }, [allTargets, liveOrders, liveCustomers, type]);
 
   // Top Date range filters
   const today = getIstDateString();
@@ -293,8 +394,20 @@ export const WholesaleTargetSectionView: React.FC<Props> = ({
     setShowFormModal(false);
   };
 
-  const handleDeleteScheme = (id: number, name: string) => {
+  const handleDeleteScheme = async (id: number, name: string) => {
     if (confirm(`Delete scheme "${name}"?`)) {
+      const backendId = backendIdByKeyRef.current.get(`${type}:${name.toLowerCase()}`);
+      if (backendId) {
+        try {
+          await apiClient.delete(`/api/v1/admin/incentives/${backendId}`);
+          backendIdByKeyRef.current.delete(`${type}:${name.toLowerCase()}`);
+        } catch (err: any) {
+          if (err?.response?.status && err.response.status !== 404) {
+            toast.error(err?.response?.data?.detail || 'Failed to delete scheme on server');
+            return;
+          }
+        }
+      }
       const updated = allTargets.filter((t) => t.id !== id);
       setAllTargets(updated);
       saveStoredSchemeTargets(updated);

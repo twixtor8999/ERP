@@ -1,13 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Search,
   Download,
 } from 'lucide-react';
-import {
-  TargetStatusRow,
-  getStoredStatusRows,
-} from '../data/mockIncentives';
+import { TargetStatusRow } from '../data/mockIncentives';
+import { apiClient } from '@/lib/api/client';
+import { normalizeDateToIso } from '@/lib/utilities/istTime';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 import { hasActionPermission } from '@/lib/permissions/screenAccess';
@@ -29,9 +28,114 @@ const KIND_LABELS: Record<TargetStatusRow['kind'], string> = {
 export const WholesaleTargetStatusView: React.FC<Props> = ({ onBack }) => {
   const currentUser = useAuthStore((s) => s.user);
   const canExportStatus = hasActionPermission(currentUser, INCENTIVE_ACTION_CODES.STATUS_EXPORT);
-  const [rows] = useState<TargetStatusRow[]>(() => getStoredStatusRows());
+  const [liveSchemes, setLiveSchemes] = useState<any[]>([]);
+  const [liveOrders, setLiveOrders] = useState<any[]>([]);
+  const [liveCustomers, setLiveCustomers] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.allSettled([
+      apiClient.get('/api/v1/admin/incentives'),
+      apiClient.get('/api/v1/admin/crm/orders?limit=2000'),
+      apiClient.get('/api/v1/admin/customers?limit=2000'),
+    ]).then(([incRes, ordRes, custRes]) => {
+      if (cancelled) return;
+      if (incRes.status === 'fulfilled' && Array.isArray(incRes.value.data)) setLiveSchemes(incRes.value.data);
+      if (ordRes.status === 'fulfilled' && Array.isArray(ordRes.value.data)) setLiveOrders(ordRes.value.data);
+      if (custRes.status === 'fulfilled' && Array.isArray(custRes.value.data)) setLiveCustomers(custRes.value.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const rows = useMemo<TargetStatusRow[]>(() => {
+    const out: TargetStatusRow[] = [];
+    const BASIS_TO_KIND: Record<string, TargetStatusRow['kind']> = {
+      SKU_UNIT: 'sku',
+      GROSS_SALES: 'sale',
+      CUSTOMER_COUNT: 'cust',
+      NEW_CUSTOMER_COUNT: 'newc',
+      VILLAGE_COUNT: 'vill',
+      ORDER_COUNT: 'ord',
+    };
+    const validOrders = liveOrders.filter((o) => {
+      const st = String(o.status || '').toUpperCase();
+      return st !== 'CANCELLED' && st !== 'RETURNED';
+    });
+    const staffNames = Array.from(
+      new Set(validOrders.map((o) => String(o.created_by || 'Staff').trim()).filter(Boolean))
+    );
+    if (staffNames.length === 0) staffNames.push('All CRM staff');
+
+    let rowId = 1;
+    for (const sc of liveSchemes) {
+      if (sc.is_active === false) continue;
+      const kind = BASIS_TO_KIND[String(sc.calculation_basis || '').toUpperCase()];
+      if (!kind) continue;
+      const f = sc.start_date ? String(sc.start_date).slice(0, 10) : '';
+      const t = sc.end_date ? String(sc.end_date).slice(0, 10) : '';
+      const target = Number(sc.min_target) || 0;
+      const fixedBonus = Number(sc.fixed_bonus) || 0;
+      const rewardStr = String(sc.reward || '');
+      const pctMatch = rewardStr.match(/([\d.]+)%/);
+      const pctVal = pctMatch && pctMatch[1] ? Number(pctMatch[1]) : 0;
+      const isPct = String(sc.scheme_type || '').toUpperCase() === 'SLAB_PERCENTAGE' && pctVal > 0;
+
+      const inWinOrders = validOrders.filter((o) => {
+        const d = normalizeDateToIso(o.order_date || '');
+        return (!f || d >= f) && (!t || d <= t);
+      });
+
+      if (kind === 'newc') {
+        const ach = liveCustomers.filter((c) => {
+          if (c.is_active === false || c.status === 'inactive') return false;
+          const d = normalizeDateToIso(String(c.created_at || '').slice(0, 10));
+          return (!f || d >= f) && (!t || d <= t);
+        }).length;
+        const ok = target > 0 && ach >= target;
+        const gap = Math.max(0, target - ach);
+        const pot = isPct ? Math.round((target * pctVal) / 100) : fixedBonus;
+        const earn = ok ? (isPct ? Math.round((ach * pctVal) / 100) : fixedBonus) : 0;
+        out.push({ id: rowId++, by: 'All CRM staff', kind, schemeName: String(sc.name || 'Scheme'), f, t, target, ach, gap, ok, earn, pot });
+        continue;
+      }
+
+      for (const emp of staffNames) {
+        const empOrders = emp === 'All CRM staff' ? inWinOrders : inWinOrders.filter((o) => String(o.created_by || 'Staff').trim() === emp);
+        let ach = 0;
+        let salesVal = 0;
+        if (kind === 'sku') {
+          const sName = String(sc.name || '').trim().toLowerCase();
+          for (const o of empOrders) {
+            for (const it of o.items || []) {
+              const itName = String(it.product_name || it.name || '').trim().toLowerCase();
+              if (itName.includes(sName) || sName.includes(itName)) {
+                ach += Number(it.quantity ?? it.qty) || 0;
+              }
+            }
+          }
+        } else if (kind === 'sale') {
+          salesVal = empOrders.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+          ach = Math.round(salesVal);
+        } else if (kind === 'cust') {
+          ach = new Set(empOrders.map((o) => String(o.customer_name || o.shop_name || '')).filter(Boolean)).size;
+        } else if (kind === 'vill') {
+          ach = new Set(empOrders.map((o) => String(o.village || '')).filter(Boolean)).size;
+        } else if (kind === 'ord') {
+          ach = empOrders.length;
+        }
+        const ok = target > 0 && ach >= target;
+        const gap = Math.max(0, target - ach);
+        const pot = kind === 'sku' ? Math.max(target, ach) * fixedBonus : isPct ? Math.round((Math.max(target, salesVal) * pctVal) / 100) : fixedBonus;
+        const earn = ok ? (kind === 'sku' ? ach * fixedBonus : isPct ? Math.round((salesVal * pctVal) / 100) : fixedBonus) : 0;
+        out.push({ id: rowId++, by: emp, kind, schemeName: String(sc.name || 'Scheme'), f, t, target, ach, gap, ok, earn, pot });
+      }
+    }
+    return out;
+  }, [liveSchemes, liveOrders, liveCustomers]);
 
   // Unique employees
   const employeesList = useMemo(() => {
@@ -61,6 +165,10 @@ export const WholesaleTargetStatusView: React.FC<Props> = ({ onBack }) => {
   );
 
   const handleExport = () => {
+    if (filtered.length === 0) {
+      toast.error('No target status rows to export');
+      return;
+    }
     const csvRows = [
       ['Employee', 'Type', 'Scheme', 'From', 'To', 'Target', 'Achieved', 'Gap', 'Status', 'Incentive (₹)'],
       ...filtered.map((r) => [
