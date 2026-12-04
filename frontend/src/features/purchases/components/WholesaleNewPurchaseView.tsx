@@ -408,6 +408,7 @@ export function WholesaleNewPurchaseView() {
   const [lines, setLines] = useState<DetailedLine[]>(() => [createEmptyLine(0)]);
   const [transportationCharges, setTransportationCharges] = useState<string>("");
   const [manualRoundUp, setManualRoundUp] = useState<string>("");
+  const [autoRoundOff, setAutoRoundOff] = useState<boolean>(true);
 
   const handleSelectSku = (index: number, sku: LiveSkuOption) => {
     setLines((prev) => {
@@ -537,7 +538,12 @@ export function WholesaleNewPurchaseView() {
 
     const transport = Math.max(0, Number(transportationCharges) || 0);
     const rawTotal = itemsNetAmount + transport;
-    const roundUp = manualRoundUp !== "" ? Math.max(0, Number(manualRoundUp) || 0) : 0;
+    const autoVal = Math.round((Math.round(rawTotal) - rawTotal) * 100) / 100;
+    const roundUp = autoRoundOff
+      ? autoVal
+      : manualRoundUp !== "" && manualRoundUp !== "-"
+      ? Math.round((Number(manualRoundUp) || 0) * 100) / 100
+      : 0;
     const netAmount = Math.round((rawTotal + roundUp) * 100) / 100;
     const netLandingAmount = Math.round((netAmount + unloadingTotal) * 100) / 100;
 
@@ -552,7 +558,7 @@ export function WholesaleNewPurchaseView() {
       unloadingTotal: Math.round(unloadingTotal * 100) / 100,
       netLandingAmount,
     };
-  }, [lines, transportationCharges, manualRoundUp, isInterState]);
+  }, [lines, transportationCharges, manualRoundUp, autoRoundOff, isInterState]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1165,18 +1171,37 @@ export function WholesaleNewPurchaseView() {
                     />
                   </div>
                   <div className="flex justify-between items-center gap-2">
-                    <span className="text-slate-600">Round up</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-600">Round off</span>
+                      <label className="inline-flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={autoRoundOff}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setAutoRoundOff(checked);
+                            if (checked) setManualRoundUp("");
+                          }}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        Auto
+                      </label>
+                    </div>
                     <input
                       type="number"
-                      min="0"
                       step="0.01"
                       placeholder="0.00"
-                      value={manualRoundUp}
-                      onChange={(e) => setManualRoundUp(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                      value={autoRoundOff ? summary.roundUp.toFixed(2) : manualRoundUp}
+                      onChange={(e) => {
+                        if (autoRoundOff) setAutoRoundOff(false);
+                        setManualRoundUp(e.target.value);
                       }}
-                      className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
+                      onKeyDown={(e) => {
+                        if (["e", "E"].includes(e.key)) e.preventDefault();
+                      }}
+                      className={`w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono ${
+                        summary.roundUp < 0 ? "text-rose-600" : "text-slate-800"
+                      }`}
                     />
                   </div>
                   <div className="flex justify-between pt-1 border-t border-slate-100">
@@ -1192,7 +1217,7 @@ export function WholesaleNewPurchaseView() {
                     <span className="font-mono font-bold text-slate-900">{summary.netLandingAmount.toFixed(2)}</span>
                   </div>
                   <p className="text-[10px] text-slate-500 pt-1 leading-relaxed">
-                    Net Amount = Items Net Amount + Transportation Charges + Round Up. Net Landing
+                    Net Amount = Items Net Amount + Transportation Charges + Round Off. Net Landing
                     Amount = Net Amount + Unloading Charges.
                   </p>
                 </div>
