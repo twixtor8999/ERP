@@ -10308,6 +10308,535 @@ def save_admin_profit_sharing(
     return {"success": True, "count": len(payload.items)}
 
 
+@router.get("/pnl/report", dependencies=[Depends(require_admin_user)])
+def get_admin_pnl_report(
+    date_from: str | None = None,
+    date_to: str | None = None,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compute complete P&L, Order-wise, CRM-wise, Vehicle-wise, Item-wise, and Daily Profit Sharing from PostgreSQL."""
+    org_id = current_user.organization_id
+    ist = ZoneInfo("Asia/Kolkata")
+    today_ist = (datetime.now(UTC).astimezone(ist)).date()
+    try:
+        d_from = date.fromisoformat((date_from or today_ist.isoformat())[:10])
+        d_to = date.fromisoformat((date_to or today_ist.isoformat())[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to format")
+    if d_from > d_to:
+        d_from, d_to = d_to, d_from
+
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    deliv_date_expr = (
+        func.coalesce(
+            func.cast(func.timezone("Asia/Kolkata", Order.delivered_at), Date),
+            func.cast(func.timezone("Asia/Kolkata", Order.updated_at), Date),
+            Order.order_date,
+            func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
+        )
+        if is_pg
+        else func.coalesce(func.date(Order.delivered_at), func.date(Order.updated_at), Order.order_date, func.date(Order.created_at))
+    )
+    order_date_expr = (
+        func.coalesce(Order.order_date, func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date))
+        if is_pg
+        else func.coalesce(Order.order_date, func.date(Order.created_at))
+    )
+
+    ord_rows = db.execute(
+        select(
+            Order.id,
+            Order.order_number,
+            Order.status,
+            Order.total_amount,
+            Order.delivery_notes,
+            Order.notes,
+            Order.shipping_recipient_name,
+            deliv_date_expr.label("deliv_day"),
+            order_date_expr.label("ord_day"),
+            Customer.display_name,
+            Customer.company_name,
+        )
+        .outerjoin(Customer, Order.customer_id == Customer.id)
+        .where(
+            Order.organization_id == org_id,
+            or_(
+                and_(
+                    func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]),
+                    deliv_date_expr >= d_from,
+                    deliv_date_expr <= d_to,
+                ),
+                and_(
+                    func.upper(Order.status).notin_(["DELIVERED", "COMPLETED", "CANCELLED", "RETURNED", "RETURN"]),
+                    order_date_expr >= d_from,
+                    order_date_expr <= d_to,
+                ),
+            ),
+        )
+    ).all()
+
+    delivered_orders: list[dict[str, Any]] = []
+    pending_orders_count = 0
+    pending_sales = 0.0
+    delivered_ids: list[str] = []
+
+    for oid, ono, ost, otot, dnotes, onotes, ship_name, deliv_day, ord_day, disp_name, comp_name in ord_rows:
+        st_u = (ost or "").upper()
+        if st_u in ("DELIVERED", "COMPLETED"):
+            d_iso = deliv_day.isoformat() if deliv_day else d_from.isoformat()
+            veh_no = _extract_delivery_note_tag(dnotes, "VEH") or "Unassigned"
+            cust_label = (disp_name or comp_name or ship_name or "Retail Store").strip()
+            route_label = cust_label.split(" - ")[0].strip() if " - " in cust_label else "General"
+            delivered_ids.append(oid)
+            delivered_orders.append({
+                "id": oid,
+                "no": (ono or "").replace("-B", ""),
+                "date": ord_day.isoformat() if ord_day else d_iso,
+                "deliveryDate": d_iso,
+                "st": "delivered",
+                "customerName": cust_label,
+                "route": route_label,
+                "vehNo": veh_no,
+                "notes": onotes or "",
+                "deliveryNotes": dnotes or "",
+                "totalAmount": float(otot or 0),
+            })
+        else:
+            pending_orders_count += 1
+            pending_sales += float(otot or 0)
+
+    items_by_order: dict[str, list[dict[str, Any]]] = {}
+    if delivered_ids:
+        item_rows = db.execute(
+            select(
+                OrderItem.order_id,
+                OrderItem.product_variant_id,
+                OrderItem.product_name,
+                OrderItem.quantity,
+                OrderItem.unit_price,
+                OrderItem.total_amount,
+                ProductVariant.cost_price,
+                ProductTaxConfiguration.tax_rate,
+            )
+            .outerjoin(ProductVariant, OrderItem.product_variant_id == ProductVariant.id)
+            .outerjoin(Product, ProductVariant.product_id == Product.id)
+            .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+            .where(OrderItem.order_id.in_(delivered_ids))
+        ).all()
+        for oid, vid, pname, qty, uprice, t_amt, vcost, tax_r in item_rows:
+            q_f = float(qty or 0)
+            p_f = float(uprice or 0)
+            if p_f <= 0 and q_f > 0 and t_amt:
+                p_f = float(t_amt) / q_f
+            c_f = float(vcost or 0)
+            g_f = float(tax_r or 0)
+            items_by_order.setdefault(oid, []).append({
+                "s": vid or pname or "Item",
+                "name": pname or "Item",
+                "q": q_f,
+                "p": p_f,
+                "c": c_f,
+                "gst": g_f,
+            })
+
+    ret_by_order: dict[str, float] = {}
+    if delivered_ids:
+        for oid, r_sum in db.execute(
+            select(SalesReturn.order_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
+            .where(SalesReturn.organization_id == org_id, SalesReturn.order_id.in_(delivered_ids))
+            .group_by(SalesReturn.order_id)
+        ).all():
+            if oid:
+                ret_by_order[oid] = float(r_sum or 0)
+
+    uid_to_name = {
+        u.id: u.full_name
+        for u in db.scalars(select(User).where(User.organization_id == org_id)).all()
+        if u.full_name
+    }
+
+    def _resolve_crm(onotes: str) -> str:
+        if onotes and "Punched by Telecaller CRM (" in onotes:
+            uid = onotes.split("Punched by Telecaller CRM (")[-1].split(")")[0].strip()
+            if uid in uid_to_name:
+                return uid_to_name[uid]
+        return "Direct / Other"
+
+    pnl_orders: list[dict[str, Any]] = []
+    sku_agg: dict[str, dict[str, Any]] = {}
+
+    for o in delivered_orders:
+        oid = o["id"]
+        o_items = items_by_order.get(oid, [])
+        sales_ex = 0.0
+        tax_sum = 0.0
+        cogs_ex = 0.0
+
+        for it in o_items:
+            q, p, c, g = it["q"], it["p"], it["c"], it["gst"]
+            base_s = (q * p) / (1.0 + g / 100.0)
+            base_c = (q * c) / (1.0 + g / 100.0)
+            sales_ex += base_s
+            tax_sum += q * p - base_s
+            cogs_ex += base_c
+
+        ret_amt = ret_by_order.get(oid, 0.0)
+        keep_ratio = 1.0
+        if ret_amt > 0 and (sales_ex + tax_sum) > 0:
+            keep_ratio = max(0.0, 1.0 - min(1.0, ret_amt / (sales_ex + tax_sum)))
+            sales_ex *= keep_ratio
+            tax_sum *= keep_ratio
+            cogs_ex *= keep_ratio
+
+        sales_ex_r = round(sales_ex, 2)
+        cogs_ex_r = round(cogs_ex, 2)
+        gross_r = round(sales_ex_r - cogs_ex_r, 2)
+
+        for it in o_items:
+            q_eff = it["q"] * keep_ratio
+            if q_eff <= 0:
+                continue
+            g = it["gst"]
+            s_ex = (q_eff * it["p"]) / (1.0 + g / 100.0)
+            c_ex = (q_eff * it["c"]) / (1.0 + g / 100.0)
+            s_key = f"{it['name']}|{round(it['c'], 2)}|{round(it['p'], 2)}"
+            entry = sku_agg.setdefault(s_key, {
+                "skuName": it["name"],
+                "grnPrice": round(it["c"], 2),
+                "sellingPrice": round(it["p"], 2),
+                "qty": 0.0,
+                "orders": set(),
+                "sales": 0.0,
+                "cost": 0.0,
+            })
+            entry["qty"] += q_eff
+            entry["orders"].add(oid)
+            entry["sales"] += s_ex
+            entry["cost"] += c_ex
+
+        pnl_orders.append({
+            "id": oid,
+            "no": o["no"],
+            "date": o["date"],
+            "deliveredAt": o["deliveryDate"],
+            "st": "delivered",
+            "cust": o["customerName"],
+            "customerName": o["customerName"],
+            "route": o["route"],
+            "veh": o["vehNo"],
+            "crm": _resolve_crm(o["notes"]),
+            "returnAmount": ret_amt,
+            "items": o_items,
+            "_salesEx": sales_ex_r,
+            "_cogsEx": cogs_ex_r,
+            "_gross": gross_r,
+        })
+
+    trip_rows = db.execute(
+        select(DeliveryTrip, Vehicle.vehicle_number)
+        .outerjoin(Vehicle, DeliveryTrip.vehicle_id == Vehicle.id)
+        .where(
+            DeliveryTrip.organization_id == org_id,
+            DeliveryTrip.trip_date >= d_from,
+            DeliveryTrip.trip_date <= d_to,
+            func.upper(DeliveryTrip.status) != "CANCELLED",
+        )
+    ).all()
+
+    orders_by_date_veh: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for po in pnl_orders:
+        orders_by_date_veh.setdefault((po["deliveredAt"], (po["veh"] or "Unassigned").strip().upper()), []).append(po)
+
+    share_map: dict[str, float] = {}
+    total_vehicle_exp = 0.0
+    vehicle_trips_count = 0
+    waiting_vehicle_exp = 0.0
+    trip_cost_by_day: dict[str, float] = {}
+    trip_stats_by_veh: dict[str, dict[str, Any]] = {}
+
+    for trip, veh_no in trip_rows:
+        t_date = trip.trip_date.isoformat()
+        v_no = (veh_no or "Unassigned").strip()
+        v_key = v_no.upper()
+        meta_notes: dict[str, Any] = {}
+        if trip.notes and trip.notes.strip().startswith("{"):
+            try:
+                meta_notes = json.loads(trip.notes) or {}
+            except Exception:
+                meta_notes = {}
+        rent = float(meta_notes.get("rent") or 0) if (trip.status or "").upper() == "COMPLETED" else 0.0
+        fuel = float(trip.fuel_expense or 0)
+        toll = float(trip.toll_expense or 0)
+        allow = float(trip.driver_allowance or 0)
+        other_c = float(meta_notes.get("other_cost") or 0)
+        extra_c = 0.0 if (fuel > 0 and abs(other_c - fuel) < 0.01) else other_c
+        trip_total = round(rent + fuel + toll + allow + extra_c, 2)
+
+        matching_orders = orders_by_date_veh.get((t_date, v_key), [])
+        v_stat = trip_stats_by_veh.setdefault(v_key, {"vehicleNo": v_no, "tripsCount": 0, "tripCost": 0.0})
+        v_stat["tripsCount"] += 1
+        v_stat["tripCost"] += trip_total
+
+        if trip.total_stops > 0 and not matching_orders:
+            waiting_vehicle_exp += trip_total
+            continue
+
+        total_vehicle_exp += trip_total
+        vehicle_trips_count += 1
+        trip_cost_by_day[t_date] = trip_cost_by_day.get(t_date, 0.0) + trip_total
+
+        trip_sales_sum = sum(max(0.0, o["_salesEx"]) for o in matching_orders)
+        for o in matching_orders:
+            alloc = (trip_total * max(0.0, o["_salesEx"]) / trip_sales_sum) if trip_sales_sum > 0 else (trip_total / max(1, len(matching_orders)))
+            share_map[o["id"]] = round(share_map.get(o["id"], 0.0) + alloc, 2)
+
+    exp_rows = db.scalars(
+        select(Expense).where(
+            Expense.organization_id == org_id,
+            Expense.expense_date >= d_from,
+            Expense.expense_date <= d_to,
+            func.upper(Expense.status).notin_(["REJECTED", "CANCELLED"]),
+        )
+    ).all()
+
+    category_expenses: dict[str, float] = {}
+    other_expenses = 0.0
+    exp_by_day: dict[str, float] = {}
+    veh_exp_by_day: dict[str, float] = {}
+    veh_exp_by_veh: dict[str, float] = {}
+
+    for e in exp_rows:
+        tags = _parse_expense_tags(e.description)
+        cat = tags.get("CAT") or "Office Expenses"
+        amt = float(e.total_amount or e.amount or 0)
+        d_iso = e.expense_date.isoformat() if e.expense_date else d_from.isoformat()
+        cat_l = cat.lower()
+        veh_tag = (tags.get("VEH") or "").strip().upper()
+        if veh_tag or any(k in cat_l for k in ("vehicle", "fuel", "diesel", "transport")):
+            total_vehicle_exp += amt
+            veh_exp_by_day[d_iso] = veh_exp_by_day.get(d_iso, 0.0) + amt
+            if veh_tag:
+                veh_exp_by_veh[veh_tag] = veh_exp_by_veh.get(veh_tag, 0.0) + amt
+        else:
+            category_expenses[cat] = round(category_expenses.get(cat, 0.0) + amt, 2)
+            other_expenses += amt
+            exp_by_day[d_iso] = exp_by_day.get(d_iso, 0.0) + amt
+
+    total_sales = round(sum(o["_salesEx"] for o in pnl_orders), 2)
+    total_cogs = round(sum(o["_cogsEx"] for o in pnl_orders), 2)
+    gross_profit = round(total_sales - total_cogs, 2)
+    total_vehicle_exp = round(total_vehicle_exp, 2)
+    other_expenses = round(other_expenses, 2)
+    net_profit = round(gross_profit - total_vehicle_exp - other_expenses, 2)
+
+    order_wise_rows = []
+    tot_ow_vexp = 0.0
+    for o in sorted(pnl_orders, key=lambda x: (x["deliveredAt"], x["no"]), reverse=True):
+        v_exp = round(share_map.get(o["id"], 0.0), 2)
+        tot_ow_vexp += v_exp
+        net_after_v = round(o["_gross"] - v_exp, 2)
+        margin_s = f"{(o['_gross'] / o['_salesEx'] * 100):.1f}%" if o["_salesEx"] > 0 else "0.0%"
+        order_wise_rows.append({
+            "id": o["id"],
+            "orderNo": o["no"],
+            "deliveryDate": o["deliveredAt"],
+            "customerName": o["customerName"],
+            "vehicleNo": o["veh"],
+            "sales": o["_salesEx"],
+            "cost": o["_cogsEx"],
+            "grossProfit": o["_gross"],
+            "vehicleExp": v_exp,
+            "profitAfterVehicle": net_after_v,
+            "margin": margin_s,
+            "rawOrder": o,
+        })
+
+    crm_map: dict[str, dict[str, Any]] = {}
+    for o in pnl_orders:
+        c_key = o["crm"]
+        c_ent = crm_map.setdefault(c_key, {
+            "crm": c_key,
+            "routes": set(),
+            "customers": set(),
+            "ordersCount": 0,
+            "sales": 0.0,
+            "cost": 0.0,
+            "orders": [],
+        })
+        c_ent["routes"].add(o["route"])
+        c_ent["customers"].add(o["customerName"])
+        c_ent["ordersCount"] += 1
+        c_ent["sales"] += o["_salesEx"]
+        c_ent["cost"] += o["_cogsEx"]
+        c_ent["orders"].append(o)
+
+    crm_wise_rows = []
+    for c_ent in sorted(crm_map.values(), key=lambda x: x["sales"], reverse=True):
+        s_r = round(c_ent["sales"], 2)
+        c_r = round(c_ent["cost"], 2)
+        p_r = round(s_r - c_r, 2)
+        crm_wise_rows.append({
+            "crm": c_ent["crm"],
+            "routes": ", ".join(sorted(c_ent["routes"])) or "—",
+            "customersCount": len(c_ent["customers"]),
+            "ordersCount": c_ent["ordersCount"],
+            "sales": s_r,
+            "cost": c_r,
+            "profit": p_r,
+            "margin": f"{(p_r / s_r * 100):.1f}%" if s_r > 0 else "0.0%",
+            "orders": c_ent["orders"],
+        })
+
+    veh_map: dict[str, dict[str, Any]] = {}
+    for o in pnl_orders:
+        v_no = o["veh"] or "Unassigned"
+        v_key = v_no.strip().upper()
+        v_ent = veh_map.setdefault(v_key, {
+            "vehicleId": v_key,
+            "vehicleNo": v_no,
+            "driverName": "—",
+            "ordersCount": 0,
+            "sales": 0.0,
+            "cost": 0.0,
+        })
+        v_ent["ordersCount"] += 1
+        v_ent["sales"] += o["_salesEx"]
+        v_ent["cost"] += o["_cogsEx"]
+
+    for v_key, st_info in trip_stats_by_veh.items():
+        veh_map.setdefault(v_key, {
+            "vehicleId": v_key,
+            "vehicleNo": st_info["vehicleNo"],
+            "driverName": "—",
+            "ordersCount": 0,
+            "sales": 0.0,
+            "cost": 0.0,
+        })
+
+    vehicle_wise_rows = []
+    for v_key, v_ent in sorted(veh_map.items(), key=lambda kv: kv[1]["sales"], reverse=True):
+        s_r = round(v_ent["sales"], 2)
+        c_r = round(v_ent["cost"], 2)
+        ord_p = round(s_r - c_r, 2)
+        t_cost = round(trip_stats_by_veh.get(v_key, {}).get("tripCost", 0.0), 2)
+        v_exp = round(veh_exp_by_veh.get(v_key, 0.0), 2)
+        net_p = round(ord_p - t_cost - v_exp, 2)
+        vehicle_wise_rows.append({
+            "vehicleId": v_ent["vehicleId"],
+            "vehicleNo": v_ent["vehicleNo"],
+            "driverName": v_ent["driverName"],
+            "tripsCount": trip_stats_by_veh.get(v_key, {}).get("tripsCount", 0),
+            "ordersCount": v_ent["ordersCount"],
+            "sales": s_r,
+            "cost": c_r,
+            "orderProfit": ord_p,
+            "tripCost": t_cost,
+            "vehicleExpenses": v_exp,
+            "netProfit": net_p,
+            "margin": f"{(net_p / s_r * 100):.1f}%" if s_r > 0 else "0.0%",
+        })
+
+    sku_rows = []
+    for idx, ent in enumerate(sorted(sku_agg.values(), key=lambda x: x["sales"], reverse=True), 1):
+        s_r = round(ent["sales"], 2)
+        c_r = round(ent["cost"], 2)
+        p_r = round(s_r - c_r, 2)
+        sku_rows.append({
+            "sl": idx,
+            "skuName": ent["skuName"],
+            "batch": "Live",
+            "grnPrice": ent["grnPrice"],
+            "sellingPrice": ent["sellingPrice"],
+            "qty": round(ent["qty"], 2),
+            "ordersCount": len(ent["orders"]),
+            "sales": s_r,
+            "cost": c_r,
+            "profit": p_r,
+            "margin": f"{(p_r / s_r * 100):.1f}%" if s_r > 0 else "0.0%",
+        })
+    sku_tot_s = round(sum(r["sales"] for r in sku_rows), 2)
+    sku_tot_c = round(sum(r["cost"] for r in sku_rows), 2)
+    sku_tot_p = round(sku_tot_s - sku_tot_c, 2)
+    grand_total_row = {
+        "sl": "TOTAL",
+        "skuName": "Grand Total",
+        "batch": "—",
+        "grnPrice": 0,
+        "sellingPrice": 0,
+        "qty": round(sum(r["qty"] for r in sku_rows), 2),
+        "ordersCount": len(pnl_orders),
+        "sales": sku_tot_s,
+        "cost": sku_tot_c,
+        "profit": sku_tot_p,
+        "margin": f"{(sku_tot_p / sku_tot_s * 100):.1f}%" if sku_tot_s > 0 else "0.0%",
+        "isGrandTotal": True,
+    }
+
+    sales_by_day: dict[str, float] = {}
+    cogs_by_day: dict[str, float] = {}
+    for o in pnl_orders:
+        d_k = o["deliveredAt"]
+        sales_by_day[d_k] = sales_by_day.get(d_k, 0.0) + o["_salesEx"]
+        cogs_by_day[d_k] = cogs_by_day.get(d_k, 0.0) + o["_cogsEx"]
+
+    daily_summary = []
+    cur_d = d_to
+    while cur_d >= d_from:
+        d_k = cur_d.isoformat()
+        d_s = round(sales_by_day.get(d_k, 0.0), 2)
+        d_c = round(cogs_by_day.get(d_k, 0.0), 2)
+        d_g = round(d_s - d_c, 2)
+        d_v = round(trip_cost_by_day.get(d_k, 0.0) + veh_exp_by_day.get(d_k, 0.0), 2)
+        d_e = round(exp_by_day.get(d_k, 0.0), 2)
+        daily_summary.append({
+            "date": d_k,
+            "sales": d_s,
+            "cogs": d_c,
+            "grossProfit": d_g,
+            "expenses": d_e,
+            "vehicleExp": d_v,
+            "totalProfit": round(d_g - d_v - d_e, 2),
+        })
+        cur_d -= timedelta(days=1)
+
+    return {
+        "core": {
+            "orders": pnl_orders,
+            "sales": total_sales,
+            "cogs": total_cogs,
+            "grossProfit": gross_profit,
+            "vehicleExp": total_vehicle_exp,
+            "vehicleTripsCount": vehicle_trips_count,
+            "waitingVehicleExp": round(waiting_vehicle_exp, 2),
+            "categoryExpenses": category_expenses,
+            "otherExpenses": other_expenses,
+            "netProfit": net_profit,
+            "pendingOrdersCount": pending_orders_count,
+            "pendingSales": round(pending_sales, 2),
+            "shareMap": share_map,
+        },
+        "skuBatches": {
+            "rows": sku_rows,
+            "totalSales": sku_tot_s,
+            "totalCost": sku_tot_c,
+            "totalProfit": sku_tot_p,
+            "grandTotal": grand_total_row if sku_rows else None,
+        },
+        "orderWise": {
+            "rows": order_wise_rows,
+            "totalSales": total_sales,
+            "totalCost": total_cogs,
+            "totalGrossProfit": gross_profit,
+            "totalVehicleExp": round(tot_ow_vexp, 2),
+            "totalNetProfit": round(gross_profit - tot_ow_vexp, 2),
+        },
+        "crmWise": crm_wise_rows,
+        "vehicleWise": vehicle_wise_rows,
+        "dailySummary": daily_summary,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Multi-Branch UPI Config & Delivery Dynamic QR Generation
 # ---------------------------------------------------------------------------

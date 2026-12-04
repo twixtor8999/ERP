@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Download, Users, SlidersHorizontal, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { computePnlCore } from '../data/pnlEngine';
+import { PnlReportResponse } from '../types';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/stores/auth.store';
@@ -11,6 +11,7 @@ import { PNL_ACTION_CODES } from '@/features/roles/constants';
 interface WholesaleProfitSharingViewProps {
   fromDate: string;
   toDate: string;
+  report?: PnlReportResponse | null;
   onFromChange: (val: string) => void;
   onToChange: (val: string) => void;
   onSubmit: () => void;
@@ -31,6 +32,7 @@ const DEFAULT_PARTNERS: PartnerConfig[] = [
 export function WholesaleProfitSharingView({
   fromDate,
   toDate,
+  report,
   onFromChange,
   onToChange,
   onSubmit,
@@ -83,31 +85,35 @@ export function WholesaleProfitSharingView({
     return list;
   }, [fromDate, toDate]);
 
-  // Compute daily profit sharing rows
+  // Compute daily profit sharing rows from backend dailySummary
   const rows = useMemo(() => {
-    return daysList.map((day) => {
-      const core = computePnlCore(day, day);
-      const totalProfit = core.netProfit;
-      const dayExpenses =
-        Object.values(core.categoryExpenses || {}).reduce((a, b) => a + b, 0) +
-        (core.otherExpenses || 0);
-      const shares = partners.map((p) => ({
-        partnerId: p.id,
-        amount: Math.round(totalProfit * (p.percent / 100) * 100) / 100,
+    const daily = report?.dailySummary || [];
+    if (daily.length > 0) {
+      return daily.map((d) => ({
+        date: d.date,
+        sales: d.sales,
+        cogs: d.cogs,
+        grossProfit: d.grossProfit,
+        expenses: d.expenses,
+        vehicleExp: d.vehicleExp,
+        totalProfit: d.totalProfit,
+        shares: partners.map((p) => ({
+          partnerId: p.id,
+          amount: Math.round(d.totalProfit * (p.percent / 100) * 100) / 100,
+        })),
       }));
-
-      return {
-        date: day,
-        sales: core.sales,
-        cogs: core.cogs,
-        grossProfit: core.grossProfit,
-        expenses: dayExpenses,
-        vehicleExp: core.vehicleExp,
-        totalProfit,
-        shares,
-      };
-    });
-  }, [daysList, partners]);
+    }
+    return daysList.map((day) => ({
+      date: day,
+      sales: 0,
+      cogs: 0,
+      grossProfit: 0,
+      expenses: 0,
+      vehicleExp: 0,
+      totalProfit: 0,
+      shares: partners.map((p) => ({ partnerId: p.id, amount: 0 })),
+    }));
+  }, [report, daysList, partners]);
 
   // Totals
   const totals = useMemo(() => {

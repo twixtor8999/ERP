@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Calendar } from 'lucide-react';
 import { WholesalePnlSummaryView } from '../components/WholesalePnlSummaryView';
@@ -7,14 +7,10 @@ import { WholesaleCrmWiseProfitView } from '../components/WholesaleCrmWiseProfit
 import { WholesaleVehicleWiseProfitView } from '../components/WholesaleVehicleWiseProfitView';
 import { WholesaleProfitSharingView } from '../components/WholesaleProfitSharingView';
 import { WholesaleItemWiseProfitView } from '../components/WholesaleItemWiseProfitView';
-import { PnlTab } from '../types';
+import { PnlReportResponse, PnlTab } from '../types';
 import { getIstDateString } from '@/lib/utilities/istTime';
-import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
-import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
-import { loadTripsFromApi, loadVehiclesFromApi } from '@/features/vehicles/data/mockVehicles';
-import { fetchLiveSkuProducts } from '@/features/products/data/mockProducts';
-import { loadPurchasesFromApi, saveStoredPurchases } from '@/features/purchases/data/mockPurchases';
 import { useRealtimeStream } from '@/lib/realtime/useRealtimeStream';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 
 export function PnlPage() {
@@ -31,38 +27,32 @@ export function PnlPage() {
   const [fromDate, setFromDate] = useState(todayIst);
   const [toDate, setToDate] = useState(todayIst);
   const [selectedPeriod, setSelectedPeriod] = useState<string>('today');
-  const [pnlSyncTick, setPnlSyncTick] = useState(0);
+  const [pnlReport, setPnlReport] = useState<PnlReportResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
 
-  const refreshLivePnlData = () => {
-    let active = true;
-    Promise.allSettled([
-      syncBackendCrmOrders(),
-      loadExpensesFromApi().then((list) => {
-        if (active && list.length > 0) saveStoredExpenses(list);
-      }),
-      loadTripsFromApi(),
-      loadVehiclesFromApi(),
-      fetchLiveSkuProducts(),
-      loadPurchasesFromApi().then((list) => {
-        if (active && list.length > 0) saveStoredPurchases(list);
-      }),
-    ]).then(() => {
-      if (active) setPnlSyncTick((t) => t + 1);
-    });
-    return () => {
-      active = false;
-    };
-  };
+  const fetchPnlReport = useCallback(async (dFrom: string, dTo: string) => {
+    setIsLoading(true);
+    try {
+      const res = await apiClient.get<PnlReportResponse>('/api/v1/admin/pnl/report', {
+        params: { date_from: dFrom, date_to: dTo },
+      });
+      if (res.data) setPnlReport(res.data);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to load P&L report from server');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    return refreshLivePnlData();
-  }, []);
+    fetchPnlReport(fromDate, toDate);
+  }, [fromDate, toDate, fetchPnlReport]);
 
   useRealtimeStream({
     onEvent: (ev) => {
       const t = (ev.type || ev.event_type || '').toUpperCase();
       if (t.includes('ORDER') || t.includes('INVENTORY') || t.includes('PURCHASE') || t.includes('EXPENSE')) {
-        refreshLivePnlData();
+        fetchPnlReport(fromDate, toDate);
       }
     },
   });
@@ -127,6 +117,7 @@ export function PnlPage() {
   };
 
   const handleSubmit = () => {
+    fetchPnlReport(fromDate, toDate);
     toast.success(`Updated P&L statement from ${fromDate} to ${toDate}`);
   };
 
@@ -160,11 +151,15 @@ export function PnlPage() {
       </div>
 
       {/* SUB-TAB VIEWS */}
+      {isLoading && (
+        <div className="text-xs font-medium text-slate-500 px-1">Loading live P&L data…</div>
+      )}
       {activeTab === 'pl' && (
         <WholesalePnlSummaryView
           key={`pl-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
+          report={pnlReport}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}
@@ -176,6 +171,7 @@ export function PnlPage() {
           key={`plo-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
+          report={pnlReport}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}
@@ -187,6 +183,7 @@ export function PnlPage() {
           key={`plc-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
+          report={pnlReport}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}
@@ -198,6 +195,7 @@ export function PnlPage() {
           key={`plv-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
+          report={pnlReport}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}
@@ -209,6 +207,7 @@ export function PnlPage() {
           key={`pls-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
+          report={pnlReport}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}
@@ -219,7 +218,7 @@ export function PnlPage() {
         <WholesaleItemWiseProfitView
           fromDate={fromDate}
           toDate={toDate}
-          syncTick={pnlSyncTick}
+          report={pnlReport}
           onFromChange={setFromDate}
           onToChange={setToDate}
           onSubmit={handleSubmit}

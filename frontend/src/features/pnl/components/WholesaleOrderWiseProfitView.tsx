@@ -1,8 +1,7 @@
 import { useState, useMemo } from 'react';
 import { ArrowLeft, Download, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { computeOrderWiseProfit, computePnlCore } from '../data/pnlEngine';
-import { OrderProfitRow, PnlOrder } from '../types';
+import { OrderProfitRow, PnlOrder, PnlReportResponse } from '../types';
 import { WholesaleOrderProfitDetailView } from './WholesaleOrderProfitDetailView';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
@@ -12,6 +11,7 @@ import { PNL_ACTION_CODES } from '@/features/roles/constants';
 interface WholesaleOrderWiseProfitViewProps {
   fromDate: string;
   toDate: string;
+  report?: PnlReportResponse | null;
   onFromChange: (val: string) => void;
   onToChange: (val: string) => void;
   onSubmit: () => void;
@@ -20,6 +20,7 @@ interface WholesaleOrderWiseProfitViewProps {
 export function WholesaleOrderWiseProfitView({
   fromDate,
   toDate,
+  report,
   onFromChange,
   onToChange,
   onSubmit,
@@ -35,14 +36,37 @@ export function WholesaleOrderWiseProfitView({
 
   // Compute Core for KPIs
   const core = useMemo(
-    () => computePnlCore(fromDate, toDate),
-    [fromDate, toDate]
+    () =>
+      report?.core || {
+        orders: [],
+        sales: 0,
+        cogs: 0,
+        grossProfit: 0,
+        vehicleExp: 0,
+        vehicleTripsCount: 0,
+        waitingVehicleExp: 0,
+        categoryExpenses: {},
+        otherExpenses: 0,
+        netProfit: 0,
+        pendingOrdersCount: 0,
+        pendingSales: 0,
+        shareMap: {},
+      },
+    [report]
   );
 
   // Compute Order rows
   const orderData = useMemo(
-    () => computeOrderWiseProfit(fromDate, toDate),
-    [fromDate, toDate]
+    () =>
+      report?.orderWise || {
+        rows: [],
+        totalSales: 0,
+        totalCost: 0,
+        totalGrossProfit: 0,
+        totalVehicleExp: 0,
+        totalNetProfit: 0,
+      },
+    [report]
   );
 
   const formatMoney = (val: number) =>

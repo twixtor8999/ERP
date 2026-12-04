@@ -147,3 +147,35 @@ export interface VehicleProfitRow {
   netProfit: number;
   margin: string;
 }
+
+export interface PnlDailySummaryRow {
+  date: string;
+  sales: number;
+  cogs: number;
+  grossProfit: number;
+  expenses: number;
+  vehicleExp: number;
+  totalProfit: number;
+}
+
+export interface PnlReportResponse {
+  core: PnlCoreResult;
+  skuBatches: {
+    rows: PnlSkuBatchRow[];
+    totalSales: number;
+    totalCost: number;
+    totalProfit: number;
+    grandTotal: PnlSkuBatchRow | null;
+  };
+  orderWise: {
+    rows: OrderProfitRow[];
+    totalSales: number;
+    totalCost: number;
+    totalGrossProfit: number;
+    totalVehicleExp: number;
+    totalNetProfit: number;
+  };
+  crmWise: CrmProfitRow[];
+  vehicleWise: VehicleProfitRow[];
+  dailySummary: PnlDailySummaryRow[];
+}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Download, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { computePnlSkuBatches } from '../data/pnlEngine';
+import { PnlReportResponse } from '../types';
 import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
@@ -11,7 +11,7 @@ import { PNL_ACTION_CODES } from '@/features/roles/constants';
 interface WholesaleItemWiseProfitViewProps {
   fromDate: string;
   toDate: string;
-  syncTick?: number;
+  report?: PnlReportResponse | null;
   onFromChange: (val: string) => void;
   onToChange: (val: string) => void;
   onSubmit: () => void;
@@ -20,7 +20,7 @@ interface WholesaleItemWiseProfitViewProps {
 export function WholesaleItemWiseProfitView({
   fromDate,
   toDate,
-  syncTick = 0,
+  report,
   onFromChange,
   onToChange,
   onSubmit,
@@ -31,8 +31,15 @@ export function WholesaleItemWiseProfitView({
   const [searchQuery, setSearchQuery] = useState('');
 
   const itemData = useMemo(
-    () => computePnlSkuBatches(fromDate, toDate),
-    [fromDate, toDate, syncTick]
+    () =>
+      report?.skuBatches || {
+        rows: [],
+        totalSales: 0,
+        totalCost: 0,
+        totalProfit: 0,
+        grandTotal: null,
+      },
+    [report]
   );
 
   const formatMoney = (val: number) =>

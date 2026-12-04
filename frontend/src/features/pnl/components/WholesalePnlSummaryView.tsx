@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { ArrowLeft, Download, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { computePnlCore, computePnlSkuBatches } from '../data/pnlEngine';
+import { PnlReportResponse } from '../types';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
 import { hasActionPermission } from '@/lib/permissions/screenAccess';
@@ -10,6 +10,7 @@ import { PNL_ACTION_CODES } from '@/features/roles/constants';
 interface WholesalePnlSummaryViewProps {
   fromDate: string;
   toDate: string;
+  report?: PnlReportResponse | null;
   onFromChange: (val: string) => void;
   onToChange: (val: string) => void;
   onSubmit: () => void;
@@ -18,6 +19,7 @@ interface WholesalePnlSummaryViewProps {
 export function WholesalePnlSummaryView({
   fromDate,
   toDate,
+  report,
   onFromChange,
   onToChange,
   onSubmit,
@@ -30,14 +32,36 @@ export function WholesalePnlSummaryView({
 
   // Core P&L summary
   const core = useMemo(
-    () => computePnlCore(fromDate, toDate),
-    [fromDate, toDate]
+    () =>
+      report?.core || {
+        orders: [],
+        sales: 0,
+        cogs: 0,
+        grossProfit: 0,
+        vehicleExp: 0,
+        vehicleTripsCount: 0,
+        waitingVehicleExp: 0,
+        categoryExpenses: {},
+        otherExpenses: 0,
+        netProfit: 0,
+        pendingOrdersCount: 0,
+        pendingSales: 0,
+        shareMap: {},
+      },
+    [report]
   );
 
   // SKU Batches
   const skuBatches = useMemo(
-    () => computePnlSkuBatches(fromDate, toDate),
-    [fromDate, toDate]
+    () =>
+      report?.skuBatches || {
+        rows: [],
+        totalSales: 0,
+        totalCost: 0,
+        totalProfit: 0,
+        grandTotal: null,
+      },
+    [report]
   );
 
   const formatMoney = (val: number) =>

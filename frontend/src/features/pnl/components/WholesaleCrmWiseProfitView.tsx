@@ -1,8 +1,7 @@
 import { useState, useMemo } from 'react';
 import { ArrowLeft, Download, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { computeCrmWiseProfit } from '../data/pnlEngine';
-import { CrmProfitRow, PnlOrder } from '../types';
+import { CrmProfitRow, PnlOrder, PnlReportResponse } from '../types';
 import { WholesaleCrmOrdersDetailView } from './WholesaleCrmOrdersDetailView';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/auth.store';
@@ -12,6 +11,7 @@ import { PNL_ACTION_CODES } from '@/features/roles/constants';
 interface WholesaleCrmWiseProfitViewProps {
   fromDate: string;
   toDate: string;
+  report?: PnlReportResponse | null;
   onFromChange: (val: string) => void;
   onToChange: (val: string) => void;
   onSubmit: () => void;
@@ -20,6 +20,7 @@ interface WholesaleCrmWiseProfitViewProps {
 export function WholesaleCrmWiseProfitView({
   fromDate,
   toDate,
+  report,
   onFromChange,
   onToChange,
   onSubmit,
@@ -33,10 +34,13 @@ export function WholesaleCrmWiseProfitView({
     orders: PnlOrder[];
   } | null>(null);
 
-  const crmData = useMemo(
-    () => computeCrmWiseProfit(fromDate, toDate),
-    [fromDate, toDate]
-  );
+  const crmData = useMemo(() => {
+    const rows = report?.crmWise || [];
+    const totalSales = Math.round(rows.reduce((s, r) => s + r.sales, 0) * 100) / 100;
+    const totalCost = Math.round(rows.reduce((s, r) => s + r.cost, 0) * 100) / 100;
+    const totalProfit = Math.round((totalSales - totalCost) * 100) / 100;
+    return { rows, totalSales, totalCost, totalProfit };
+  }, [report]);
 
   const formatMoney = (val: number) =>
     val.toLocaleString('en-IN', {
