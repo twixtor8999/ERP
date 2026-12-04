@@ -140,6 +140,7 @@ export function WholesalePurchaseListView() {
       setPurchases(updated);
       saveStoredPurchases(updated);
       if (selectedPurchase?.id === id) setSelectedPurchase(null);
+      window.dispatchEvent(new Event("inventory_updated"));
       toast.success(`Purchase ${inv} deleted`);
     }
   };

@@ -4319,13 +4319,108 @@ def delete_admin_purchase(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    org_id = current_user.organization_id
     po = db.scalar(
-        select(PurchaseOrder).where(PurchaseOrder.id == purchase_id, PurchaseOrder.organization_id == current_user.organization_id)
+        select(PurchaseOrder)
+        .options(joinedload(PurchaseOrder.items))
+        .where(PurchaseOrder.id == purchase_id, PurchaseOrder.organization_id == org_id)
     )
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
+
+    po_number = po.po_number
+    item_count = len(po.items or [])
+    po_amount = float(po.total_amount or 0)
+    touched_variant_ids: list[str] = []
+    touched_branch_id: str | None = po.branch_id
+
+    # Reverse stock movements & StockBalance created when this purchase was received
+    purchase_mvs = db.scalars(
+        select(StockMovement).where(
+            StockMovement.organization_id == org_id,
+            StockMovement.movement_type.in_(["PURCHASE", "IN"]),
+            StockMovement.reference_type == "PURCHASE_INVOICE",
+            StockMovement.reference_id == po_number,
+        )
+    ).all()
+
+    if purchase_mvs:
+        for mv in purchase_mvs:
+            qty = abs(Decimal(str(mv.quantity or 0)))
+            if qty > Decimal("0"):
+                sb = db.scalar(
+                    select(StockBalance)
+                    .where(
+                        StockBalance.organization_id == org_id,
+                        StockBalance.product_variant_id == mv.product_variant_id,
+                    )
+                    .with_for_update()
+                    .limit(1)
+                )
+                if sb:
+                    sb.quantity_on_hand = max(Decimal("0.0000"), Decimal(str(sb.quantity_on_hand or 0)) - qty)
+                    sb.quantity_available = max(
+                        Decimal("0.0000"),
+                        sb.quantity_on_hand - Decimal(str(sb.quantity_reserved or 0)),
+                    )
+                    sb.total_value = sb.quantity_on_hand * Decimal(str(sb.average_unit_cost or 0))
+                    if sb.branch_id:
+                        touched_branch_id = sb.branch_id
+                touched_variant_ids.append(mv.product_variant_id)
+            db.delete(mv)
+    elif (po.status or "").upper() == "APPROVED":
+        for item in po.items or []:
+            qty = abs(Decimal(str(item.quantity or 0)))
+            if qty <= Decimal("0"):
+                continue
+            sb = db.scalar(
+                select(StockBalance)
+                .where(
+                    StockBalance.organization_id == org_id,
+                    StockBalance.product_variant_id == item.product_variant_id,
+                )
+                .with_for_update()
+                .limit(1)
+            )
+            if sb:
+                sb.quantity_on_hand = max(Decimal("0.0000"), Decimal(str(sb.quantity_on_hand or 0)) - qty)
+                sb.quantity_available = max(
+                    Decimal("0.0000"),
+                    sb.quantity_on_hand - Decimal(str(sb.quantity_reserved or 0)),
+                )
+                sb.total_value = sb.quantity_on_hand * Decimal(str(sb.average_unit_cost or 0))
+                if sb.branch_id:
+                    touched_branch_id = sb.branch_id
+            touched_variant_ids.append(item.product_variant_id)
+
+    _log_deleted_record(
+        db=db,
+        org_id=org_id,
+        original_id=po.id,
+        entity_type="order",
+        title=f"Purchase {po_number}",
+        identifier=po_number,
+        details=f"Deleted purchase order ({item_count} item(s))",
+        amount=po_amount,
+        deleted_by=current_user.email or current_user.phone or "Admin",
+        reason="Deleted from Purchase List",
+    )
+
     db.delete(po)
     db.commit()
+
+    if touched_variant_ids:
+        broadcast_inventory_updates_sync(
+            db=db,
+            org_id=org_id,
+            branch_id=touched_branch_id,
+            event_type="INVENTORY_UPDATED",
+            variant_ids=touched_variant_ids,
+            summary=f"Deleted purchase {po_number}",
+            actor_id=current_user.user_id,
+            extra_data={"invoice_no": po_number, "deleted": True},
+        )
+
     return {"id": purchase_id, "message": "Purchase order deleted"}
 
 
