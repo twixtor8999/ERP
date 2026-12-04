@@ -4,6 +4,14 @@ import { WholesaleGstReturnsView } from '../components/WholesaleGstReturnsView';
 import { WholesaleRegisterView } from '../components/WholesaleRegisterView';
 import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
+import { fetchLiveSkuProducts } from '@/features/products/data/mockProducts';
+import { loadCustomersFromApi, saveStoredCustomers } from '@/features/customers/data/mockCustomers';
+import {
+  loadPurchasesFromApi,
+  loadVendorsFromApi,
+  saveStoredPurchases,
+  saveStoredVendors,
+} from '@/features/purchases/data/mockPurchases';
 
 type CaTabKey =
   | 'gstr'
@@ -36,6 +44,16 @@ export function CaReportsPage() {
       loadExpensesFromApi().then((list) => {
         if (active && list.length > 0) saveStoredExpenses(list);
       }),
+      fetchLiveSkuProducts(),
+      loadCustomersFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredCustomers(list);
+      }),
+      loadPurchasesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredPurchases(list);
+      }),
+      loadVendorsFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredVendors(list);
+      }),
     ]).then(() => {
       if (active) setCaSyncTick((t) => t + 1);
     });
@@ -43,7 +61,6 @@ export function CaReportsPage() {
       active = false;
     };
   }, []);
-  void caSyncTick;
 
   useEffect(() => {
     if (tabParam) {
@@ -70,12 +87,14 @@ export function CaReportsPage() {
       {/* Render selected view directly driven by sidebar sub-tabs */}
       {isGstReturnTab ? (
         <WholesaleGstReturnsView
+          key={`gstr-${caSyncTick}`}
           initialReturnTab={getGstrInitialType()}
           onNavigateToReport={(repId) => handleTabChange(repId as CaTabKey)}
           onBack={() => navigate('/dashboard')}
         />
       ) : (
         <WholesaleRegisterView
+          key={`reg-${caSyncTick}`}
           reportId={activeTab}
           onBack={() => navigate('/dashboard')}
         />

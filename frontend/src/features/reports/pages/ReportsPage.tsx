@@ -11,6 +11,14 @@ import { WholesaleAiCrossCheckView } from '../components/WholesaleAiCrossCheckVi
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
+import { fetchLiveSkuProducts } from '@/features/products/data/mockProducts';
+import { loadCustomersFromApi, saveStoredCustomers } from '@/features/customers/data/mockCustomers';
+import {
+  loadPurchasesFromApi,
+  loadVendorsFromApi,
+  saveStoredPurchases,
+  saveStoredVendors,
+} from '@/features/purchases/data/mockPurchases';
 import { fetchSalesSummaryReport } from '@/lib/api/apiService';
 import { toast } from 'sonner';
 
@@ -43,6 +51,16 @@ export function ReportsPage() {
       loadExpensesFromApi().then((list) => {
         if (active && list.length > 0) saveStoredExpenses(list);
       }),
+      fetchLiveSkuProducts(),
+      loadCustomersFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredCustomers(list);
+      }),
+      loadPurchasesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredPurchases(list);
+      }),
+      loadVendorsFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredVendors(list);
+      }),
       fetchSalesSummaryReport(todayIst, todayIst),
     ]).then(() => {
       if (active) setReportsSyncTick((t) => t + 1);
@@ -51,7 +69,6 @@ export function ReportsPage() {
       active = false;
     };
   }, []);
-  void reportsSyncTick;
 
   useEffect(() => {
     if (typeParam && ['gst', 'ai', 'audit', 'cross-check', 'ca', 'pnl'].includes(typeParam)) {
@@ -63,17 +80,17 @@ export function ReportsPage() {
     <div className="space-y-4">
       {/* 1) GST REPORT SUBTAB */}
       {activeTab === 'gst' && (
-        <WholesaleGstReportView onBack={() => navigate('/dashboard')} />
+        <WholesaleGstReportView key={`gst-${reportsSyncTick}`} onBack={() => navigate('/dashboard')} />
       )}
 
       {/* 2) AI ASSISTANT SUBTAB */}
       {activeTab === 'ai' && (
-        <WholesaleAiAssistantView onBack={() => navigate('/dashboard')} />
+        <WholesaleAiAssistantView key={`ai-${reportsSyncTick}`} onBack={() => navigate('/dashboard')} />
       )}
 
       {/* 3) AI CROSS CHECK SUBTAB */}
       {activeTab === 'audit' && (
-        <WholesaleAiCrossCheckView onBack={() => navigate('/dashboard')} />
+        <WholesaleAiCrossCheckView key={`audit-${reportsSyncTick}`} onBack={() => navigate('/dashboard')} />
       )}
 
       {/* CA REPORTS SUBTAB */}
