@@ -91,7 +91,11 @@ export const WholesaleAttendanceListView: React.FC<Props> = ({
       })
       .catch(() => {});
 
-    fetchAttendance(`${selectedMonth}-01`, `${selectedMonth}-31`)
+    const [yrStr, moStr] = selectedMonth.split('-');
+    const lastDay = new Date(Number(yrStr) || 2026, Number(moStr) || 1, 0).getDate();
+    const monthEnd = `${selectedMonth}-${String(lastDay).padStart(2, '0')}`;
+
+    fetchAttendance(`${selectedMonth}-01`, monthEnd)
       .then((rows) => {
         if (!active || !Array.isArray(rows) || rows.length === 0) return;
         const mapped: AttendanceRecord[] = rows.map((r, idx) => ({

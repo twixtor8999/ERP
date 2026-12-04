@@ -15,6 +15,7 @@ import {
 } from '../data/mockEmployees';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
+import { fetchEmployees } from '@/lib/api/apiService';
 import { useAuthStore } from '@/stores/auth.store';
 import { hasActionPermission } from '@/lib/permissions/screenAccess';
 import { EMPLOYEE_ACTION_CODES } from '@/features/roles/constants';
@@ -29,12 +30,32 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
   const currentUser = useAuthStore((s) => s.user);
   const canSaveOfferLetter = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.SAVE_OFFER_LETTER);
   const canDeleteOfferLetter = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.DELETE_OFFER_LETTER);
-  const [employees] = useState<Employee[]>(() => getStoredEmployees());
+  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [letters, setLetters] = useState<OfferLetterRecord[]>(() => getStoredOffers());
   const [searchTerm, setSearchTerm] = useState('');
 
   useEffect(() => {
     let cancelled = false;
+    fetchEmployees()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list) && list.length > 0) {
+          const mapped: Employee[] = list.map((e) => ({
+            id: e.id as unknown as number,
+            name: e.full_name,
+            phone: e.phone || '',
+            role: e.role || 'Staff',
+            sal: Number((e as any).salary ?? (e as any).base_salary) || 0,
+            join: e.joining_date || new Date().toISOString().slice(0, 10),
+            st: e.status === 'inactive' ? 'inactive' : 'active',
+            acno: '',
+            ifsc: '',
+            bank: '',
+            branch: '',
+          })) as unknown as Employee[];
+          setEmployees(mapped);
+        }
+      })
+      .catch(() => {});
     apiClient
       .get('/api/v1/admin/offer-letters')
       .then((res) => {

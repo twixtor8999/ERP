@@ -21,6 +21,7 @@ import {
 } from '../data/mockEmployees';
 import { toast } from 'sonner';
 import { apiClient } from '@/lib/api/client';
+import { fetchEmployees, fetchAttendance, fetchSalarySlips } from '@/lib/api/apiService';
 
 interface Props {
   onBack?: () => void;
@@ -41,13 +42,13 @@ function getMinutesDiff(inTime?: string, outTime?: string): number {
 }
 
 export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalarySlip }) => {
-  const [employees] = useState<Employee[]>(() => getStoredEmployees());
+  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [selectedEmpId, setSelectedEmpId] = useState<number>(() => {
     const list = getStoredEmployees();
     return list.length > 0 ? (list[0]?.id ?? 0) : 0;
   });
   const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStoredAttendance());
-  const [salaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
+  const [salaries, setSalaries] = useState<SalaryRecord[]>(() => getStoredSalaries());
   const getLocalTodayIso = () => {
     const d = new Date();
     return `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${d.getDate().toString().padStart(2, '0')}`;
@@ -55,6 +56,71 @@ export const WholesaleAttendanceView: React.FC<Props> = ({ onBack, onOpenSalaryS
 
   const [todayStr, setTodayStr] = useState<string>(getLocalTodayIso);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getLocalTodayIso().slice(0, 7));
+
+  useEffect(() => {
+    let active = true;
+    const [yrStr, moStr] = selectedMonth.split('-');
+    const lastDay = new Date(Number(yrStr) || 2026, Number(moStr) || 1, 0).getDate();
+    const monthEnd = `${selectedMonth}-${String(lastDay).padStart(2, '0')}`;
+
+    fetchEmployees()
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const mapped: Employee[] = list.map((e) => ({
+          id: e.id as unknown as number,
+          name: e.full_name,
+          phone: e.phone || '',
+          role: e.role || 'Staff',
+          sal: Number((e as any).salary ?? (e as any).base_salary) || 0,
+          join: e.joining_date || todayStr,
+          st: e.status === 'inactive' ? 'inactive' : 'active',
+          acno: '',
+          ifsc: '',
+          bank: '',
+          branch: '',
+        })) as unknown as Employee[];
+        setEmployees(mapped);
+        setSelectedEmpId((prev) => prev || mapped[0]?.id || 0);
+      })
+      .catch(() => {});
+
+    fetchAttendance(`${selectedMonth}-01`, monthEnd)
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        const mapped: AttendanceRecord[] = rows.map((r, idx) => ({
+          id: (r.id as unknown as number) || idx + 1,
+          emp: r.employee_id as unknown as number,
+          date: r.date,
+          inTime: r.check_in,
+          outTime: r.check_out,
+          ov: r.status === 'HALF_DAY' ? 'HD' : r.status === 'ABSENT' ? 'A' : r.status === 'PRESENT' ? 'P' : undefined,
+        })) as unknown as AttendanceRecord[];
+        setAttendance(mapped);
+      })
+      .catch(() => {});
+
+    fetchSalarySlips(selectedMonth)
+      .then((slips) => {
+        if (!active || !Array.isArray(slips) || slips.length === 0) return;
+        const mapped: SalaryRecord[] = slips.map((s, idx) => ({
+          id: (s.id as unknown as number) || idx + 1,
+          emp: s.employee_id as unknown as number,
+          mon: s.month || selectedMonth,
+          st: s.status === 'paid' || s.status === 'approved' ? 'approved' : 'pending',
+          amt: Number(s.net_salary) || 0,
+          pm: 'Bank Transfer',
+          acct: '',
+          by: 'Admin',
+          date: todayStr,
+        })) as unknown as SalaryRecord[];
+        setSalaries(mapped);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [selectedMonth, todayStr]);
 
   // Auto-rollover at 12:00 AM midnight & sync admin overrides
   useEffect(() => {
