@@ -384,6 +384,18 @@ export function computePnlSkuBatches(
   const catalogById = new Map(getStoredSkus().map((s) => [String(s.id), s]));
 
   for (const o of deliveredOrders) {
+    let keepRatio = 1;
+    if (o.returnAmount && o.returnAmount > 0) {
+      const grossWithGst = (o.items || []).reduce(
+        (sum, it) => sum + +(it.q || 0) * +(it.p || 0),
+        0
+      );
+      if (grossWithGst > 0) {
+        keepRatio = Math.max(0, 1 - Math.min(1, o.returnAmount / grossWithGst));
+      }
+    }
+    if (keepRatio <= 0) continue;
+
     for (const item of o.items || []) {
       const cat = catalogById.get(String(item.s));
       const fallbackName = item.name || cat?.name || `Item ${item.s}`;
@@ -394,7 +406,7 @@ export function computePnlSkuBatches(
         cost: Number(item.c ?? cat?.cost ?? 0),
       };
 
-      const q = +(item.q || 0);
+      const q = +(item.q || 0) * keepRatio;
       if (!(q > 0)) continue;
 
       const gstFactor = 1 + +(sku.gst || 0) / 100;
