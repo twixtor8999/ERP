@@ -39,7 +39,8 @@ export function WholesaleCrmWiseProfitView({
     const totalSales = Math.round(rows.reduce((s, r) => s + r.sales, 0) * 100) / 100;
     const totalCost = Math.round(rows.reduce((s, r) => s + r.cost, 0) * 100) / 100;
     const totalProfit = Math.round((totalSales - totalCost) * 100) / 100;
-    return { rows, totalSales, totalCost, totalProfit };
+    const overallMargin = totalSales > 0 ? `${((totalProfit / totalSales) * 100).toFixed(1)}%` : '0.0%';
+    return { rows, totalSales, totalCost, totalProfit, totalCrmsCount: rows.length, overallMargin };
   }, [report]);
 
   const formatMoney = (val: number) =>

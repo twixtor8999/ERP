@@ -37,14 +37,20 @@ export const WholesaleVehicleWiseProfitView: React.FC<Props> = ({
     const totalTripCost = Math.round(rows.reduce((s, r) => s + r.tripCost, 0) * 100) / 100;
     const totalVehExp = Math.round(rows.reduce((s, r) => s + r.vehicleExpenses, 0) * 100) / 100;
     const totalNetProfit = Math.round(rows.reduce((s, r) => s + r.netProfit, 0) * 100) / 100;
+    const totalTrips = rows.reduce((s, r) => s + r.tripsCount, 0);
+    const overallMargin = totalSales > 0 ? `${((totalNetProfit / totalSales) * 100).toFixed(1)}%` : '0.0%';
     return {
       rows,
       totalSales,
       totalCost,
       totalOrderProfit,
+      totalGrossProfit: totalOrderProfit,
       totalTripCost,
       totalVehExp,
       totalNetProfit,
+      totalVehicles: rows.length,
+      totalTrips,
+      overallMargin,
     };
   }, [report]);
 

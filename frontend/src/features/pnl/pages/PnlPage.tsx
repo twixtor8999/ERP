@@ -156,7 +156,6 @@ export function PnlPage() {
       )}
       {activeTab === 'pl' && (
         <WholesalePnlSummaryView
-          key={`pl-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           report={pnlReport}
@@ -168,7 +167,6 @@ export function PnlPage() {
 
       {activeTab === 'plo' && (
         <WholesaleOrderWiseProfitView
-          key={`plo-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           report={pnlReport}
@@ -180,7 +178,6 @@ export function PnlPage() {
 
       {activeTab === 'plc' && (
         <WholesaleCrmWiseProfitView
-          key={`plc-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           report={pnlReport}
@@ -192,7 +189,6 @@ export function PnlPage() {
 
       {activeTab === 'plv' && (
         <WholesaleVehicleWiseProfitView
-          key={`plv-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           report={pnlReport}
@@ -204,7 +200,6 @@ export function PnlPage() {
 
       {activeTab === 'pls' && (
         <WholesaleProfitSharingView
-          key={`pls-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           report={pnlReport}

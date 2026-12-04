@@ -52,17 +52,18 @@ export function WholesalePnlSummaryView({
   );
 
   // SKU Batches
-  const skuBatches = useMemo(
-    () =>
-      report?.skuBatches || {
-        rows: [],
-        totalSales: 0,
-        totalCost: 0,
-        totalProfit: 0,
-        grandTotal: null,
-      },
-    [report]
-  );
+  const skuBatches = useMemo(() => {
+    const base = report?.skuBatches || {
+      rows: [],
+      totalSales: 0,
+      totalCost: 0,
+      totalProfit: 0,
+      grandTotal: null,
+    };
+    const skusSold = new Set(base.rows.map((r) => r.skuName)).size;
+    const multiBatchSkus = base.rows.filter((r) => r.isTotal).length;
+    return { ...base, skusSold, multiBatchSkus };
+  }, [report]);
 
   const formatMoney = (val: number) =>
     val.toLocaleString('en-IN', {

@@ -56,18 +56,23 @@ export function WholesaleOrderWiseProfitView({
   );
 
   // Compute Order rows
-  const orderData = useMemo(
-    () =>
-      report?.orderWise || {
-        rows: [],
-        totalSales: 0,
-        totalCost: 0,
-        totalGrossProfit: 0,
-        totalVehicleExp: 0,
-        totalNetProfit: 0,
-      },
-    [report]
-  );
+  const orderData = useMemo(() => {
+    const base = report?.orderWise || {
+      rows: [],
+      totalSales: 0,
+      totalCost: 0,
+      totalGrossProfit: 0,
+      totalVehicleExp: 0,
+      totalNetProfit: 0,
+    };
+    const overallMargin =
+      base.totalSales > 0 ? `${((base.totalGrossProfit / base.totalSales) * 100).toFixed(1)}%` : '0.0%';
+    return {
+      ...base,
+      totalProfitAfterVehicle: base.totalNetProfit,
+      overallMargin,
+    };
+  }, [report]);
 
   const formatMoney = (val: number) =>
     val.toLocaleString('en-IN', {
