@@ -9536,6 +9536,16 @@ def get_realtime_inventory(
     today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     today_iso = today_ist.isoformat()
 
+    rt_cache_key = (
+        "rt",
+        org_id,
+        eff_branch_id or ("_".join(sorted(allowed_branches)) if allowed_branches else "all"),
+        today_iso,
+    )
+    cached_rt = get_cached_stock_movements(rt_cache_key)
+    if cached_rt is not None:
+        return cached_rt
+
     variant_rows = db.execute(
         select(ProductVariant, Product)
         .join(Product, ProductVariant.product_id == Product.id)
@@ -9599,6 +9609,7 @@ def get_realtime_inventory(
             "available": round(avail_val, 2),
             "stockValue": round(closing * cost, 2),
         })
+    set_cached_stock_movements(rt_cache_key, rows)
     return rows
 
 

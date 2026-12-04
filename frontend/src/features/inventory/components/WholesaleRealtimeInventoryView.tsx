@@ -34,6 +34,8 @@ export function WholesaleRealtimeInventoryView() {
   const isMountedRef = useRef(true);
   const requestSeqRef = useRef(0);
   const lastWsPatchAtRef = useRef(0);
+  const skusCountRef = useRef(skus.length);
+  skusCountRef.current = skus.length;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -46,7 +48,7 @@ export function WholesaleRealtimeInventoryView() {
     const reqSeq = ++requestSeqRef.current;
     const startedAt = Date.now();
     setLoadError(null);
-    if (!getCachedRealtimeInventory() && skus.length === 0) {
+    if (!getCachedRealtimeInventory() && skusCountRef.current === 0) {
       setLoading(true);
     }
     try {
@@ -61,7 +63,7 @@ export function WholesaleRealtimeInventoryView() {
       setLastRefreshed(getIstTimeString());
     } catch (err: any) {
       if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
-      if (!getCachedRealtimeInventory() && skus.length === 0) {
+      if (!getCachedRealtimeInventory() && skusCountRef.current === 0) {
         setLoadError(err?.message || "Failed to load live inventory from Railway database");
       }
       toast.error("Failed to load live inventory from Railway database");
@@ -70,7 +72,7 @@ export function WholesaleRealtimeInventoryView() {
         setLoading(false);
       }
     }
-  }, [skus.length]);
+  }, []);
 
   useEffect(() => {
     const onRefresh = (ev?: Event) => {
