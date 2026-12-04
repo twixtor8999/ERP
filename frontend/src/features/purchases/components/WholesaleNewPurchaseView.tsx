@@ -568,7 +568,7 @@ export function WholesaleNewPurchaseView() {
       invoiceNo: invoiceNo.trim().toUpperCase(),
       totalItems: mappedLines.length,
       totalAmount: finalTotal,
-      status: "pending",
+      status: "approved",
       att: attachedFileName || undefined,
       lines: mappedLines,
       createdAt: todayIso,

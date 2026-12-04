@@ -4466,6 +4466,19 @@ def receive_purchase_stock(
 ) -> dict[str, Any]:
     """Increment StockBalance in DB when Admin approves a purchase invoice."""
     org_id = current_user.organization_id
+    inv_num_check = (payload.invoice_no or "").strip()
+    if inv_num_check:
+        already_received = db.scalar(
+            select(StockMovement.id).where(
+                StockMovement.organization_id == org_id,
+                StockMovement.movement_type.in_(["PURCHASE", "IN"]),
+                StockMovement.reference_type == "PURCHASE_INVOICE",
+                func.lower(func.trim(StockMovement.reference_id)) == inv_num_check.lower(),
+            )
+        )
+        if already_received:
+            return {"updated": 0, "already_received": True, "invoice_no": inv_num_check}
+
     warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
     updated_count = 0
     touched_variant_ids: list[str] = []
