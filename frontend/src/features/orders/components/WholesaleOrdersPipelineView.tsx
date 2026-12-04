@@ -223,7 +223,7 @@ function stripRoleSuffix(name?: string): string {
 export function WholesaleOrdersPipelineView() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const currentUser = useAuthStore((s) => s.user);
   const allowedOrdersTabs = getAllowedOrdersTabs(currentUser);
   const userPerms = currentUser?.permissions || [];
@@ -256,27 +256,33 @@ export function WholesaleOrdersPipelineView() {
   }, [allowedOrdersTabs, activeTab, navigate]);
 
   const [orders, setOrders] = useState<PipelineOrder[]>([]);
+  const [isLoadingOrders, setIsLoadingOrders] = useState<boolean>(true);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
   const [justMovedToInvoiceIds, setJustMovedToInvoiceIds] = useState<Set<string>>(new Set());
 
-  // Date filters defaulting to today (IST) and resetting to today on tab switch
+  // Date filters defaulting to URL params (preserved across browser refresh) or today (IST)
   const todayStr = getIstDateString();
-  const [fromDate, setFromDate] = useState(todayStr);
-  const [toDate, setToDate] = useState(todayStr);
-  const [appliedFromDate, setAppliedFromDate] = useState(todayStr);
-  const [appliedToDate, setAppliedToDate] = useState(todayStr);
+  const initialFrom = searchParams.get("from") || todayStr;
+  const initialTo = searchParams.get("to") || todayStr;
+  const [fromDate, setFromDate] = useState(initialFrom);
+  const [toDate, setToDate] = useState(initialTo);
+  const [appliedFromDate, setAppliedFromDate] = useState(initialFrom);
+  const [appliedToDate, setAppliedToDate] = useState(initialTo);
   const [pageSearch, setPageSearch] = useState("");
 
   useEffect(() => {
+    const urlFrom = searchParams.get("from");
+    const urlTo = searchParams.get("to");
     const today = getIstDateString();
-    setFromDate(today);
-    setToDate(today);
-    setAppliedFromDate(today);
-    setAppliedToDate(today);
+    const nextFrom = urlFrom || today;
+    const nextTo = urlTo || today;
+    setFromDate(nextFrom);
+    setToDate(nextTo);
+    setAppliedFromDate(nextFrom);
+    setAppliedToDate(nextTo);
   }, [activeTab]);
 
-  const isFetchingOrdersRef = useRef(false);
   const ordersReqSeqRef = useRef(0);
   const lastWsOrderEventAtRef = useRef(0);
   const isMountedOrdersRef = useRef(true);
@@ -290,10 +296,9 @@ export function WholesaleOrdersPipelineView() {
 
   // Sync real-time orders from backend API
   const fetchLiveOrders = useCallback(async (start?: string, end?: string) => {
-    if (isFetchingOrdersRef.current && !start && !end) return;
-    isFetchingOrdersRef.current = true;
     const reqSeq = ++ordersReqSeqRef.current;
     const startedAt = Date.now();
+    setIsLoadingOrders(true);
     try {
       const sDate = start || appliedFromDate;
       const eDate = end || appliedToDate;
@@ -303,7 +308,6 @@ export function WholesaleOrdersPipelineView() {
       const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);
       if (!isMountedOrdersRef.current || reqSeq !== ordersReqSeqRef.current) return;
       if (startedAt < lastWsOrderEventAtRef.current) {
-        isFetchingOrdersRef.current = false;
         void fetchLiveOrders(start, end);
         return;
       }
@@ -448,7 +452,9 @@ export function WholesaleOrdersPipelineView() {
       setDispatchError(detail);
       toast.error("Failed to load orders from server", { description: detail });
     } finally {
-      isFetchingOrdersRef.current = false;
+      if (isMountedOrdersRef.current && reqSeq === ordersReqSeqRef.current) {
+        setIsLoadingOrders(false);
+      }
     }
   }, [appliedFromDate, appliedToDate]);
 
@@ -2440,7 +2446,10 @@ export function WholesaleOrdersPipelineView() {
             onClick={() => {
               setAppliedFromDate(fromDate);
               setAppliedToDate(toDate);
-              fetchLiveOrders(fromDate, toDate);
+              const nextParams = new URLSearchParams(searchParams);
+              if (fromDate) nextParams.set("from", fromDate);
+              if (toDate) nextParams.set("to", toDate);
+              setSearchParams(nextParams, { replace: true });
               toast.info("Filter Applied", { description: `Loaded orders for ${fromDate} to ${toDate}` });
             }}
             className="bg-[#132038] hover:bg-[#1c2e4f] text-white px-3 py-1 rounded-md text-xs font-bold shadow-xs transition-colors cursor-pointer"
@@ -2512,7 +2521,8 @@ export function WholesaleOrdersPipelineView() {
       {/* Description on Orders Report */}
       {activeTab.includes("rep") && (
         <p className="text-xs text-slate-500 font-normal leading-relaxed">
-          Orders by where they are now, from 22-11-2026 to 22-11-2026 — each counted on the same date its page uses, so the same dates show the same orders on that page.
+          Orders by where they are now, from {appliedFromDate} to {appliedToDate} — each counted on the same date its page uses, so the same dates show the same orders on that page.
+          {isLoadingOrders && <span className="ml-2 text-blue-600 font-semibold">Loading orders...</span>}
         </p>
       )}
 
