@@ -4827,12 +4827,17 @@ class PurchaseLinePayload(BaseModel):
     qty: Decimal
     cost_price: Decimal = Decimal("0.00")
     selling_price: Decimal | None = None
+    rate_excl_gst: Decimal | None = None
+    tax_rate: Decimal = Decimal("0.0000")
+    tax_amount: Decimal | None = None
+    net_amount: Decimal | None = None
 
 
 class ReceivePurchasePayload(BaseModel):
     invoice_no: str
     vendor_name: str = "Vendor Partner"
     po_date: str | None = None
+    round_up: Decimal = Decimal("0.00")
     items: list[PurchaseLinePayload]
 
 
@@ -4981,22 +4986,10 @@ def receive_purchase_stock(
                         po_dt = date.fromisoformat(payload.po_date[:10])
                     except Exception:
                         pass
-                tot_amt = sum(Decimal(str(it.cost_price or 0)) * Decimal(str(it.qty or 0)) for it in payload.items)
-                new_po = PurchaseOrder(
-                    id=str(uuid.uuid4()),
-                    organization_id=org_id,
-                    branch_id=branch_id,
-                    supplier_id=supplier.id,
-                    po_number=inv_num,
-                    po_date=po_dt,
-                    status="APPROVED",
-                    subtotal=tot_amt,
-                    tax_amount=Decimal("0.00"),
-                    total_amount=tot_amt,
-                    notes=f"Received via Purchase Entry from {payload.vendor_name}",
-                )
-                db.add(new_po)
-                db.flush()
+                po_subtotal = Decimal("0.00")
+                po_tax = Decimal("0.00")
+                po_total = Decimal("0.00")
+                po_items_to_add: list[PurchaseOrderItem] = []
 
                 for it in payload.items:
                     v = None
@@ -5012,19 +5005,66 @@ def receive_purchase_stock(
                         if p:
                             v = db.scalar(select(ProductVariant).where(ProductVariant.product_id == p.id))
                     if v:
-                        line_tot = Decimal(str(it.qty or 0)) * Decimal(str(it.cost_price or 0))
-                        db.add(
+                        qty_d = Decimal(str(it.qty or 0))
+                        gst_pct = max(Decimal("0.0000"), Decimal(str(it.tax_rate or 0)))
+                        if it.rate_excl_gst is not None and it.rate_excl_gst > Decimal("0"):
+                            unit_excl = Decimal(str(it.rate_excl_gst))
+                        elif gst_pct > Decimal("0"):
+                            unit_excl = (Decimal(str(it.cost_price or 0)) / (Decimal("1") + gst_pct / Decimal("100"))).quantize(Decimal("0.01"))
+                        else:
+                            unit_excl = Decimal(str(it.cost_price or 0))
+
+                        line_taxable = (qty_d * unit_excl).quantize(Decimal("0.01"))
+                        line_tax = (
+                            Decimal(str(it.tax_amount)).quantize(Decimal("0.01"))
+                            if it.tax_amount is not None
+                            else (line_taxable * gst_pct / Decimal("100")).quantize(Decimal("0.01"))
+                        )
+                        line_tot = (
+                            Decimal(str(it.net_amount)).quantize(Decimal("0.01"))
+                            if it.net_amount is not None
+                            else (line_taxable + line_tax)
+                        )
+                        po_subtotal += line_taxable
+                        po_tax += line_tax
+                        po_total += line_tot
+                        po_items_to_add.append(
                             PurchaseOrderItem(
                                 id=str(uuid.uuid4()),
-                                purchase_order_id=new_po.id,
+                                purchase_order_id="",
                                 product_variant_id=v.id,
                                 quantity=it.qty,
-                                unit_price=it.cost_price,
-                                tax_rate=Decimal("0.0000"),
-                                tax_amount=Decimal("0.00"),
+                                unit_price=unit_excl,
+                                tax_rate=gst_pct,
+                                tax_amount=line_tax,
                                 total_amount=line_tot,
                             )
                         )
+
+                if po_total <= Decimal("0"):
+                    po_subtotal = sum(Decimal(str(it.cost_price or 0)) * Decimal(str(it.qty or 0)) for it in payload.items)
+                    po_total = po_subtotal
+                po_total = po_total + Decimal(str(payload.round_up or 0))
+
+                new_po = PurchaseOrder(
+                    id=str(uuid.uuid4()),
+                    organization_id=org_id,
+                    branch_id=branch_id,
+                    supplier_id=supplier.id,
+                    po_number=inv_num,
+                    po_date=po_dt,
+                    status="APPROVED",
+                    subtotal=po_subtotal,
+                    tax_amount=po_tax,
+                    total_amount=po_total,
+                    notes=f"Received via Purchase Entry from {payload.vendor_name}",
+                )
+                db.add(new_po)
+                db.flush()
+
+                for po_item in po_items_to_add:
+                    po_item.purchase_order_id = new_po.id
+                    db.add(po_item)
 
     db.commit()
     broadcast_inventory_updates_sync(

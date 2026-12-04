@@ -634,11 +634,16 @@ export function WholesaleNewPurchaseView() {
         invoice_no: newPurchase.invoiceNo,
         vendor_name: newPurchase.vendorName,
         po_date: newPurchase.date,
+        round_up: Number(roundUp) || 0,
         items: mappedLines.map((l) => ({
           sku_name: l.skuName,
           qty: Number(l.qty) || 0,
           cost_price: Number(l.grnPrice) || 0,
           selling_price: Number(l.sellPrice) > 0 ? Number(l.sellPrice) : undefined,
+          rate_excl_gst: Number(l.rateExclGst) || 0,
+          tax_rate: Number(l.gstPercent) || 0,
+          tax_amount: Number(((l.cgst || 0) + (l.sgst || 0) + (l.igst || 0)).toFixed(2)),
+          net_amount: Number(l.netAmount) || 0,
         })),
       });
     } catch (err: any) {
