@@ -10461,6 +10461,73 @@ def list_settlement_old_returns(
     ]
 
 
+@router.get("/settlements/old-returns/details", dependencies=[Depends(require_admin_user)])
+def list_settlement_old_return_details(
+    vehicle_no: str,
+    date_from: str,
+    date_to: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return individual orders making up Old Return for a vehicle and date range."""
+    try:
+        d_from = date.fromisoformat(date_from[:10])
+        d_to = date.fromisoformat(date_to[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to")
+
+    ist = ZoneInfo("Asia/Kolkata")
+    target_veh = vehicle_no.strip().upper()
+    rows = db.execute(
+        select(
+            SalesReturn.return_number,
+            SalesReturn.return_date,
+            SalesReturn.total_amount,
+            Order.order_number,
+            Order.order_date,
+            Order.dispatched_at,
+            Order.total_amount,
+            Order.delivery_notes,
+            Order.shipping_recipient_name,
+            Customer.display_name,
+            Customer.company_name,
+        )
+        .join(Order, SalesReturn.order_id == Order.id)
+        .outerjoin(Customer, Order.customer_id == Customer.id)
+        .where(
+            SalesReturn.organization_id == current_user.organization_id,
+            SalesReturn.return_date >= d_from,
+            SalesReturn.return_date <= d_to,
+        )
+        .order_by(SalesReturn.return_date.desc(), Order.order_number.asc())
+    ).all()
+
+    results: list[dict[str, Any]] = []
+    for ret_no, ret_date, ret_amt, ord_no, ord_date, dispatched_at, ord_tot, del_notes, ship_name, disp_name, comp_name in rows:
+        if not ret_date or not ret_amt:
+            continue
+        dispatch_date = (
+            (dispatched_at.astimezone(ist) if dispatched_at.tzinfo else dispatched_at.replace(tzinfo=UTC).astimezone(ist)).date()
+            if dispatched_at is not None
+            else ord_date
+        )
+        if dispatch_date == ret_date:
+            continue
+        veh = (_extract_delivery_note_tag(del_notes, "VEH") or "KA28AA6256").strip().upper()
+        if veh != target_veh:
+            continue
+        results.append({
+            "return_number": ret_no or "",
+            "order_number": (ord_no or "").replace("-B", ""),
+            "customer_name": (disp_name or comp_name or ship_name or "Retail Store").strip(),
+            "order_date": ord_date.isoformat() if ord_date else "",
+            "return_date": ret_date.isoformat(),
+            "invoice_amount": float(ord_tot or 0),
+            "return_amount": float(ret_amt or 0),
+        })
+    return results
+
+
 HSN_ORDER_REPORT_HEADERS = [
     "Sl No",
     "Dc Name",

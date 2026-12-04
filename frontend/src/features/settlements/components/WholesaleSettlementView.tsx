@@ -200,6 +200,113 @@ export function WholesaleSettlementView() {
   const [pipelineRevision, setPipelineRevision] = useState(0);
   const [backendDeliveredOrders, setBackendDeliveredOrders] = useState<any[]>([]);
   const [apiOldReturns, setApiOldReturns] = useState<Map<string, number>>(() => new Map());
+  const [returnDetailModal, setReturnDetailModal] = useState<{
+    kind: "full" | "partial" | "old";
+    vehicleNumber: string;
+    totalAmount: number;
+    loading: boolean;
+    rows: Array<{
+      orderNo: string;
+      customerName: string;
+      orderDate: string;
+      returnDate?: string;
+      invoiceAmt: number;
+      returnAmt: number;
+      refNo?: string;
+    }>;
+  } | null>(null);
+
+  const openReturnBreakdown = async (r: SettlementRow, kind: "full" | "partial" | "old") => {
+    const totalAmount =
+      kind === "full" ? r.fullReturn : kind === "partial" ? r.partialReturn : r.oldReturn;
+    if (totalAmount <= 0) return;
+
+    if (kind === "old") {
+      setReturnDetailModal({
+        kind,
+        vehicleNumber: r.vehicleNumber,
+        totalAmount,
+        loading: true,
+        rows: [],
+      });
+      try {
+        const res = await apiClient.get<
+          Array<{
+            return_number: string;
+            order_number: string;
+            customer_name: string;
+            order_date: string;
+            return_date: string;
+            invoice_amount: number;
+            return_amount: number;
+          }>
+        >("/api/v1/admin/settlements/old-returns/details", {
+          params: {
+            vehicle_no: r.vehicleNumber,
+            date_from: appliedFromDate,
+            date_to: appliedToDate,
+          },
+        });
+        const rows = (Array.isArray(res.data) ? res.data : []).map((d) => ({
+          orderNo: d.order_number || "—",
+          customerName: d.customer_name || "Retail Store",
+          orderDate: d.order_date || "—",
+          returnDate: d.return_date || "—",
+          invoiceAmt: Number(d.invoice_amount) || 0,
+          returnAmt: Number(d.return_amount) || 0,
+          refNo: d.return_number || "",
+        }));
+        setReturnDetailModal((prev) => (prev ? { ...prev, loading: false, rows } : null));
+      } catch {
+        toast.error("Could not load old return details");
+        setReturnDetailModal((prev) => (prev ? { ...prev, loading: false } : null));
+      }
+      return;
+    }
+
+    const targetVeh = (r.vehicleNumber || "Unassigned").trim().toUpperCase();
+    const matched: Array<{
+      orderNo: string;
+      customerName: string;
+      orderDate: string;
+      invoiceAmt: number;
+      returnAmt: number;
+    }> = [];
+
+    Object.entries(deliveredOrdersByGroup).forEach(([key, orders]) => {
+      const idx = key.indexOf("_");
+      const dateIso = idx > -1 ? key.slice(0, idx) : key;
+      const veh = (idx > -1 ? key.slice(idx + 1) : "Unassigned").trim().toUpperCase();
+      if (!isDateInRange(dateIso, appliedFromDate, appliedToDate) || veh !== targetVeh) return;
+
+      for (const o of orders) {
+        const total = Number(o.total) || 0;
+        const isFullRet = o.stage === "return" || String(o.status || "").toLowerCase() === "returned";
+        const explicitRet = Number(o.returnAmount) || 0;
+        const ret = isFullRet ? total : explicitRet;
+        const isFullMatch = isFullRet || (ret >= total && total > 0);
+        const isPartialMatch = !isFullMatch && ret > 0;
+        if ((kind === "full" && isFullMatch) || (kind === "partial" && isPartialMatch)) {
+          matched.push({
+            orderNo: String(o.orderNo || o.id || "—"),
+            customerName: String(o.customerName || o.shopName || "Retail Store"),
+            orderDate: normalizeDateToIso(o.deliveredAt || o.orderDate) || dateIso,
+            invoiceAmt: total,
+            returnAmt: isFullMatch ? total : ret,
+          });
+        }
+      }
+    });
+
+    matched.sort((a, b) => b.orderDate.localeCompare(a.orderDate) || a.orderNo.localeCompare(b.orderNo));
+    setReturnDetailModal({
+      kind,
+      vehicleNumber: r.vehicleNumber,
+      totalAmount,
+      loading: false,
+      rows: matched,
+    });
+  };
 
   const syncDeliveredFromBackend = useCallback(async () => {
     try {
@@ -1346,13 +1453,46 @@ export function WholesaleSettlementView() {
                     {r.invoiceAmt.toLocaleString("en-IN")}
                   </td>
                   <td className="py-3 px-3 text-right font-mono text-slate-500">
-                    {r.fullReturn > 0 ? r.fullReturn.toLocaleString("en-IN") : "0"}
+                    {r.fullReturn > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openReturnBreakdown(r, "full")}
+                        className="text-rose-600 font-semibold underline decoration-dotted underline-offset-2 hover:text-rose-800 cursor-pointer"
+                        title="View Full Return orders"
+                      >
+                        {r.fullReturn.toLocaleString("en-IN")}
+                      </button>
+                    ) : (
+                      "0"
+                    )}
                   </td>
                   <td className="py-3 px-3 text-right font-mono text-slate-500">
-                    {r.partialReturn > 0 ? r.partialReturn.toLocaleString("en-IN") : "0"}
+                    {r.partialReturn > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openReturnBreakdown(r, "partial")}
+                        className="text-amber-600 font-semibold underline decoration-dotted underline-offset-2 hover:text-amber-800 cursor-pointer"
+                        title="View Partial Return orders"
+                      >
+                        {r.partialReturn.toLocaleString("en-IN")}
+                      </button>
+                    ) : (
+                      "0"
+                    )}
                   </td>
                   <td className="py-3 px-3 text-right font-mono text-slate-500">
-                    {r.oldReturn > 0 ? r.oldReturn.toLocaleString("en-IN") : "0"}
+                    {r.oldReturn > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openReturnBreakdown(r, "old")}
+                        className="text-indigo-600 font-semibold underline decoration-dotted underline-offset-2 hover:text-indigo-800 cursor-pointer"
+                        title="View Old Return orders"
+                      >
+                        {r.oldReturn.toLocaleString("en-IN")}
+                      </button>
+                    ) : (
+                      "0"
+                    )}
                   </td>
                   <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
                     {r.netAmt.toLocaleString("en-IN")}
@@ -1513,6 +1653,90 @@ export function WholesaleSettlementView() {
                   {isFixingDups ? "Fixing Double Returns…" : "Fix all (keep one each)"}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {returnDetailModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => setReturnDetailModal(null)}
+        >
+          <div
+            className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-[#132038] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">
+                  {returnDetailModal.kind === "full"
+                    ? "Full Return Orders"
+                    : returnDetailModal.kind === "partial"
+                      ? "Partial Return Orders"
+                      : "Old Return Orders"}{" "}
+                  · <span className="font-mono">{returnDetailModal.vehicleNumber}</span>
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  {appliedFromDate} to {appliedToDate} · Total: ₹
+                  {returnDetailModal.totalAmount.toLocaleString("en-IN")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReturnDetailModal(null)}
+                className="p-1 rounded hover:bg-white/10 text-slate-200 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 max-h-[65vh] overflow-y-auto">
+              {returnDetailModal.loading ? (
+                <div className="py-8 text-center text-xs text-slate-500">Loading return orders…</div>
+              ) : returnDetailModal.rows.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500">
+                  No individual order records found for this return amount.
+                </div>
+              ) : (
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 font-bold">
+                      <th className="py-2 px-2">Order No</th>
+                      <th className="py-2 px-2">Customer</th>
+                      <th className="py-2 px-2">
+                        {returnDetailModal.kind === "old" ? "Order / Return Date" : "Date"}
+                      </th>
+                      <th className="py-2 px-2 text-right">Invoice Amt</th>
+                      <th className="py-2 px-2 text-right">Return Amt</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {returnDetailModal.rows.map((row, idx) => (
+                      <tr key={`${row.orderNo}_${row.refNo || idx}`} className="hover:bg-slate-50">
+                        <td className="py-2 px-2 font-mono font-bold text-slate-900">
+                          {row.orderNo}
+                          {row.refNo ? (
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              {row.refNo}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="py-2 px-2 text-slate-700">{row.customerName}</td>
+                        <td className="py-2 px-2 font-mono text-slate-600">
+                          {row.orderDate}
+                          {row.returnDate ? ` → ${row.returnDate}` : ""}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono text-slate-700">
+                          ₹{row.invoiceAmt.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-bold text-rose-600">
+                          ₹{row.returnAmt.toLocaleString("en-IN")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
         </div>
