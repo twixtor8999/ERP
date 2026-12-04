@@ -908,14 +908,15 @@ def delete_admin_product(
     product.is_active = False
     for v in product.variants:
         v.is_active = False
+    first_sku = product.variants[0].sku if product.variants else product.id[:8]
     _log_deleted_record(
         db=db,
         org_id=current_user.organization_id,
         original_id=product.id,
         entity_type="sku",
         title=product.name,
-        identifier=product.sku_code or product.id[:8],
-        details=f"SKU {product.sku_code or '-'} deactivated",
+        identifier=first_sku,
+        details=f"SKU {first_sku} deactivated",
         amount=0.0,
         deleted_by=current_user.email or current_user.phone or "Admin",
     )
@@ -2284,7 +2285,7 @@ def _log_deleted_record(
             "amount": float(amount or 0),
             "deleted_at": ist_now,
             "deleted_by": (deleted_by or "Admin")[:150],
-            "reason": reason,
+            "reason": (reason or "User requested delete").strip() or "User requested delete",
         },
     )
 
@@ -3968,7 +3969,7 @@ def delete_admin_vehicle(
         entity_type="trip",
         title=f"Vehicle {v.vehicle_number}",
         identifier=v.vehicle_number,
-        details=f"Driver: {v.driver_name or '-'}",
+        details=f"Driver/Type: {getattr(v, 'driver_name', None) or getattr(v, 'vehicle_type', None) or '-'}",
         amount=0.0,
         deleted_by=current_user.email or current_user.phone or "Admin",
     )
