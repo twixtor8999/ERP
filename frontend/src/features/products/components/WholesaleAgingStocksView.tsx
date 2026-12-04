@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -7,6 +7,7 @@ import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredSkuProducts,
+  fetchLiveSkuProducts,
   daysBetween,
   type SkuProduct,
 } from "../data/mockProducts";
@@ -15,8 +16,20 @@ export function WholesaleAgingStocksView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const canExportAging = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.AGING_EXPORT);
-  const [skus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
+  const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
   const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchLiveSkuProducts()
+      .then((live) => {
+        if (!cancelled) setSkus(live);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const agingItems = useMemo(() => {
     return skus

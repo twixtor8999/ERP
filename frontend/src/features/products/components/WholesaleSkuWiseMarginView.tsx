@@ -5,9 +5,10 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
-import { getStoredSkuProducts, type SkuProduct } from "../data/mockProducts";
+import { getStoredSkuProducts, fetchLiveSkuProducts, type SkuProduct } from "../data/mockProducts";
 import { getAllMergedPnlOrders } from "@/features/pnl/data/pnlEngine";
-import { fetchCrmOrders, type ApiCrmOrder } from "@/lib/api/apiService";
+import { apiClient } from "@/lib/api/client";
+import { type ApiCrmOrder } from "@/lib/api/apiService";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { createSkuMatcher, type GenericOrderItem } from "../utils/skuMatching";
 
@@ -22,13 +23,19 @@ export function WholesaleSkuWiseMarginView() {
   const [liveOrders, setLiveOrders] = useState<ApiCrmOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
 
-  const [skus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
+  const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
 
-  const loadOrders = async () => {
+  const loadOrders = async (start = fromDate, end = toDate) => {
     try {
       setLoadingOrders(true);
-      const data = await fetchCrmOrders(1000);
-      setLiveOrders(data || []);
+      const [ordRes, liveSkus] = await Promise.all([
+        apiClient.get<ApiCrmOrder[]>("/api/v1/admin/crm/orders", {
+          params: { limit: 5000, start_date: start, end_date: end },
+        }),
+        fetchLiveSkuProducts().catch(() => [] as SkuProduct[]),
+      ]);
+      setLiveOrders(Array.isArray(ordRes.data) ? ordRes.data : []);
+      if (liveSkus.length > 0) setSkus(liveSkus);
     } catch (err) {
       console.warn("Could not load live CRM orders, falling back to local/cached orders:", err);
     } finally {
@@ -37,8 +44,8 @@ export function WholesaleSkuWiseMarginView() {
   };
 
   useEffect(() => {
-    loadOrders();
-  }, []);
+    loadOrders(fromDate, toDate);
+  }, [fromDate, toDate]);
 
   // Compute margin per SKU dynamically from live + backup orders in date range
   const skuMarginRows = useMemo(() => {
