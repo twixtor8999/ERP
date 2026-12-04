@@ -8454,7 +8454,6 @@ def update_crm_order_stage(
             )
         elif stage == "cancelled":
             cancel_reason = payload.cancel_reason or "Cancelled by admin"
-            prev_order_status = order.status or "PLACED"
             order.status = "CANCELLED"
             order.cancelled_at = now_utc
             order.cancellation_reason = cancel_reason
@@ -8464,19 +8463,6 @@ def update_crm_order_stage(
                 order=order,
                 reason=cancel_reason,
                 actor_id=current_user.user_id,
-            )
-            _log_deleted_record(
-                db=db,
-                org_id=org_id,
-                original_id=order.id,
-                entity_type="order",
-                title=f"Order {order.order_number}",
-                identifier=order.order_number,
-                details=f"Cancelled: {cancel_reason}",
-                amount=float(order.total_amount or 0),
-                deleted_by=current_user.email or current_user.phone or "Admin",
-                reason=cancel_reason,
-                metadata={"prev_status": prev_order_status},
             )
         
         db.commit()
