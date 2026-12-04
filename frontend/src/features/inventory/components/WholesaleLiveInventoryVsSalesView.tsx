@@ -78,6 +78,10 @@ export function WholesaleLiveInventoryVsSalesView() {
   }, [selectedCategory, skus]);
 
   const handleExport = () => {
+    if (filteredCategories.length === 0) {
+      toast.error("No inventory vs sales rows to export");
+      return;
+    }
     const csvRows = [
       ["Category Name", "Stock Amt", "Sales Amt", "Sales/Stock", "Category/Sales"],
       ...filteredCategories.map((c) => [

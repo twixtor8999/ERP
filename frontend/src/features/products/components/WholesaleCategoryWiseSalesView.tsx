@@ -144,6 +144,10 @@ export function WholesaleCategoryWiseSalesView() {
   }, [filteredCategories]);
 
   const handleExport = () => {
+    if (filteredCategories.length === 0) {
+      toast.error("No category sales rows to export");
+      return;
+    }
     const csvRows = [
       ["Sl", "Category Name", "Stock Amt", "Sales Amt", "Sales/Stock %", "Category/Sales %"],
       ...filteredCategories.map((r, i) => [

@@ -47,6 +47,8 @@ from app.models import (
     BranchProductSetting,
     BranchSetting,
     CallLog,
+    Cart,
+    CartItem,
     ChartOfAccount,
     Customer,
     CustomerAddress,
@@ -10460,6 +10462,78 @@ def migrate_inline_media_to_r2(
 
     db.commit()
     return {"migrated": migrated, "message": f"Migrated {migrated} inline image(s) to Cloudflare R2."}
+
+
+@router.get("/b2b/customer-carts", dependencies=[Depends(require_admin_user)])
+def list_b2b_customer_carts(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return active customer shopping carts with items from Railway PostgreSQL."""
+    org_id = current_user.organization_id
+    carts = db.scalars(
+        select(Cart)
+        .options(joinedload(Cart.items))
+        .where(Cart.organization_id == org_id)
+        .order_by(Cart.updated_at.desc())
+        .limit(200)
+    ).unique().all()
+
+    non_empty = [c for c in carts if c.items]
+    if not non_empty:
+        return []
+
+    cust_ids = list({c.customer_id for c in non_empty if c.customer_id})
+    cust_map: dict[str, Customer] = {}
+    if cust_ids:
+        for cust in db.scalars(select(Customer).where(Customer.id.in_(cust_ids))).all():
+            cust_map[cust.id] = cust
+
+    addr_city: dict[str, str] = {}
+    if cust_ids:
+        for cid, city in db.execute(
+            select(CustomerAddress.customer_id, CustomerAddress.city).where(CustomerAddress.customer_id.in_(cust_ids))
+        ).all():
+            if cid not in addr_city and city:
+                addr_city[cid] = city
+
+    prod_ids = list({it.product_id for c in non_empty for it in c.items if it.product_id})
+    prod_map: dict[str, str] = {}
+    if prod_ids:
+        for pid, pname in db.execute(select(Product.id, Product.name).where(Product.id.in_(prod_ids))).all():
+            prod_map[pid] = pname
+
+    rows: list[dict[str, Any]] = []
+    for idx, c in enumerate(non_empty, start=1):
+        cust = cust_map.get(c.customer_id)
+        cust_name = (
+            (cust.display_name or cust.company_name or f"{cust.first_name or ''} {cust.last_name or ''}".strip())
+            if cust
+            else "Customer"
+        )
+        village = addr_city.get(c.customer_id, "—")
+        items_list = []
+        tot_amt = 0.0
+        for it in c.items:
+            q = float(it.quantity or 0)
+            p = float(it.unit_price or 0)
+            tot_amt += q * p
+            items_list.append({
+                "skuId": it.product_variant_id,
+                "itemName": prod_map.get(it.product_id, "Item"),
+                "qty": q,
+                "price": p,
+            })
+        rows.append({
+            "sl": idx,
+            "customerId": c.customer_id,
+            "customerName": cust_name or "Customer",
+            "villageName": village,
+            "noOfItems": len(items_list),
+            "totalAmount": round(tot_amt, 2),
+            "items": items_list,
+        })
+    return rows
 
 
 

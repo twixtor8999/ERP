@@ -1,7 +1,8 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Eye, ShoppingCart, PlusCircle } from "lucide-react";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import { CustomerCartDetailView } from "./CustomerCartDetailView";
 
 export interface CustomerCartItem {
@@ -29,6 +30,21 @@ export function WholesaleCustomerCartsView() {
   const [showComingSoon, setShowComingSoon] = useState(false);
 
   const [carts, setCarts] = useState<CustomerCartRow[]>(INITIAL_BACKUP_CARTS);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .get<CustomerCartRow[]>("/api/v1/admin/b2b/customer-carts")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setCarts(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [selectedCart, setSelectedCart] = useState<CustomerCartRow | null>(null);
 

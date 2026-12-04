@@ -149,6 +149,10 @@ export function WholesaleSkuWiseMarginView() {
   }, [filteredRows]);
 
   const handleExport = () => {
+    if (filteredRows.length === 0) {
+      toast.error("No SKU margin rows to export");
+      return;
+    }
     const csvRows = [
       ["Sl", "SKU Name", "Category", "Sales Qty", "Sales Amount excl. GST", "Profit", "Profit %"],
       ...filteredRows.map((r, i) => [

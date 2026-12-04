@@ -142,6 +142,10 @@ export function WholesaleDailyAuditReportView() {
   }, [currentLines, selectedAuditId, savedAudits, skus]);
 
   const handleExport = () => {
+    if (currentLines.length === 0) {
+      toast.error("No audit lines to export");
+      return;
+    }
     const csvRows = [
       [
         "Sl No",
