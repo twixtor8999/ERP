@@ -648,7 +648,9 @@ export function WholesaleSettlementView() {
         }
         existing.countedCash = existing._allCounted ? existing._countedSum : null;
         existing.diff =
-          existing.countedCash != null ? existing.countedCash - existing.cashReceived : null;
+          existing.countedCash != null
+            ? existing.countedCash + existing.qrPayment + (existing.bankPayment || 0) - existing.netAmt
+            : null;
       }
     }
 

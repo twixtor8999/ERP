@@ -179,7 +179,7 @@ export function calculateOrderTotals(order: PnlOrder): {
       gst: 0,
       cost: item.c || 0,
     };
-    const gstRate = +(sku.gst || 0);
+    const gstRate = +(item.gst ?? sku.gst ?? 0);
     const qty = +(item.q || 0);
     const price = +(item.p || 0);
     const cost = +(item.c ?? sku.cost ?? 0);
@@ -223,7 +223,7 @@ export function computePnlCore(fromDate: string, toDate: string): PnlCoreResult 
 
   // Pending (billed but not delivered) orders
   const pendingOrders = allOrders.filter(
-    (o) => !isOrderDelivered(o) && inRange(o.date)
+    (o) => !isOrderDelivered(o) && o.st !== 'cancelled' && o.st !== 'returned' && inRange(o.date)
   );
 
   const shareMap: Record<string | number, number> = {};

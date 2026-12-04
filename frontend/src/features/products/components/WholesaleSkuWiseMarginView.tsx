@@ -62,7 +62,7 @@ export function WholesaleSkuWiseMarginView() {
       seenOrders.add(normNo);
 
       const st = (status || "").toLowerCase();
-      if (st === "cancelled") return;
+      if (st === "cancelled" || st === "returned") return;
 
       if (!isDateInRange(dateVal, fromDate, toDate)) return;
 
