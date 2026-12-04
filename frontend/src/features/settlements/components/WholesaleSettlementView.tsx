@@ -33,11 +33,11 @@ function summarizeDeliveredGroup(orders: any[], oldReturn = 0, bankPayment = 0) 
     const total = Number(o.total) || 0;
     const isFullRet = o.stage === "return" || String(o.status || "").toLowerCase() === "returned";
     const explicitRet = Number(o.returnAmount) || 0;
-    const ret = isFullRet && explicitRet === 0 ? total : explicitRet;
+    const ret = isFullRet ? total : explicitRet;
 
     invoiceAmt += total;
-    if (ret >= total && total > 0) {
-      fullReturn += ret;
+    if (isFullRet || (ret >= total && total > 0)) {
+      fullReturn += total;
     } else if (ret > 0) {
       partialReturn += ret;
     }

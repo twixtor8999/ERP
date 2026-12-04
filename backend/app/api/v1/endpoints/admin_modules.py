@@ -8891,11 +8891,12 @@ def get_vehicle_settlement_summary(
         for o in orders:
             v_tag = _extract_delivery_note_tag(o.delivery_notes, "VEH")
             if v_tag and v_tag.strip().upper() == v_no.strip().upper():
-                # Settlement date rule: defaults to dispatched date (or order date)
+                # Settlement date rule: match Orders Report (delivered_at in IST, fallback to dispatched_at / order_date)
                 order_date = o.order_date
-                if o.dispatched_at:
-                    disp_ist = (o.dispatched_at + timedelta(hours=5, minutes=30)).date()
-                    order_date = disp_ist
+                eff_dt = o.delivered_at or o.dispatched_at
+                if eff_dt:
+                    eff_ist = (eff_dt + timedelta(hours=5, minutes=30)).date()
+                    order_date = eff_ist
                 if d_from <= order_date <= d_to:
                     v_orders.append((o, order_date))
 

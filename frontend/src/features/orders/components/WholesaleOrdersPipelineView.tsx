@@ -3381,9 +3381,22 @@ export function WholesaleOrdersPipelineView() {
               </div>
             </div>
 
-            {/* Footnote matching Reference Screenshot 5 */}
-            <div className="pt-1 text-[11px] text-slate-500 font-medium">
-              Total: Orders {reportTotalOrders} | Amount ₹{reportTotalAmt.toLocaleString("en-IN")}. Return = orders with any returned item (amount = returned value).
+            {/* Footnote matching Reference Screenshot 5 + Settlement Reconciliation */}
+            <div className="pt-1 space-y-1 text-[11px] text-slate-500 font-medium">
+              <div>
+                Total: Orders {reportTotalOrders} | Amount ₹{reportTotalAmt.toLocaleString("en-IN")}. Return = orders with any returned item (amount = returned value).
+              </div>
+              {(() => {
+                const comp = reportStats.find((r) => r.key === "completed");
+                const ret = reportStats.find((r) => r.key === "return");
+                const settledCount = (comp?.count || 0) + (ret?.count || 0);
+                const settledGross = (comp?.total || 0) + (ret?.total || 0);
+                return (
+                  <div className="text-slate-600 font-semibold">
+                    Vehicle Settlement Match (Complete + Return): {settledCount} orders · Gross Invoice Amt ₹{settledGross.toLocaleString("en-IN", { maximumFractionDigits: 2 })} (Net Amt in Settlement also deducts Partial & Old Returns).
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )
