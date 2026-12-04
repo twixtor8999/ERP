@@ -9445,7 +9445,7 @@ def export_hsn_gst_workbook(
             (ProductTaxConfiguration.organization_id == org_id)
             | (ProductTaxConfiguration.organization_id.is_(None))
         )
-        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.name.asc())
+        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.description.asc())
     ).all()
     tax_by_id = {tc.id: tc for tc in tax_configs}
 
@@ -9475,7 +9475,7 @@ def export_hsn_gst_workbook(
         for bc in db.scalars(
             select(ProductBarcode)
             .where(ProductBarcode.product_variant_id.in_(variant_ids))
-            .order_by(ProductBarcode.is_primary.desc(), ProductBarcode.created_at.asc())
+            .order_by(ProductBarcode.created_at.asc())
         ).all():
             if bc.product_variant_id not in barcode_by_variant and bc.barcode:
                 barcode_by_variant[bc.product_variant_id] = bc.barcode
@@ -9507,7 +9507,7 @@ def export_hsn_gst_workbook(
     filtered_tax_configs: list[ProductTaxConfiguration] = []
     for tc in tax_configs:
         hsn_code = (tc.hsn_sac_code or "").strip()
-        desc = (tc.name or tc.description or "").strip()
+        desc = (tc.description or "").strip()
         gst_pct = _norm_gst(tc.tax_rate)
         if q:
             hay = f"{hsn_code} {desc} {gst_pct if gst_pct is not None else ''}".lower()
@@ -9519,12 +9519,12 @@ def export_hsn_gst_workbook(
         master_rows.append([
             idx,
             (tc.hsn_sac_code or "").strip(),
-            (tc.name or tc.description or "").strip(),
+            (tc.description or "").strip(),
             _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
             sku_count_by_tax.get(tc.id, 0),
             _fmt_ist_date(tc.created_at),
             _fmt_ist_date(tc.updated_at),
-            "Active" if tc.is_active else "Inactive",
+            "Active",
         ])
 
     # Sheet 3: SKU Mapping (every matching product/variant, including unmapped without inventing HSN)
@@ -9533,7 +9533,7 @@ def export_hsn_gst_workbook(
     for p in products:
         tc = tax_by_id.get(p.tax_config_id) if p.tax_config_id else None
         hsn_code = (tc.hsn_sac_code or "").strip() if tc else ""
-        hsn_desc = (tc.name or tc.description or "").strip() if tc else ""
+        hsn_desc = (tc.description or "").strip() if tc else ""
         gst_pct = _norm_gst(tc.tax_rate) if (tc and tc.tax_rate is not None) else ""
         cat_name = cat_map.get(p.category_id or "", "")
         p_status = "Active" if p.is_active else "Inactive"
@@ -9542,7 +9542,7 @@ def export_hsn_gst_workbook(
         entries = p_vars if p_vars else [None]
         for v in entries:
             sku_code = (v.sku if v and v.sku else "") or (p.code or "")
-            barcode = barcode_by_variant.get(v.id, "") if v else ""
+            barcode = ((v.barcode if v and v.barcode else "") or (barcode_by_variant.get(v.id, "") if v else ""))
             prod_name = (v.variant_name if v and v.variant_name and v.variant_name != p.name else p.name) or p.name
             if q:
                 hay = f"{prod_name} {sku_code} {barcode} {hsn_code} {hsn_desc} {gst_pct} {cat_name}".lower()
@@ -9569,7 +9569,7 @@ def export_hsn_gst_workbook(
             hsn_key,
             {
                 "hsn": (tc.hsn_sac_code or "").strip(),
-                "desc": (tc.name or tc.description or "").strip(),
+                "desc": (tc.description or "").strip(),
                 "gst": _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
                 "sku_count": 0,
                 "prod_ids": set(),
@@ -11100,7 +11100,7 @@ def export_hsn_gst_workbook(
             (ProductTaxConfiguration.organization_id == org_id)
             | (ProductTaxConfiguration.organization_id.is_(None))
         )
-        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.name.asc())
+        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.description.asc())
     ).all()
     tax_by_id = {tc.id: tc for tc in tax_configs}
 
@@ -11130,7 +11130,7 @@ def export_hsn_gst_workbook(
         for bc in db.scalars(
             select(ProductBarcode)
             .where(ProductBarcode.product_variant_id.in_(variant_ids))
-            .order_by(ProductBarcode.is_primary.desc(), ProductBarcode.created_at.asc())
+            .order_by(ProductBarcode.created_at.asc())
         ).all():
             if bc.product_variant_id not in barcode_by_variant and bc.barcode:
                 barcode_by_variant[bc.product_variant_id] = bc.barcode
@@ -11162,7 +11162,7 @@ def export_hsn_gst_workbook(
     filtered_tax_configs: list[ProductTaxConfiguration] = []
     for tc in tax_configs:
         hsn_code = (tc.hsn_sac_code or "").strip()
-        desc = (tc.name or tc.description or "").strip()
+        desc = (tc.description or "").strip()
         gst_pct = _norm_gst(tc.tax_rate)
         if q:
             hay = f"{hsn_code} {desc} {gst_pct if gst_pct is not None else ''}".lower()
@@ -11174,12 +11174,12 @@ def export_hsn_gst_workbook(
         master_rows.append([
             idx,
             (tc.hsn_sac_code or "").strip(),
-            (tc.name or tc.description or "").strip(),
+            (tc.description or "").strip(),
             _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
             sku_count_by_tax.get(tc.id, 0),
             _fmt_ist_date(tc.created_at),
             _fmt_ist_date(tc.updated_at),
-            "Active" if tc.is_active else "Inactive",
+            "Active",
         ])
 
     # Sheet 3: SKU Mapping (every matching product/variant, including unmapped without inventing HSN)
@@ -11188,7 +11188,7 @@ def export_hsn_gst_workbook(
     for p in products:
         tc = tax_by_id.get(p.tax_config_id) if p.tax_config_id else None
         hsn_code = (tc.hsn_sac_code or "").strip() if tc else ""
-        hsn_desc = (tc.name or tc.description or "").strip() if tc else ""
+        hsn_desc = (tc.description or "").strip() if tc else ""
         gst_pct = _norm_gst(tc.tax_rate) if (tc and tc.tax_rate is not None) else ""
         cat_name = cat_map.get(p.category_id or "", "")
         p_status = "Active" if p.is_active else "Inactive"
@@ -11197,7 +11197,7 @@ def export_hsn_gst_workbook(
         entries = p_vars if p_vars else [None]
         for v in entries:
             sku_code = (v.sku if v and v.sku else "") or (p.code or "")
-            barcode = barcode_by_variant.get(v.id, "") if v else ""
+            barcode = ((v.barcode if v and v.barcode else "") or (barcode_by_variant.get(v.id, "") if v else ""))
             prod_name = (v.variant_name if v and v.variant_name and v.variant_name != p.name else p.name) or p.name
             if q:
                 hay = f"{prod_name} {sku_code} {barcode} {hsn_code} {hsn_desc} {gst_pct} {cat_name}".lower()
@@ -11224,7 +11224,7 @@ def export_hsn_gst_workbook(
             hsn_key,
             {
                 "hsn": (tc.hsn_sac_code or "").strip(),
-                "desc": (tc.name or tc.description or "").strip(),
+                "desc": (tc.description or "").strip(),
                 "gst": _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
                 "sku_count": 0,
                 "prod_ids": set(),
@@ -11620,7 +11620,7 @@ def export_hsn_gst_workbook(
             (ProductTaxConfiguration.organization_id == org_id)
             | (ProductTaxConfiguration.organization_id.is_(None))
         )
-        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.name.asc())
+        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.description.asc())
     ).all()
     tax_by_id = {tc.id: tc for tc in tax_configs}
 
@@ -11650,7 +11650,7 @@ def export_hsn_gst_workbook(
         for bc in db.scalars(
             select(ProductBarcode)
             .where(ProductBarcode.product_variant_id.in_(variant_ids))
-            .order_by(ProductBarcode.is_primary.desc(), ProductBarcode.created_at.asc())
+            .order_by(ProductBarcode.created_at.asc())
         ).all():
             if bc.product_variant_id not in barcode_by_variant and bc.barcode:
                 barcode_by_variant[bc.product_variant_id] = bc.barcode
@@ -11682,7 +11682,7 @@ def export_hsn_gst_workbook(
     filtered_tax_configs: list[ProductTaxConfiguration] = []
     for tc in tax_configs:
         hsn_code = (tc.hsn_sac_code or "").strip()
-        desc = (tc.name or tc.description or "").strip()
+        desc = (tc.description or "").strip()
         gst_pct = _norm_gst(tc.tax_rate)
         if q:
             hay = f"{hsn_code} {desc} {gst_pct if gst_pct is not None else ''}".lower()
@@ -11694,12 +11694,12 @@ def export_hsn_gst_workbook(
         master_rows.append([
             idx,
             (tc.hsn_sac_code or "").strip(),
-            (tc.name or tc.description or "").strip(),
+            (tc.description or "").strip(),
             _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
             sku_count_by_tax.get(tc.id, 0),
             _fmt_ist_date(tc.created_at),
             _fmt_ist_date(tc.updated_at),
-            "Active" if tc.is_active else "Inactive",
+            "Active",
         ])
 
     # Sheet 3: SKU Mapping (every matching product/variant, including unmapped without inventing HSN)
@@ -11708,7 +11708,7 @@ def export_hsn_gst_workbook(
     for p in products:
         tc = tax_by_id.get(p.tax_config_id) if p.tax_config_id else None
         hsn_code = (tc.hsn_sac_code or "").strip() if tc else ""
-        hsn_desc = (tc.name or tc.description or "").strip() if tc else ""
+        hsn_desc = (tc.description or "").strip() if tc else ""
         gst_pct = _norm_gst(tc.tax_rate) if (tc and tc.tax_rate is not None) else ""
         cat_name = cat_map.get(p.category_id or "", "")
         p_status = "Active" if p.is_active else "Inactive"
@@ -11717,7 +11717,7 @@ def export_hsn_gst_workbook(
         entries = p_vars if p_vars else [None]
         for v in entries:
             sku_code = (v.sku if v and v.sku else "") or (p.code or "")
-            barcode = barcode_by_variant.get(v.id, "") if v else ""
+            barcode = ((v.barcode if v and v.barcode else "") or (barcode_by_variant.get(v.id, "") if v else ""))
             prod_name = (v.variant_name if v and v.variant_name and v.variant_name != p.name else p.name) or p.name
             if q:
                 hay = f"{prod_name} {sku_code} {barcode} {hsn_code} {hsn_desc} {gst_pct} {cat_name}".lower()
@@ -11744,7 +11744,7 @@ def export_hsn_gst_workbook(
             hsn_key,
             {
                 "hsn": (tc.hsn_sac_code or "").strip(),
-                "desc": (tc.name or tc.description or "").strip(),
+                "desc": (tc.description or "").strip(),
                 "gst": _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
                 "sku_count": 0,
                 "prod_ids": set(),
