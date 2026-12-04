@@ -20,10 +20,10 @@ interface ChatMessage {
 
 const DEFAULT_PROMPTS = [
   "What is today's profit?",
-  "What is Nov 5 profit?",
-  "What is Nov 5 profit with GST?",
-  "How much did we pay for vehicle trips on Nov 5?",
-  "What is our return loss on Nov 5?",
+  "What is today's purchase?",
+  "How many products are out of stock?",
+  "Vehicle settlement summary",
+  "Top 5 selling SKUs",
   "Current stock summary",
 ];
 
@@ -228,7 +228,7 @@ export const AiAssistantPage: React.FC = () => {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask e.g. 'What is Nov 5 profit with GST?' or 'Vehicle trips on Nov 5'..."
+          placeholder="Ask e.g. 'What is today's purchase?' or 'Out of stock products'..."
           className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium text-slate-900"
         />
         <button

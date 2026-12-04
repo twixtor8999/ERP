@@ -36,8 +36,11 @@ from app.models import (
     Product,
     ProductTaxConfiguration,
     ProductVariant,
+    PurchaseOrder,
     SalesReturn,
     StockBalance,
+    StockMovement,
+    Supplier,
     Vehicle,
     VehicleSettlementDenomination,
 )
@@ -191,6 +194,10 @@ def _detect_intent(question: str) -> str:
         return "greeting"
     if re.search(r"\b(ord|inv)-\d+\b", q):
         return "order_or_invoice_lookup"
+    if any(w in q for w in ("settlement", "settlements")):
+        return "settlement"
+    if any(w in q for w in ("purchase", "purchases", "bought", "vendor", "supplier", "grn", "purchase order")):
+        return "purchases"
     if re.search(r"\bka\d{2}[a-z]{1,2}\d{3,4}\b", q) or any(
         w in q for w in ("vehicle", "trip", "fuel", "diesel", "toll", "driver", "allowance", "gaadi")
     ):
@@ -205,13 +212,13 @@ def _detect_intent(question: str) -> str:
         return "crm_performance"
     if any(w in q for w in ("top sku", "top product", "top item", "best selling", "most sold", "selling sku", "selling product")):
         return "top_skus"
-    if any(w in q for w in ("stock", "inventory", "low stock", "out of stock")):
+    if any(w in q for w in ("stock", "inventory", "low stock", "out of stock", "opening")):
         return "stock_skus"
     if any(w in q for w in ("top customer", "best customer", "customer", "customers", "shop", "shops", "route", "village")):
         return "customers_query"
     if any(w in q for w in ("pending", "packed", "dispatched", "cancelled", "order count", "how many order", "orders status")):
         return "orders_status"
-    if any(w in q for w in ("profit", "margin", "earning", "munafa", "fayda", "sales", "revenue", "turnover", "gst", "billed")):
+    if any(w in q for w in ("profit", "p&l", "pnl", "margin", "earning", "munafa", "fayda", "sales", "revenue", "turnover", "gst", "billed")):
         return "profit_sales"
     return "universal_search"
 
@@ -645,9 +652,108 @@ def ask_erp_ai_assistant(
         return {
             "intent": intent,
             "period": "PK AI ERP Brain",
-            "answer": "Hi! I'm your **in-house PostgreSQL ERP Assistant**. Ask me anything — total profit, Nov 5 profit with GST, top customers, top SKUs, CRM sales, vehicle trips, expenses, or search any customer/SKU/order.",
+            "answer": "Hi! I'm your **in-house PostgreSQL ERP Assistant**. Ask me anything — today's profit, today's purchase, opening/out-of-stock SKUs, vehicle settlement, top customers, CRM sales, vehicle trips, expenses, or search any customer/SKU/order.",
             "metrics": [],
-            "suggestions": ["What is our total profit?", "Top 5 customers", "Top 5 selling SKUs", "CRM wise sales", "Orders status summary"],
+            "suggestions": ["What is our total profit?", "What is today's purchase?", "Out of stock products", "Vehicle settlement summary", "Top 5 selling SKUs"],
+        }
+
+    if intent == "purchases":
+        stmt = (
+            select(PurchaseOrder, Supplier.company_name)
+            .outerjoin(Supplier, PurchaseOrder.supplier_id == Supplier.id)
+            .where(
+                PurchaseOrder.organization_id == org_id,
+                func.upper(PurchaseOrder.status) != "DELETED",
+            )
+            .order_by(PurchaseOrder.po_date.desc(), PurchaseOrder.created_at.desc())
+        )
+        if eff_branch_id:
+            stmt = stmt.where(PurchaseOrder.branch_id == eff_branch_id)
+        if d_from and d_to:
+            stmt = stmt.where(PurchaseOrder.po_date >= d_from, PurchaseOrder.po_date <= d_to)
+        rows = db.execute(stmt).all()
+        terms = [t for t in _extract_search_terms(question) if t not in {"purchase", "purchases", "bought", "vendor", "supplier", "grn", "today", "todays", "yesterday"}]
+        if terms:
+            filtered = [(po, sname) for po, sname in rows if any(t in (sname or "").lower() or t in (po.po_number or "").lower() for t in terms)]
+            if filtered:
+                rows = filtered
+        tot_amt = round(sum(float(po.total_amount or 0) for po, _ in rows), 2)
+        tot_sub = round(sum(float(po.subtotal or 0) for po, _ in rows), 2)
+        tot_tax = round(sum(float(po.tax_amount or 0) for po, _ in rows), 2)
+        metrics = [
+            {"label": "Purchase Total", "value": _fmt_inr(tot_amt)},
+            {"label": "Invoices", "value": str(len(rows))},
+            {"label": "Taxable", "value": _fmt_inr(tot_sub)},
+            {"label": "GST", "value": _fmt_inr(tot_tax)},
+        ]
+        for po, sname in rows[:5]:
+            metrics.append({"label": f"{po.po_number} ({(sname or 'Vendor')[:16]})", "value": _fmt_inr(float(po.total_amount or 0))})
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"For **{period_label}**: **{len(rows)}** purchase invoice(s) totaling **{_fmt_inr(tot_amt)}** (Taxable **{_fmt_inr(tot_sub)}**, GST **{_fmt_inr(tot_tax)}**).",
+            "metrics": metrics,
+            "suggestions": ["What is our total profit?", "Out of stock products", "Vehicle settlement summary"],
+        }
+
+    if intent == "settlement":
+        stmt = select(Order).where(
+            Order.organization_id == org_id,
+            func.upper(Order.status).in_(["DELIVERED", "COMPLETED", "RETURNED", "RETURN"]),
+        )
+        if eff_branch_id:
+            stmt = stmt.where(Order.branch_id == eff_branch_id)
+        elif allowed_branches:
+            stmt = stmt.where(Order.branch_id.in_(allowed_branches))
+        orders_all = db.scalars(stmt).all()
+        matched_orders = []
+        for o in orders_all:
+            d_day = _to_ist_date(o.delivered_at or o.updated_at, o.order_date)
+            if _in_date_range(d_day, d_from, d_to):
+                matched_orders.append(o)
+        order_ids = [o.id for o in matched_orders]
+        ret_by_oid: dict[str, float] = {}
+        if order_ids:
+            for oid, r_sum in db.execute(
+                select(SalesReturn.order_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
+                .where(SalesReturn.organization_id == org_id, SalesReturn.order_id.in_(order_ids))
+                .group_by(SalesReturn.order_id)
+            ).all():
+                if oid:
+                    ret_by_oid[oid] = float(r_sum or 0)
+        by_veh: dict[str, dict[str, float]] = {}
+        tot_inv = 0.0
+        tot_ret = 0.0
+        for o in matched_orders:
+            v_no = _extract_delivery_note_tag(o.delivery_notes, "VEH") or "Unassigned"
+            amt = float(o.total_amount or 0)
+            ret = amt if (o.status or "").upper() in ("RETURNED", "RETURN") else ret_by_oid.get(o.id, 0.0)
+            tot_inv += amt
+            tot_ret += ret
+            ent = by_veh.setdefault(v_no, {"orders": 0.0, "net": 0.0})
+            ent["orders"] += 1
+            ent["net"] += max(0.0, amt - ret)
+        denom_stmt = select(VehicleSettlementDenomination).where(VehicleSettlementDenomination.organization_id == org_id)
+        if d_from and d_to:
+            denom_stmt = denom_stmt.where(VehicleSettlementDenomination.settlement_date >= d_from, VehicleSettlementDenomination.settlement_date <= d_to)
+        denoms = db.scalars(denom_stmt).all()
+        cash_counted = round(sum(float(d.cash_total or 0) for d in denoms), 2)
+        qr_collected = round(sum(float(d.qr_total or 0) for d in denoms), 2)
+        net_due = round(max(0.0, tot_inv - tot_ret), 2)
+        metrics = [
+            {"label": "Net Settlement", "value": _fmt_inr(net_due)},
+            {"label": "Invoice Amt", "value": _fmt_inr(tot_inv)},
+            {"label": "Returns", "value": _fmt_inr(tot_ret)},
+            {"label": "Cash + QR Counted", "value": _fmt_inr(cash_counted + qr_collected)},
+        ]
+        for v_no, v_info in sorted(by_veh.items(), key=lambda x: x[1]["net"], reverse=True)[:5]:
+            metrics.append({"label": f"{v_no} ({int(v_info['orders'])} ord)", "value": _fmt_inr(v_info["net"])})
+        return {
+            "intent": intent,
+            "period": period_label,
+            "answer": f"Vehicle Settlement for **{period_label}** ({len(matched_orders)} orders): Net **{_fmt_inr(net_due)}** (Invoice **{_fmt_inr(tot_inv)}** − Returns **{_fmt_inr(tot_ret)}**).",
+            "metrics": metrics,
+            "suggestions": ["What is our total profit?", "What is today's purchase?", "Returns summary"],
         }
 
     if intent == "order_or_invoice_lookup" and ord_inv_match:
@@ -783,24 +889,90 @@ def ask_erp_ai_assistant(
         }
 
     if intent == "stock_skus":
-        stmt = select(StockBalance).where(StockBalance.organization_id == org_id)
+        stmt = (
+            select(StockBalance, Product.name, ProductVariant.sku)
+            .join(ProductVariant, StockBalance.product_variant_id == ProductVariant.id)
+            .join(Product, ProductVariant.product_id == Product.id)
+            .where(StockBalance.organization_id == org_id)
+        )
         if eff_branch_id:
             stmt = stmt.where(StockBalance.branch_id == eff_branch_id)
-        balances = db.scalars(stmt).all()
-        total_val = round(sum(float(b.total_value or 0) for b in balances), 2)
-        out_cnt = sum(1 for b in balances if float(b.quantity_available or 0) <= 0)
-        low_cnt = sum(1 for b in balances if 0 < float(b.quantity_available or 0) < 10)
+        rows = db.execute(stmt).all()
+
+        stock_noise = {"stock", "inventory", "opening", "closing", "available", "reserved", "today", "todays", "yesterday", "product", "products", "sku", "skus", "item", "items", "out", "low", "now", "current", "live"}
+        prod_terms = [t for t in _extract_search_terms(question) if t not in stock_noise]
+        if prod_terms:
+            matched = [(sb, pname, sku) for sb, pname, sku in rows if any(t in (pname or "").lower() or t in (sku or "").lower() for t in prod_terms)]
+            if matched:
+                ref_day = d_from or today_ist
+                day_start_utc = datetime.combine(ref_day, datetime.min.time(), tzinfo=IST).astimezone(UTC)
+                day_end_utc = day_start_utc + timedelta(days=1)
+                metrics = []
+                summaries = []
+                for sb, pname, sku in matched[:5]:
+                    first_mv = db.scalar(
+                        select(StockMovement)
+                        .where(
+                            StockMovement.organization_id == org_id,
+                            StockMovement.product_variant_id == sb.product_variant_id,
+                            StockMovement.created_at >= day_start_utc,
+                            StockMovement.created_at < day_end_utc,
+                        )
+                        .order_by(StockMovement.created_at.asc())
+                        .limit(1)
+                    )
+                    on_hand = float(sb.quantity_on_hand or 0)
+                    reserved = float(sb.quantity_reserved or 0)
+                    avail = float(sb.quantity_available or 0)
+                    opening_val = float(first_mv.opening_quantity) if (first_mv and first_mv.opening_quantity is not None) else on_hand
+                    summaries.append(f"**{pname}**: Opening **{opening_val:g}**, On Hand **{on_hand:g}**, Reserved **{reserved:g}**, Available **{avail:g}**")
+                    metrics.extend([
+                        {"label": f"{pname[:22]} (Opening)", "value": f"{opening_val:g}"},
+                        {"label": f"{pname[:22]} (Available)", "value": f"{avail:g}"},
+                    ])
+                return {
+                    "intent": intent,
+                    "period": ref_day.strftime("%d %b %Y"),
+                    "answer": " · ".join(summaries),
+                    "metrics": metrics[:8],
+                    "suggestions": ["Out of stock products", "Current stock summary", "What is today's purchase?"],
+                }
+
+        out_items = [(pname, float(sb.quantity_available or 0)) for sb, pname, _ in rows if float(sb.quantity_available or 0) <= 0]
+        low_items = [(pname, float(sb.quantity_available or 0)) for sb, pname, _ in rows if 0 < float(sb.quantity_available or 0) < 10]
+        if "out of stock" in q_low or "out-of-stock" in q_low:
+            metrics = [{"label": "Out of Stock SKUs", "value": str(len(out_items))}]
+            metrics.extend({"label": pname[:26], "value": "0"} for pname, _ in sorted(out_items)[:10])
+            return {
+                "intent": intent,
+                "period": "Live Stock",
+                "answer": f"**{len(out_items)}** product(s) are currently out of stock" + (f" (showing first {min(10, len(out_items))})." if out_items else "."),
+                "metrics": metrics,
+                "suggestions": ["Low stock products", "Current stock summary", "What is today's purchase?"],
+            }
+        if "low stock" in q_low:
+            metrics = [{"label": "Low Stock (<10)", "value": str(len(low_items))}]
+            metrics.extend({"label": pname[:26], "value": f"{qty:g}"} for pname, qty in sorted(low_items, key=lambda x: x[1])[:10])
+            return {
+                "intent": intent,
+                "period": "Live Stock",
+                "answer": f"**{len(low_items)}** product(s) have low stock (<10 available).",
+                "metrics": metrics,
+                "suggestions": ["Out of stock products", "Current stock summary", "What is today's purchase?"],
+            }
+
+        total_val = round(sum(float(sb.total_value or 0) for sb, _, _ in rows), 2)
         return {
             "intent": intent,
             "period": "Live Stock",
-            "answer": f"Live Stock: **{len(balances)}** SKU rows, Value **{_fmt_inr(total_val)}**, **{out_cnt}** out of stock, **{low_cnt}** low stock (<10).",
+            "answer": f"Live Stock: **{len(rows)}** SKU rows, Value **{_fmt_inr(total_val)}**, **{len(out_items)}** out of stock, **{len(low_items)}** low stock (<10).",
             "metrics": [
                 {"label": "Stock Value", "value": _fmt_inr(total_val)},
-                {"label": "Tracked SKUs", "value": str(len(balances))},
-                {"label": "Out of Stock", "value": str(out_cnt)},
-                {"label": "Low Stock (<10)", "value": str(low_cnt)},
+                {"label": "Tracked SKUs", "value": str(len(rows))},
+                {"label": "Out of Stock", "value": str(len(out_items))},
+                {"label": "Low Stock (<10)", "value": str(len(low_items))},
             ],
-            "suggestions": ["Top 5 selling SKUs", "What is our total profit?"],
+            "suggestions": ["Out of stock products", "What is today's purchase?", "What is our total profit?"],
         }
 
     if intent == "customers_query":
@@ -845,9 +1017,9 @@ def ask_erp_ai_assistant(
         "period": period_label,
         "answer": (
             f"I searched the database for **{question}** but didn't find a direct match. "
-            "Try asking about **total profit**, **Nov 5 profit with GST**, **top customers**, **top SKUs**, "
-            "**CRM sales**, **vehicle trips**, **expenses**, **returns**, **orders status**, or any **customer / SKU / village name**."
+            "Try asking about **total profit**, **today's purchase**, **opening stock of Sugar**, **out of stock products**, "
+            "**vehicle settlement**, **top customers**, **top SKUs**, **CRM sales**, **vehicle trips**, **expenses**, or **orders status**."
         ),
         "metrics": [],
-        "suggestions": ["What is our total profit?", "Top 5 customers", "Top 5 selling SKUs", "CRM wise sales", "Orders status summary"],
+        "suggestions": ["What is our total profit?", "What is today's purchase?", "Out of stock products", "Vehicle settlement summary", "Top 5 selling SKUs"],
     }

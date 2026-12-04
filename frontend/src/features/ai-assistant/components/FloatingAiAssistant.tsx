@@ -21,10 +21,10 @@ interface ChatMessage {
 
 const DEFAULT_PROMPTS = [
   "What is today's profit?",
-  "What is Nov 5 profit?",
-  "What is Nov 5 profit with GST?",
-  "Vehicle trips on Nov 5",
-  "Returns on Nov 5",
+  "What is today's purchase?",
+  "Out of stock products",
+  "Vehicle settlement summary",
+  "Top 5 selling SKUs",
   "Current stock summary",
 ];
 
