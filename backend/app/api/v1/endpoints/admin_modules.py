@@ -4824,6 +4824,7 @@ def delete_admin_purchase(
                 branch_id=touched_bid,
                 event_type="INVENTORY_UPDATED",
                 variant_ids=touched_vids,
+                summary=f"Reversed orphan purchase {inv_norm_fallback}",
             )
         return {"id": purchase_id, "message": "Orphan purchase stock movements reversed"}
 
@@ -10823,7 +10824,7 @@ def get_admin_pnl_report(
             "margin": f"{(net_p / s_r * 100):.1f}%" if s_r > 0 else "0.0%",
         })
 
-    sku_rows = []
+    sku_rows: list[dict[str, Any]] = []
     for idx, ent in enumerate(sorted(sku_agg.values(), key=lambda x: x["sales"], reverse=True), 1):
         s_r = round(ent["sales"], 2)
         c_r = round(ent["cost"], 2)
@@ -10841,8 +10842,8 @@ def get_admin_pnl_report(
             "profit": p_r,
             "margin": f"{(p_r / s_r * 100):.1f}%" if s_r > 0 else "0.0%",
         })
-    sku_tot_s = round(sum(r["sales"] for r in sku_rows), 2)
-    sku_tot_c = round(sum(r["cost"] for r in sku_rows), 2)
+    sku_tot_s = round(sum(float(r["sales"]) for r in sku_rows), 2)
+    sku_tot_c = round(sum(float(r["cost"]) for r in sku_rows), 2)
     sku_tot_p = round(sku_tot_s - sku_tot_c, 2)
     grand_total_row = {
         "sl": "TOTAL",
@@ -10850,7 +10851,7 @@ def get_admin_pnl_report(
         "batch": "—",
         "grnPrice": 0,
         "sellingPrice": 0,
-        "qty": round(sum(r["qty"] for r in sku_rows), 2),
+        "qty": round(sum(float(r["qty"]) for r in sku_rows), 2),
         "ordersCount": len(pnl_orders),
         "sales": sku_tot_s,
         "cost": sku_tot_c,
