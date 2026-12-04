@@ -9,6 +9,10 @@ interface Props {
 
 export const SuperStockAuditReportView: React.FC<Props> = ({ reports }) => {
   const handleExportHistory = () => {
+    if (reports.length === 0) {
+      toast.error('No audit history to export');
+      return;
+    }
     const headers = ['Audit ID', 'Date', 'Approved By', 'SKUs Counted', 'Matched', 'Shortages', 'Surpluses', 'Net Variance Qty', 'Net Variance Value (₹)'];
     const rows = reports.map((r) => [
       r.id,

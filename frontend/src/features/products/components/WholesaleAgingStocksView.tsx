@@ -72,6 +72,10 @@ export function WholesaleAgingStocksView() {
   }, [filteredItems]);
 
   const handleExport = () => {
+    if (filteredItems.length === 0) {
+      toast.error("No aging stock rows to export");
+      return;
+    }
     const csvRows = [
       ["SKU Name", "Category", "Stock", "Days in stock", "Age band", "Value"],
       ...filteredItems.map((item) => [

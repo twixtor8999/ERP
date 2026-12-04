@@ -203,6 +203,10 @@ export function WholesaleStockMovementView() {
   }, [filteredMovementRows]);
 
   const handleExport = () => {
+    if (movementRows.length === 0) {
+      toast.error("No stock movement rows to export");
+      return;
+    }
     const csvRows = [
       [
         "Date",

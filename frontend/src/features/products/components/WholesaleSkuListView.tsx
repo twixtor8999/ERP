@@ -171,6 +171,10 @@ export function WholesaleSkuListView() {
   };
 
   const handleExport = () => {
+    if (filteredSkus.length === 0) {
+      toast.error("No SKUs to export");
+      return;
+    }
     const csvRows = [
       [
         "SKU Name",

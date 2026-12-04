@@ -120,6 +120,10 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
   };
 
   const handleExport = () => {
+    if (employees.length === 0) {
+      toast.error('No employees to export');
+      return;
+    }
     const csvRows = [
       ['Sl', 'Emp ID', 'Name', 'Designation', 'Contact No', 'Joining Date', 'Salary', 'Bank', 'A/C No', 'IFSC', 'Role'],
       ...employees.map((e, idx) => [

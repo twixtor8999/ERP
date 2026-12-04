@@ -72,6 +72,10 @@ export const DeletedRecordsPage: React.FC = () => {
   };
 
   const handleExportCsv = () => {
+    if (filteredRecords.length === 0) {
+      toast.error('No deleted records to export');
+      return;
+    }
     const headers = ['ID', 'Type', 'Title', 'Identifier', 'Details', 'Amount', 'Deleted At', 'Deleted By', 'Status'];
     const rows = filteredRecords.map((r) => [
       r.id,
@@ -192,7 +196,8 @@ export const DeletedRecordsPage: React.FC = () => {
 
           <button
             onClick={handleExportCsv}
-            className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition"
+            disabled={filteredRecords.length === 0}
+            className="bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-bold shadow-2xs transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> Export
           </button>

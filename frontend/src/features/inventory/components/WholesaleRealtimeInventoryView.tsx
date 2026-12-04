@@ -199,6 +199,10 @@ export function WholesaleRealtimeInventoryView() {
   };
 
   const handleExport = () => {
+    if (filteredSkus.length === 0) {
+      toast.error("No inventory rows to export");
+      return;
+    }
     const csvRows = [
       [
         "SKU",
