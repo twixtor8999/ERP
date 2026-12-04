@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, func, or_, select, text
+from sqlalchemy import Date, and_, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
