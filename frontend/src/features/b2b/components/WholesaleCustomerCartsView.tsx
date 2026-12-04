@@ -27,7 +27,6 @@ const INITIAL_BACKUP_CARTS: CustomerCartRow[] = [];
 export function WholesaleCustomerCartsView() {
   const navigate = useNavigate();
   const [pageSearch, setPageSearch] = useState("");
-  const [showComingSoon, setShowComingSoon] = useState(false);
 
   const [carts, setCarts] = useState<CustomerCartRow[]>(INITIAL_BACKUP_CARTS);
 
@@ -59,10 +58,22 @@ export function WholesaleCustomerCartsView() {
     );
   }, [carts, pageSearch]);
 
-  const handlePunchOrder = (c: CustomerCartRow) => {
+  const handlePunchOrder = async (c: CustomerCartRow) => {
     try {
-      const orderNo = `ORD-${Date.now().toString().slice(-4)}`;
+      const res = await apiClient.post("/api/v1/admin/crm/quick-order", {
+        customer_id: c.customerId,
+        customer_name: c.customerName,
+        items: c.items.map((it) => ({
+          variant_id: String(it.skuId),
+          product_name: it.itemName,
+          quantity: Number(it.qty) || 1,
+          unit_price: Number(it.price) || 0,
+        })),
+        source: "B2B_CART",
+      });
+      const orderNo = res.data?.order_number || `ORD-${Date.now().toString().slice(-4)}`;
       window.dispatchEvent(new Event("crm_order_placed"));
+      window.dispatchEvent(new Event("inventory_updated"));
 
       const nextCarts = carts.filter((item) => item.customerId !== c.customerId);
       setCarts(nextCarts);
@@ -71,9 +82,9 @@ export function WholesaleCustomerCartsView() {
         description: `Order ${orderNo} for ${c.customerName} pushed to Orders > Packing.`,
       });
       setSelectedCart(null);
-    } catch (e) {
+    } catch (e: any) {
       console.error("Failed to punch order from cart", e);
-      toast.error("Failed to punch order");
+      toast.error(e?.response?.data?.detail || "Failed to punch order");
     }
   };
 
@@ -158,7 +169,7 @@ export function WholesaleCustomerCartsView() {
                         Retailers placing self-orders will appear here. To create an order for a kirana store now, use Place Order.
                       </p>
                       <button
-                        onClick={() => setShowComingSoon(true)}
+                        onClick={() => navigate("/crm?view=place-order")}
                         className="mt-2 bg-[#132038] hover:bg-slate-900 text-white font-bold px-3.5 py-1.5 rounded-lg text-xs transition shadow-2xs cursor-pointer"
                       >
                         Go to Place Order &rarr;
@@ -208,47 +219,6 @@ export function WholesaleCustomerCartsView() {
           </table>
         </div>
       </div>
-
-      {/* Coming Soon Modal */}
-      {showComingSoon && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
-          onClick={() => setShowComingSoon(false)}
-        >
-          <div
-            className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-md p-8 text-center space-y-5 animate-in zoom-in-95 fade-in duration-300"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mx-auto w-24 h-24 rounded-3xl bg-slate-50 border border-slate-200 p-3 shadow-md flex items-center justify-center animate-bounce" style={{ animationDuration: "2.4s" }}>
-              <img
-                src="/pk-ai-logo.png"
-                alt="PK AI Smart Bazar"
-                className="w-full h-full object-contain"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <span className="inline-block px-3.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-extrabold uppercase tracking-wider animate-pulse">
-                Coming Soon
-              </span>
-              <h3 className="text-xl font-black text-slate-900 tracking-tight">
-                B2B Order Feature — Coming Soon
-              </h3>
-              <p className="text-sm text-slate-500 leading-relaxed">
-                This feature is currently under development and will be available in an upcoming update.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowComingSoon(false)}
-              className="w-full py-2.5 bg-[#132038] hover:bg-[#1c2e4f] active:scale-[0.98] text-white text-sm font-bold rounded-xl shadow-sm transition-all cursor-pointer"
-            >
-              OK / Close
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
