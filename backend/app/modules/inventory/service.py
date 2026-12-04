@@ -296,16 +296,6 @@ def release_order_reservations_on_cancel(
     actor_id: str | None = None,
 ) -> float:
     """Release reserved stock on cancellation if unfinalized; otherwise restore on-hand stock once."""
-    already_cancelled = db.scalar(
-        select(StockMovement.id).where(
-            StockMovement.organization_id == org_id,
-            StockMovement.reference_id == order.id,
-            StockMovement.reference_type == "ORDER_CANCEL",
-        )
-    )
-    if already_cancelled:
-        return 0.0
-
     active_reservations = db.scalars(
         select(InventoryReservation)
         .where(
@@ -356,7 +346,17 @@ def release_order_reservations_on_cancel(
             total_released += rel_qty
         return float(total_released)
 
-    # Only restore on-hand stock if this order was actually finalized to Sales (ORDER_SALE movement exists)
+    # Only restore on-hand stock once if this order was actually finalized to Sales (ORDER_SALE movement exists)
+    already_cancelled = db.scalar(
+        select(StockMovement.id).where(
+            StockMovement.organization_id == org_id,
+            StockMovement.reference_id == order.id,
+            StockMovement.reference_type == "ORDER_CANCEL",
+        )
+    )
+    if already_cancelled:
+        return 0.0
+
     was_finalized_to_sales = db.scalar(
         select(StockMovement.id).where(
             StockMovement.organization_id == org_id,
