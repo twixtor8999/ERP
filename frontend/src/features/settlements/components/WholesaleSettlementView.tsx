@@ -248,7 +248,7 @@ export function WholesaleSettlementView() {
       }
 
       const qp = new URLSearchParams({
-        limit: "500",
+        limit: "5000",
         stage: "settled",
       });
       if (appliedFromDate) qp.set("start_date", appliedFromDate);

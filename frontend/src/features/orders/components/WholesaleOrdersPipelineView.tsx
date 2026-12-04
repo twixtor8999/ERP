@@ -312,14 +312,29 @@ export function WholesaleOrdersPipelineView() {
       const queryParams = new URLSearchParams({ limit: "5000" });
       if (sDate) queryParams.set("start_date", sDate);
       if (eDate) queryParams.set("end_date", eDate);
-      const res = await apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`);
+      const settledParams = new URLSearchParams(queryParams);
+      settledParams.set("stage", "settled");
+      const [res, settledRes] = await Promise.all([
+        apiClient.get<any[]>(`/api/v1/admin/crm/orders?${queryParams.toString()}`),
+        apiClient.get<any[]>(`/api/v1/admin/crm/orders?${settledParams.toString()}`).catch(() => ({ data: [] as any[] })),
+      ]);
       if (!isMountedOrdersRef.current || reqSeq !== ordersReqSeqRef.current) return;
       if (startedAt < lastWsOrderEventAtRef.current) {
         void fetchLiveOrders(start, end);
         return;
       }
+      const primaryRows = Array.isArray(res.data) ? res.data : [];
+      const settledRows = Array.isArray(settledRes?.data) ? settledRes.data : [];
+      const seenKeys = new Set<string>();
+      const combinedRows: any[] = [];
+      for (const bo of [...primaryRows, ...settledRows]) {
+        const k = String(bo?.order_number || bo?.id || "");
+        if (!k || seenKeys.has(k)) continue;
+        seenKeys.add(k);
+        combinedRows.push(bo);
+      }
       if (res.data && Array.isArray(res.data)) {
-        if (res.data.length === 0) {
+        if (combinedRows.length === 0) {
           setOrders([]);
           return;
         }
@@ -337,7 +352,7 @@ export function WholesaleOrdersPipelineView() {
           }
           const merged: PipelineOrder[] = [];
 
-          for (const bo of res.data) {
+          for (const bo of combinedRows) {
             const rawOrderNo = bo.order_number || `ORD-${bo.id}`;
             const orderNo = rawOrderNo;
             const cleanOrderNo = rawOrderNo.replace("-B", "");
@@ -1295,13 +1310,13 @@ export function WholesaleOrdersPipelineView() {
       { key: "return", label: "Return" },
     ];
 
-    const dateFilteredOrders = orders.filter((o) => {
-      const orderIso = extractIsoDate(o.orderDate || o.orderTime);
-      return isDateInRange(orderIso, appliedFromDate, appliedToDate);
-    });
-
     return stages.map((s, idx) => {
-      const stageOrders = dateFilteredOrders.filter((o) => o.stage === s.key);
+      const useDeliveredDate = s.key === "completed" || s.key === "return";
+      const stageOrders = orders.filter((o) => {
+        if (o.stage !== s.key) return false;
+        const dateStr = useDeliveredDate ? (o.deliveredAt || o.orderDate || o.orderTime) : (o.orderDate || o.orderTime);
+        return isDateInRange(extractIsoDate(dateStr), appliedFromDate, appliedToDate);
+      });
       const count = stageOrders.length;
       const amt = stageOrders.reduce((acc, o) => acc + o.total, 0);
       return {
@@ -1322,9 +1337,10 @@ export function WholesaleOrdersPipelineView() {
     if (!reportDrilldown) return [];
     return orders
       .filter((o) => {
-        const orderIso = extractIsoDate(o.orderDate || o.orderTime);
-        if (!isDateInRange(orderIso, appliedFromDate, appliedToDate)) return false;
-        return !reportDrilldown.stageKey || o.stage === reportDrilldown.stageKey;
+        if (reportDrilldown.stageKey && o.stage !== reportDrilldown.stageKey) return false;
+        const useDeliveredDate = o.stage === "completed" || o.stage === "return";
+        const dateStr = useDeliveredDate ? (o.deliveredAt || o.orderDate || o.orderTime) : (o.orderDate || o.orderTime);
+        return isDateInRange(extractIsoDate(dateStr), appliedFromDate, appliedToDate);
       })
       .sort(compareOrdersNewestFirst);
   }, [orders, reportDrilldown, appliedFromDate, appliedToDate]);
@@ -2436,17 +2452,15 @@ export function WholesaleOrdersPipelineView() {
           <span>From</span>
           <input
             type="date"
-            max={todayStr}
             value={fromDate}
-            onChange={(e) => setFromDate(e.target.value > todayStr ? todayStr : e.target.value)}
+            onChange={(e) => setFromDate(e.target.value)}
             className="border border-slate-300 rounded-md px-2 py-1 text-xs font-mono bg-white focus:outline-none"
           />
           <span>To</span>
           <input
             type="date"
-            max={todayStr}
             value={toDate}
-            onChange={(e) => setToDate(e.target.value > todayStr ? todayStr : e.target.value)}
+            onChange={(e) => setToDate(e.target.value)}
             className="border border-slate-300 rounded-md px-2 py-1 text-xs font-mono bg-white focus:outline-none"
           />
           <button
