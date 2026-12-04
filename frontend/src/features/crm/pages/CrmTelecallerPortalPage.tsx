@@ -39,7 +39,7 @@ import {
   BadgeCheck,
   AlertTriangle,
 } from "lucide-react";
-import { apiClient } from "@/lib/api/client";
+import { apiClient, clearApiRamCache } from "@/lib/api/client";
 import {
   getStaffMetricsInDateRange,
   getAllTelecallers,
@@ -1102,6 +1102,7 @@ export function CrmTelecallerPortalPage() {
     onEvent: (ev) => {
       const t = (ev.type || ev.event_type || "").toUpperCase();
       if (t.includes("INVENTORY") || t.includes("ORDER") || t.includes("TRANSFER") || t.includes("POS_SALE")) {
+        clearApiRamCache();
         const items = ev.data?.items || ev.metadata?.items;
         if (Array.isArray(items) && items.length > 0) {
           const byId = new Map<string, any>();
@@ -1207,7 +1208,9 @@ export function CrmTelecallerPortalPage() {
     }
 
     try {
-      const prodRes = await apiClient.get<any[]>("/api/v1/admin/products");
+      const prodRes = await apiClient.get<any[]>("/api/v1/admin/products", {
+        headers: { "Cache-Control": "no-cache" },
+      });
 
       // Normalize live SKU products & variants strictly from Admin DB (/api/v1/admin/products)
       const flattenedProducts: ProductItem[] = [];
