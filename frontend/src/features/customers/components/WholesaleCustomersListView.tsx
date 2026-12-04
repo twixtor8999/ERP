@@ -57,7 +57,8 @@ export function WholesaleCustomersListView() {
   // Filtered customer list
   const filteredCustomers = useMemo(() => {
     return customers.filter((c) => {
-      // Status filter
+      // Status filter (soft-deleted customers have status === "inactive"; hide from default "all" view)
+      if (activeFilter === "all" && c.status === "inactive") return false;
       if (activeFilter === "active" && c.status !== "active") return false;
       if (activeFilter === "inactive" && c.status !== "inactive") return false;
       if (activeFilter === "unbilled" && c.status !== "unbilled") return false;
@@ -100,7 +101,7 @@ export function WholesaleCustomersListView() {
   const activeCount = customers.filter((c) => c.status === "active").length;
   const inactiveCount = customers.filter((c) => c.status === "inactive").length;
   const unbilledCount = customers.filter((c) => c.status === "unbilled").length;
-  const allCount = customers.length;
+  const allCount = customers.filter((c) => c.status !== "inactive").length;
 
   const handleDelete = async (id: number, name: string) => {
     if (confirm(`Delete customer "${name}"?`)) {

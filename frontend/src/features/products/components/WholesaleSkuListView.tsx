@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload } from "lucide-react";
+import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
@@ -112,6 +112,19 @@ export function WholesaleSkuListView() {
       toast.success(`${target.name} marked as ${newStatus}`);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to update SKU status on server");
+    }
+  };
+
+  const handleDelete = async (skuId: number, skuName: string) => {
+    if (!confirm(`Delete SKU "${skuName}"?`)) return;
+    try {
+      await apiClient.delete(`/api/v1/admin/products/${skuId}`);
+      const updated = skus.filter((s) => s.id !== skuId);
+      setSkus(updated);
+      saveStoredSkuProducts(updated);
+      toast.success(`SKU "${skuName}" deleted`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to delete SKU on server");
     }
   };
 
@@ -588,6 +601,16 @@ export function WholesaleSkuListView() {
                             <Scissors className="w-3 h-3" />
                             Add Split
                           </button>
+                          {canSaveSku && (
+                          <button
+                            onClick={() => handleDelete(s.id, s.name)}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded text-xs font-semibold border border-rose-300 transition cursor-pointer"
+                            title="Delete SKU"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Delete
+                          </button>
+                          )}
                         </div>
                       </td>
                     </tr>
