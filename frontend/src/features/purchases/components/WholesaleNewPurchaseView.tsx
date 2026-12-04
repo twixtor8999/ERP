@@ -292,25 +292,64 @@ export function WholesaleNewPurchaseView() {
       code: String(s.id),
       defaultCost: Number(s.cost) || 0,
       defaultSell: Number(s.price) || 0,
-      gst: 5,
+      gst: Number.isFinite(Number((s as any).gst)) ? Number((s as any).gst) : 5,
     }))
   );
 
   useEffect(() => {
     let active = true;
-    fetchRealtimeInventory()
-      .then((rows) => {
-        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+    Promise.allSettled([
+      fetchRealtimeInventory(),
+      apiClient.get<any[]>("/api/v1/admin/products"),
+    ])
+      .then(([invRes, prodRes]) => {
+        if (!active) return;
+        const gstByKey = new Map<string, number>();
+        if (prodRes.status === "fulfilled" && Array.isArray(prodRes.value?.data)) {
+          for (const p of prodRes.value.data) {
+            if (p.tax_rate === null || p.tax_rate === undefined) continue;
+            const rawGst = Number(p.tax_rate);
+            if (!Number.isFinite(rawGst)) continue;
+            const normalizedGst = rawGst > 100 ? rawGst / 100 : rawGst;
+            if (p.id) gstByKey.set(String(p.id), normalizedGst);
+            const pname = String(p.display_name || p.name || "").trim().toLowerCase();
+            if (pname) gstByKey.set(`name:${pname}`, normalizedGst);
+            if (Array.isArray(p.variants)) {
+              for (const v of p.variants) {
+                if (v?.id) gstByKey.set(`var:${String(v.id)}`, normalizedGst);
+                if (v?.sku) gstByKey.set(`code:${String(v.sku).trim().toLowerCase()}`, normalizedGst);
+              }
+            }
+          }
+        }
+        const rows = invRes.status === "fulfilled" ? invRes.value : [];
+        if (!Array.isArray(rows) || rows.length === 0) return;
         setLiveSkus(
-          rows.map((r) => ({
-            id: r.id,
-            variantId: r.variantId,
-            name: r.name,
-            code: r.code || "",
-            defaultCost: Number(r.cost) || 0,
-            defaultSell: Number(r.price) || 0,
-            gst: 5,
-          }))
+          rows.map((r) => {
+            const matchedGst =
+              gstByKey.get(`var:${String(r.variantId)}`) ??
+              gstByKey.get(String(r.id)) ??
+              (r.code ? gstByKey.get(`code:${String(r.code).trim().toLowerCase()}`) : undefined) ??
+              (r.name ? gstByKey.get(`name:${String(r.name).trim().toLowerCase()}`) : undefined);
+            const fallbackGst = Number((r as any).tax_rate ?? (r as any).gst);
+            const gst =
+              matchedGst !== undefined
+                ? matchedGst
+                : Number.isFinite(fallbackGst)
+                ? fallbackGst > 100
+                  ? fallbackGst / 100
+                  : fallbackGst
+                : 5;
+            return {
+              id: r.id,
+              variantId: r.variantId,
+              name: r.name,
+              code: r.code || "",
+              defaultCost: Number(r.cost) || 0,
+              defaultSell: Number(r.price) || 0,
+              gst,
+            };
+          })
         );
       })
       .catch(() => {});
@@ -375,7 +414,7 @@ export function WholesaleNewPurchaseView() {
       const copy = [...prev];
       const cur = copy[index];
       if (!cur) return prev;
-      const gst = cur.gstPercent || sku.gst || 5;
+      const gst = Number.isFinite(sku.gst) ? Math.max(0, sku.gst) : 5;
       // Convert stored cost (incl. GST) to excl. GST rate if > 0
       const rateExcl = sku.defaultCost > 0 ? Number((sku.defaultCost / (1 + gst / 100)).toFixed(2)) : "";
       const grnIncl = typeof rateExcl === "number" ? rateExcl * (1 + gst / 100) : 0;
@@ -986,7 +1025,9 @@ export function WholesaleNewPurchaseView() {
                                 onChange={(e) => handleLineChange(idx, "gstPercent", Number(e.target.value))}
                                 className="px-2 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
                               >
-                                {[0, 5, 12, 18, 28].map((g) => (
+                                {Array.from(new Set([0, 5, 12, 18, 28, l.gstPercent]))
+                                  .sort((a, b) => a - b)
+                                  .map((g) => (
                                   <option key={g} value={g}>
                                     {g}%
                                   </option>

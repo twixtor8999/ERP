@@ -11,60 +11,7 @@ import { HsnGstRecord } from '../types';
 import { INITIAL_HSN_CODES } from '../data/mockHsnData';
 import { apiClient } from '@/lib/api/client';
 import { fetchTaxes } from '@/lib/api/apiService';
-import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
-
-const HSN_EXPORT_HEADERS = [
-  'Sl No',
-  'Dc Name',
-  'Sku No',
-  'Order Created On',
-  'UUID',
-  'Date',
-  'Order No.',
-  'Invoice No.',
-  'E Way Bill Number',
-  'IRN Number',
-  'empID',
-  'Order Taken By',
-  'Order Taken Email',
-  'Main Category',
-  'Brand',
-  'Customer Name',
-  'Party GSTIN',
-  'HSN Code',
-  'Item Name',
-  'Local Name',
-  'UOM',
-  'Quantity',
-  'Move Back',
-  'Prime Qty',
-  'Total Prime Qty',
-  'GST Rate',
-  'CESS Rate',
-  'Tax Amount',
-  'Taxable Value',
-  'SGST Amount',
-  'CGST Amount',
-  'CESS',
-  'IGST Amount',
-  'Net Amount',
-  'Cash Received',
-  'Bank Name',
-  'Bank Paid',
-  'Partial Return Remarks',
-  'Reason for Partial Return Remarks',
-  'Full Return Remarks',
-  'Reason for Full Return Remarks',
-  'Route',
-  'Pincode',
-  'ShopName',
-  'Village',
-  'Taluk',
-  'R-V',
-  'R-V-C',
-  'Source',
-];
 
 export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -212,30 +159,49 @@ export const HsnGstMasterPage: React.FC = () => {
       toast.error('Please select From and To dates');
       return;
     }
+    if (exportFromDate > exportToDate) {
+      toast.error('From date cannot be after To date');
+      return;
+    }
     setIsExporting(true);
     try {
-      const res = await apiClient.get<Array<Record<string, any>>>('/api/v1/admin/hsn-gst/export-report', {
-        params: { date_from: exportFromDate, date_to: exportToDate },
+      const res = await apiClient.get<Blob>('/api/v1/admin/hsn-gst/export-workbook', {
+        params: {
+          date_from: exportFromDate,
+          date_to: exportToDate,
+          search: searchQuery.trim() || undefined,
+        },
+        responseType: 'blob',
       });
-      const dataRows = Array.isArray(res.data) ? res.data : [];
-      if (dataRows.length === 0) {
-        toast.error(`No invoiced/delivered orders found between ${exportFromDate} and ${exportToDate}`);
-        return;
-      }
-      const rows = dataRows.map((rec) =>
-        HSN_EXPORT_HEADERS.map((h) => (rec[h] !== undefined && rec[h] !== null ? rec[h] : ''))
-      );
-      downloadExcelXlsx(
-        `BJPR_GST_HSN_REPORT_${exportFromDate}_TO_${exportToDate}.xlsx`,
-        'data',
-        HSN_EXPORT_HEADERS,
-        rows,
-        undefined,
-        { plainNumbers: true }
-      );
-      toast.success(`Exported GST HSN Report (.xlsx · ${rows.length} rows)`);
+
+      const disposition = String(res.headers?.['content-disposition'] || '');
+      const match = disposition.match(/filename="?([^"]+)"?/i);
+      const filename = match?.[1] || `HSN_GST_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+      const blobUrl = URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+
+      toast.success(`Exported ${filename}`);
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || 'Failed to export GST HSN report');
+      let errMsg = 'Failed to export HSN & GST workbook';
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.detail) errMsg = String(parsed.detail);
+        } catch {
+          // ignore blob parse error
+        }
+      } else if (err?.response?.data?.detail) {
+        errMsg = String(err.response.data.detail);
+      }
+      toast.error(errMsg);
     } finally {
       setIsExporting(false);
     }

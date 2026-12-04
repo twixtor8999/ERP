@@ -1,4 +1,14 @@
-export type DeletedEntityType = 'order' | 'sku' | 'customer' | 'trip' | 'expense' | 'audit';
+export type DeletedEntityType =
+  | 'order'
+  | 'purchase'
+  | 'sku'
+  | 'customer'
+  | 'employee'
+  | 'supplier'
+  | 'incentive'
+  | 'trip'
+  | 'expense'
+  | 'audit';
 
 export interface DeletedRecord {
   id: string;

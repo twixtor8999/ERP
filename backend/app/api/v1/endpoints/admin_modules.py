@@ -58,6 +58,7 @@ from app.models import (
     Expense,
     IncentiveRule,
     IncentiveScheme,
+    InventoryReservation,
     Invoice,
     Order,
     OrderItem,
@@ -248,6 +249,9 @@ def list_admin_products(
         stmt = stmt.where(Product.category_id == category_id)
 
     products = db.scalars(stmt).all()
+    deleted_product_ids = _active_deleted_ids(db, current_user.organization_id, ("sku", "product"))
+    if deleted_product_ids:
+        products = [p for p in products if p.id not in deleted_product_ids]
 
     # Preload auxiliary lookups for speed
     categories = {c.id: c for c in db.scalars(select(ProductCategory).where(
@@ -2251,8 +2255,40 @@ def _ensure_deleted_records_table(db: Session) -> None:
             "CREATE INDEX IF NOT EXISTS ix_deleted_vault_org ON deleted_records_vault (organization_id, created_at DESC)"
         )
     )
+    try:
+        db.execute(text("ALTER TABLE deleted_records_vault ADD COLUMN IF NOT EXISTS metadata_json TEXT"))
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            db.execute(text("ALTER TABLE deleted_records_vault ADD COLUMN metadata_json TEXT"))
+            db.commit()
+        except Exception:
+            db.rollback()
     db.commit()
     _DELETED_RECORDS_TABLE_READY = True
+
+
+def _active_deleted_ids(
+    db: Session,
+    org_id: str,
+    entity_types: tuple[str, ...],
+) -> set[str]:
+    _ensure_deleted_records_table(db)
+    if not entity_types:
+        return set()
+    rows = db.execute(
+        text(
+            """
+            SELECT original_id, LOWER(entity_type)
+            FROM deleted_records_vault
+            WHERE organization_id = :org_id AND status = 'deleted'
+            """
+        ),
+        {"org_id": org_id},
+    ).all()
+    allowed = {t.lower() for t in entity_types}
+    return {str(r[0]) for r in rows if (r[1] or "").lower() in allowed}
 
 
 def _log_deleted_record(
@@ -2266,6 +2302,7 @@ def _log_deleted_record(
     amount: float,
     deleted_by: str,
     reason: str | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> None:
     _ensure_deleted_records_table(db)
     ist_now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %I:%M %p")
@@ -2273,8 +2310,8 @@ def _log_deleted_record(
         text(
             """
             INSERT INTO deleted_records_vault
-            (id, organization_id, original_id, entity_type, title, identifier, details, amount, deleted_at, deleted_by, reason, status)
-            VALUES (:id, :org_id, :original_id, :entity_type, :title, :identifier, :details, :amount, :deleted_at, :deleted_by, :reason, 'deleted')
+            (id, organization_id, original_id, entity_type, title, identifier, details, amount, deleted_at, deleted_by, reason, status, metadata_json)
+            VALUES (:id, :org_id, :original_id, :entity_type, :title, :identifier, :details, :amount, :deleted_at, :deleted_by, :reason, 'deleted', :metadata_json)
             """
         ),
         {
@@ -2289,6 +2326,7 @@ def _log_deleted_record(
             "deleted_at": ist_now,
             "deleted_by": (deleted_by or "Admin")[:150],
             "reason": (reason or "User requested delete").strip() or "User requested delete",
+            "metadata_json": json.dumps(metadata) if metadata else None,
         },
     )
 
@@ -2342,31 +2380,176 @@ def restore_deleted_record(
     org_id = current_user.organization_id
     row = db.execute(
         text(
-            "SELECT id, entity_type, original_id, title FROM deleted_records_vault WHERE id = :id AND organization_id = :org_id"
+            "SELECT id, entity_type, original_id, title, status, metadata_json FROM deleted_records_vault WHERE id = :id AND organization_id = :org_id"
         ),
         {"id": record_id, "org_id": org_id},
     ).first()
     if not row:
         raise HTTPException(status_code=404, detail="Deleted record not found")
+    if (row[4] or "").lower() == "restored":
+        raise HTTPException(status_code=400, detail="Record is already restored")
 
     entity_type = (row[1] or "").lower()
     original_id = row[2]
+    meta: dict[str, Any] = {}
+    if row[5]:
+        try:
+            meta = json.loads(row[5]) or {}
+        except Exception:
+            meta = {}
+
+    touched_variant_ids: list[str] = []
+    touched_branch_id: str | None = None
+    invalidate_orders = False
+
     if entity_type == "customer":
         c = db.scalar(select(Customer).where(Customer.id == original_id, Customer.organization_id == org_id))
         if c:
             c.is_active = True
     elif entity_type in ("product", "sku"):
-        p = db.scalar(select(Product).where(Product.id == original_id, Product.organization_id == org_id))
+        p = db.scalar(
+            select(Product)
+            .options(joinedload(Product.variants))
+            .where(Product.id == original_id, Product.organization_id == org_id)
+        )
         if p:
             p.is_active = True
+            for v in p.variants:
+                v.is_active = True
     elif entity_type == "employee":
         emp = db.scalar(select(Employee).where(Employee.id == original_id, Employee.organization_id == org_id))
         if emp:
             emp.is_active = True
+            emp.status = str(meta.get("prev_status") or "ACTIVE")
+    elif entity_type in ("supplier", "vendor"):
+        sup = db.scalar(select(Supplier).where(Supplier.id == original_id, Supplier.organization_id == org_id))
+        if sup:
+            sup.is_active = True
+    elif entity_type == "incentive":
+        scheme = db.scalar(
+            select(IncentiveScheme).where(IncentiveScheme.id == original_id, IncentiveScheme.organization_id == org_id)
+        )
+        if scheme:
+            scheme.is_active = True
+    elif entity_type == "purchase":
+        po = db.scalar(
+            select(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.items))
+            .where(PurchaseOrder.id == original_id, PurchaseOrder.organization_id == org_id)
+        )
+        if not po:
+            raise HTTPException(status_code=404, detail="Purchase order record no longer exists in database")
+        prev_status = str(meta.get("prev_status") or "APPROVED")
+        po.status = prev_status
+        had_stock = bool(meta.get("had_stock", prev_status.upper() == "APPROVED"))
+        if had_stock and po.items:
+            warehouse = db.scalar(
+                select(Warehouse).where(Warehouse.organization_id == org_id, Warehouse.branch_id == po.branch_id)
+            ) or db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
+            touched_branch_id = po.branch_id or (warehouse.branch_id if warehouse else None)
+            for item in po.items:
+                qty = abs(Decimal(str(item.quantity or 0)))
+                if qty <= Decimal("0"):
+                    continue
+                sb = db.scalar(
+                    select(StockBalance)
+                    .where(
+                        StockBalance.organization_id == org_id,
+                        StockBalance.product_variant_id == item.product_variant_id,
+                    )
+                    .with_for_update()
+                    .limit(1)
+                )
+                eff_cost = Decimal(str(item.unit_price or 0))
+                if sb:
+                    opening_on_hand = Decimal(str(sb.quantity_on_hand or 0))
+                    sb.quantity_on_hand = opening_on_hand + qty
+                    sb.quantity_available = max(
+                        Decimal("0.0000"),
+                        sb.quantity_on_hand - Decimal(str(sb.quantity_reserved or 0)),
+                    )
+                    if eff_cost > Decimal("0.00"):
+                        sb.average_unit_cost = eff_cost
+                    sb.total_value = sb.quantity_on_hand * Decimal(str(sb.average_unit_cost or eff_cost))
+                    closing_on_hand = sb.quantity_on_hand
+                    if sb.branch_id:
+                        touched_branch_id = sb.branch_id
+                elif warehouse:
+                    opening_on_hand = Decimal("0.0000")
+                    closing_on_hand = qty
+                    sb = StockBalance(
+                        id=str(uuid.uuid4()),
+                        organization_id=org_id,
+                        branch_id=warehouse.branch_id,
+                        warehouse_id=warehouse.id,
+                        product_variant_id=item.product_variant_id,
+                        quantity_on_hand=qty,
+                        quantity_reserved=Decimal("0.0000"),
+                        quantity_available=qty,
+                        average_unit_cost=eff_cost,
+                        total_value=qty * eff_cost,
+                    )
+                    db.add(sb)
+                else:
+                    opening_on_hand = Decimal("0.0000")
+                    closing_on_hand = qty
+                if warehouse:
+                    record_stock_movement(
+                        db,
+                        org_id=org_id,
+                        branch_id=sb.branch_id if sb else warehouse.branch_id,
+                        warehouse_id=sb.warehouse_id if sb else warehouse.id,
+                        variant_id=item.product_variant_id,
+                        movement_type="PURCHASE",
+                        quantity=qty,
+                        opening_qty=opening_on_hand,
+                        closing_qty=closing_on_hand,
+                        unit_cost=eff_cost,
+                        reference_type="PURCHASE_INVOICE",
+                        reference_id=po.po_number,
+                        notes=f"Restored purchase {po.po_number}",
+                        created_by=current_user.user_id,
+                    )
+                touched_variant_ids.append(item.product_variant_id)
     elif entity_type == "order":
-        ord_obj = db.scalar(select(Order).where(Order.id == original_id, Order.organization_id == org_id))
+        ord_obj = db.scalar(
+            select(Order)
+            .options(joinedload(Order.items))
+            .where(Order.id == original_id, Order.organization_id == org_id)
+        )
         if ord_obj:
-            ord_obj.status = "PLACED"
+            prev_status = str(meta.get("prev_status") or "PLACED")
+            if prev_status.upper() == "CANCELLED":
+                prev_status = "PLACED"
+            ord_obj.status = prev_status
+            ord_obj.cancelled_at = None
+            ord_obj.cancellation_reason = None
+            invalidate_orders = True
+            touched_branch_id = ord_obj.branch_id
+            if prev_status.upper() not in ("DELIVERED", "RETURNED", "CANCELLED"):
+                has_active_resv = db.scalar(
+                    select(InventoryReservation.id).where(
+                        InventoryReservation.organization_id == org_id,
+                        InventoryReservation.reference_type == "ORDER",
+                        InventoryReservation.reference_id == ord_obj.id,
+                        InventoryReservation.is_released.is_(False),
+                    )
+                )
+                if not has_active_resv:
+                    for oi in ord_obj.items or []:
+                        qty = Decimal(str(oi.quantity or 0))
+                        if oi.product_variant_id and qty > Decimal("0"):
+                            reserve_order_item_stock(
+                                db=db,
+                                org_id=org_id,
+                                order_id=ord_obj.id,
+                                variant_id=oi.product_variant_id,
+                                qty=qty,
+                                order_number=ord_obj.order_number,
+                                actor_id=current_user.user_id,
+                                branch_id=ord_obj.branch_id,
+                            )
+                            touched_variant_ids.append(oi.product_variant_id)
     elif entity_type in ("trip", "vehicle"):
         veh = db.scalar(select(Vehicle).where(Vehicle.id == original_id, Vehicle.organization_id == org_id))
         if veh:
@@ -2385,6 +2568,18 @@ def restore_deleted_record(
         {"restored_at": ist_now, "restored_by": restored_by, "id": record_id, "org_id": org_id},
     )
     db.commit()
+    if invalidate_orders:
+        invalidate_crm_orders_cache(org_id)
+    if touched_variant_ids:
+        broadcast_inventory_updates_sync(
+            db=db,
+            org_id=org_id,
+            branch_id=touched_branch_id,
+            event_type="INVENTORY_UPDATED",
+            variant_ids=touched_variant_ids,
+            summary=f"Restored {entity_type} {row[3]}",
+            actor_id=current_user.user_id,
+        )
     return {"id": record_id, "status": "restored", "restoredAt": ist_now, "restoredBy": restored_by}
 
 
@@ -2606,6 +2801,9 @@ def list_admin_customers(
             stmt = stmt.where(Customer.branch_id.is_(None))
     elif eff_bid:
         stmt = stmt.where(Customer.branch_id == eff_bid)
+    deleted_customer_ids = _active_deleted_ids(db, current_user.organization_id, ("customer",))
+    if deleted_customer_ids:
+        stmt = stmt.where(Customer.id.not_in(deleted_customer_ids))
     if search and search.strip():
         s = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -3137,6 +3335,9 @@ def list_admin_employees(
         .where(Employee.organization_id == current_user.organization_id)
         .order_by(Employee.created_at.desc())
     ).all()
+    deleted_emp_ids = _active_deleted_ids(db, current_user.organization_id, ("employee",))
+    if deleted_emp_ids:
+        emps = [e for e in emps if e.id not in deleted_emp_ids]
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
 
@@ -3326,8 +3527,21 @@ def delete_admin_employee(
     )
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
+    prev_status = emp.status or "ACTIVE"
     emp.is_active = False
     emp.status = "INACTIVE"
+    _log_deleted_record(
+        db=db,
+        org_id=current_user.organization_id,
+        original_id=emp.id,
+        entity_type="employee",
+        title=f"{emp.first_name} {emp.last_name or ''}".strip() or "Employee",
+        identifier=emp.employee_code or emp.phone or emp.id[:8],
+        details=f"Phone: {emp.phone or '-'} · Previous status: {prev_status}",
+        amount=float(emp.base_salary or 0),
+        deleted_by=current_user.email or current_user.phone or "Admin",
+        metadata={"prev_status": prev_status},
+    )
     db.commit()
     return {"id": emp.id, "message": "Employee deleted"}
 
@@ -3609,6 +3823,8 @@ def list_admin_incentives(
             .order_by(IncentiveScheme.name)
         ).all()
 
+    schemes = [s for s in schemes if s.is_active]
+
     rules_by_scheme: dict[str, list[IncentiveRule]] = {}
     scheme_ids = [s.id for s in schemes]
     if scheme_ids:
@@ -3720,9 +3936,18 @@ def delete_admin_incentive(
     if not scheme:
         raise HTTPException(status_code=404, detail="Incentive scheme not found")
 
-    for rule in db.scalars(select(IncentiveRule).where(IncentiveRule.scheme_id == scheme.id)).all():
-        db.delete(rule)
-    db.delete(scheme)
+    scheme.is_active = False
+    _log_deleted_record(
+        db=db,
+        org_id=org_id,
+        original_id=scheme.id,
+        entity_type="incentive",
+        title=scheme.name,
+        identifier=scheme.code,
+        details=f"Type: {scheme.scheme_type} · Basis: {scheme.calculation_basis}",
+        amount=0.0,
+        deleted_by=current_user.email or current_user.phone or "Admin",
+    )
     db.commit()
     return {"id": scheme.id, "message": "Incentive scheme deleted"}
 
@@ -4197,7 +4422,7 @@ def list_admin_suppliers(
 ) -> list[dict[str, Any]]:
     sups = db.scalars(
         select(Supplier)
-        .where(Supplier.organization_id == current_user.organization_id)
+        .where(Supplier.organization_id == current_user.organization_id, Supplier.is_active.is_(True))
         .order_by(Supplier.company_name)
     ).all()
 
@@ -4255,7 +4480,10 @@ def list_admin_purchases(
     query = (
         select(PurchaseOrder)
         .options(joinedload(PurchaseOrder.items))
-        .where(PurchaseOrder.organization_id == current_user.organization_id)
+        .where(
+            PurchaseOrder.organization_id == current_user.organization_id,
+            PurchaseOrder.status != "DELETED",
+        )
         .order_by(PurchaseOrder.created_at.desc())
     )
     if date_from:
@@ -4343,6 +4571,17 @@ def delete_admin_supplier(
     if not sup:
         raise HTTPException(status_code=404, detail="Supplier not found")
     sup.is_active = False
+    _log_deleted_record(
+        db=db,
+        org_id=current_user.organization_id,
+        original_id=sup.id,
+        entity_type="supplier",
+        title=sup.company_name or "Vendor",
+        identifier=sup.supplier_code or sup.phone or sup.id[:8],
+        details=f"Contact: {sup.contact_person or '-'} · Phone: {sup.phone or '-'}",
+        amount=float(sup.current_balance or 0),
+        deleted_by=current_user.email or current_user.phone or "Admin",
+    )
     db.commit()
     return {"id": sup.id, "message": "Supplier deleted"}
 
@@ -4375,10 +4614,12 @@ def delete_admin_purchase(
 
     po_number = po.po_number
     po_norm = (po_number or "").strip().lower()
+    prev_status = po.status or "APPROVED"
     item_count = len(po.items or [])
     po_amount = float(po.total_amount or 0)
     touched_variant_ids: list[str] = []
     touched_branch_id: str | None = po.branch_id
+    had_stock = False
 
     # Reverse stock movements & StockBalance created when this purchase was received
     purchase_mvs = db.scalars(
@@ -4391,6 +4632,7 @@ def delete_admin_purchase(
     ).all()
 
     if purchase_mvs:
+        had_stock = True
         for mv in purchase_mvs:
             qty = abs(Decimal(str(mv.quantity or 0)))
             if qty > Decimal("0"):
@@ -4415,6 +4657,7 @@ def delete_admin_purchase(
                 touched_variant_ids.append(mv.product_variant_id)
             db.delete(mv)
     elif (po.status or "").upper() == "APPROVED":
+        had_stock = True
         for item in po.items or []:
             qty = abs(Decimal(str(item.quantity or 0)))
             if qty <= Decimal("0"):
@@ -4443,16 +4686,17 @@ def delete_admin_purchase(
         db=db,
         org_id=org_id,
         original_id=po.id,
-        entity_type="order",
+        entity_type="purchase",
         title=f"Purchase {po_number}",
         identifier=po_number,
         details=f"Deleted purchase order ({item_count} item(s))",
         amount=po_amount,
         deleted_by=current_user.email or current_user.phone or "Admin",
         reason="Deleted from Purchase List",
+        metadata={"prev_status": prev_status, "had_stock": had_stock},
     )
 
-    db.delete(po)
+    po.status = "DELETED"
     db.commit()
 
     if touched_variant_ids:
@@ -8108,6 +8352,7 @@ def update_crm_order_stage(
             )
         elif stage == "cancelled":
             cancel_reason = payload.cancel_reason or "Cancelled by admin"
+            prev_order_status = order.status or "PLACED"
             order.status = "CANCELLED"
             order.cancelled_at = now_utc
             order.cancellation_reason = cancel_reason
@@ -8129,6 +8374,7 @@ def update_crm_order_stage(
                 amount=float(order.total_amount or 0),
                 deleted_by=current_user.email or current_user.phone or "Admin",
                 reason=cancel_reason,
+                metadata={"prev_status": prev_order_status},
             )
         
         db.commit()
@@ -9119,6 +9365,364 @@ def get_realtime_inventory(
             "stockValue": round(closing * cost, 2),
         })
     return rows
+
+
+@router.get("/hsn-gst/export-report", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_report(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return 49-column GST & HSN line-item rows for invoiced/delivered orders in [date_from, date_to]."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+    return _build_hsn_gst_order_report_rows(db, current_user.organization_id, d_from, d_to)
+
+
+@router.get("/hsn-gst/export-workbook", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_workbook(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    search: str | None = Query(default=None, description="Optional search filter"),
+    branch_id: str | None = Query(default=None, description="Optional branch ID"),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Export complete multi-sheet HSN & GST Excel workbook (.xlsx) from authorized DB records."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+    if d_from > d_to:
+        raise HTTPException(status_code=400, detail="date_from cannot be after date_to")
+
+    org_id = current_user.organization_id
+    raw_branch = (branch_id or x_branch_id or "").strip()
+    effective_branch_id: str | None = None
+    branch_scope_label = (
+        "All Branches (Super Admin)"
+        if current_user.is_super_admin
+        else f"Permitted Branches ({len(current_user.branch_ids)})"
+    )
+    if raw_branch and raw_branch.lower() != "all":
+        if not current_user.can_access_branch(raw_branch):
+            raise HTTPException(status_code=403, detail="Access denied to requested branch")
+        effective_branch_id = raw_branch
+        branch_obj = db.scalar(
+            select(Branch).where(Branch.id == raw_branch, Branch.organization_id == org_id)
+        )
+        branch_scope_label = branch_obj.branch_name if branch_obj else raw_branch
+
+    org_obj = db.scalar(select(Organization).where(Organization.id == org_id))
+    org_name = (org_obj.name if org_obj and org_obj.name else "Organization").strip()
+    safe_org_prefix = re.sub(r"[^A-Za-z0-9]+", "_", org_name).strip("_") or "Organization"
+
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = datetime.now(ist)
+
+    def _fmt_ist_date(dt_val: datetime | None) -> str:
+        if dt_val is None:
+            return ""
+        dt_ist = dt_val.astimezone(ist) if dt_val.tzinfo else dt_val.replace(tzinfo=UTC).astimezone(ist)
+        return dt_ist.strftime("%d-%m-%Y %I:%M %p")
+
+    def _norm_gst(raw_val: Any) -> float | None:
+        if raw_val is None:
+            return None
+        val = float(raw_val)
+        return round(val / 100.0 if val > 100 else val, 2)
+
+    # 1. Fetch all authorized tax configurations (org-scoped + shared defaults if any)
+    tax_configs = db.scalars(
+        select(ProductTaxConfiguration)
+        .where(
+            (ProductTaxConfiguration.organization_id == org_id)
+            | (ProductTaxConfiguration.organization_id.is_(None))
+        )
+        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.name.asc())
+    ).all()
+    tax_by_id = {tc.id: tc for tc in tax_configs}
+
+    # 2. Fetch all non-deleted products for this organization (no pagination cap)
+    deleted_prod_ids = _active_deleted_ids(db, org_id, ("sku", "product"))
+    all_products = db.scalars(
+        select(Product)
+        .where(Product.organization_id == org_id)
+        .order_by(Product.name.asc())
+    ).all()
+    products = [p for p in all_products if p.id not in deleted_prod_ids]
+
+    prod_ids = [p.id for p in products]
+    variants_by_prod: dict[str, list[ProductVariant]] = {}
+    variant_ids: list[str] = []
+    if prod_ids:
+        for v in db.scalars(
+            select(ProductVariant)
+            .where(ProductVariant.product_id.in_(prod_ids))
+            .order_by(ProductVariant.sku.asc())
+        ).all():
+            variants_by_prod.setdefault(v.product_id, []).append(v)
+            variant_ids.append(v.id)
+
+    barcode_by_variant: dict[str, str] = {}
+    if variant_ids:
+        for bc in db.scalars(
+            select(ProductBarcode)
+            .where(ProductBarcode.product_variant_id.in_(variant_ids))
+            .order_by(ProductBarcode.is_primary.desc(), ProductBarcode.created_at.asc())
+        ).all():
+            if bc.product_variant_id not in barcode_by_variant and bc.barcode:
+                barcode_by_variant[bc.product_variant_id] = bc.barcode
+
+    cat_map = {
+        c.id: c.name
+        for c in db.scalars(
+            select(ProductCategory).where(
+                (ProductCategory.organization_id == org_id)
+                | (ProductCategory.organization_id.is_(None))
+            )
+        ).all()
+    }
+
+    # Calculate exact SKU & Product counts per tax_config_id (no double counting)
+    sku_count_by_tax: dict[str, int] = {}
+    prod_ids_by_tax: dict[str, set[str]] = {}
+    for p in products:
+        if not p.tax_config_id:
+            continue
+        prod_ids_by_tax.setdefault(p.tax_config_id, set()).add(p.id)
+        p_vars = variants_by_prod.get(p.id, [])
+        sku_count_by_tax[p.tax_config_id] = sku_count_by_tax.get(p.tax_config_id, 0) + (len(p_vars) if p_vars else 1)
+
+    q = (search or "").strip().lower()
+
+    # Sheet 2: HSN & GST Master
+    master_rows: list[list[Any]] = []
+    filtered_tax_configs: list[ProductTaxConfiguration] = []
+    for tc in tax_configs:
+        hsn_code = (tc.hsn_sac_code or "").strip()
+        desc = (tc.name or tc.description or "").strip()
+        gst_pct = _norm_gst(tc.tax_rate)
+        if q:
+            hay = f"{hsn_code} {desc} {gst_pct if gst_pct is not None else ''}".lower()
+            if q not in hay:
+                continue
+        filtered_tax_configs.append(tc)
+
+    for idx, tc in enumerate(filtered_tax_configs, start=1):
+        master_rows.append([
+            idx,
+            (tc.hsn_sac_code or "").strip(),
+            (tc.name or tc.description or "").strip(),
+            _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
+            sku_count_by_tax.get(tc.id, 0),
+            _fmt_ist_date(tc.created_at),
+            _fmt_ist_date(tc.updated_at),
+            "Active" if tc.is_active else "Inactive",
+        ])
+
+    # Sheet 3: SKU Mapping (every matching product/variant, including unmapped without inventing HSN)
+    sku_mapping_rows: list[list[Any]] = []
+    sku_sl = 0
+    for p in products:
+        tc = tax_by_id.get(p.tax_config_id) if p.tax_config_id else None
+        hsn_code = (tc.hsn_sac_code or "").strip() if tc else ""
+        hsn_desc = (tc.name or tc.description or "").strip() if tc else ""
+        gst_pct = _norm_gst(tc.tax_rate) if (tc and tc.tax_rate is not None) else ""
+        cat_name = cat_map.get(p.category_id or "", "")
+        p_status = "Active" if p.is_active else "Inactive"
+        p_vars = variants_by_prod.get(p.id, [])
+
+        entries = p_vars if p_vars else [None]
+        for v in entries:
+            sku_code = (v.sku if v and v.sku else "") or (p.code or "")
+            barcode = barcode_by_variant.get(v.id, "") if v else ""
+            prod_name = (v.variant_name if v and v.variant_name and v.variant_name != p.name else p.name) or p.name
+            if q:
+                hay = f"{prod_name} {sku_code} {barcode} {hsn_code} {hsn_desc} {gst_pct} {cat_name}".lower()
+                if q not in hay:
+                    continue
+            sku_sl += 1
+            sku_mapping_rows.append([
+                sku_sl,
+                prod_name,
+                sku_code,
+                barcode,
+                hsn_code,
+                hsn_desc,
+                gst_pct,
+                cat_name,
+                p_status,
+            ])
+
+    # Sheet 4: GST Summary (HSN-wise, deduplicated by HSN Code if multiple tax configs share one)
+    summary_by_hsn: dict[str, dict[str, Any]] = {}
+    for tc in filtered_tax_configs:
+        hsn_key = (tc.hsn_sac_code or "").strip() or f"NO-HSN-{tc.id[:8]}"
+        entry = summary_by_hsn.setdefault(
+            hsn_key,
+            {
+                "hsn": (tc.hsn_sac_code or "").strip(),
+                "desc": (tc.name or tc.description or "").strip(),
+                "gst": _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
+                "sku_count": 0,
+                "prod_ids": set(),
+            },
+        )
+        entry["sku_count"] += sku_count_by_tax.get(tc.id, 0)
+        entry["prod_ids"].update(prod_ids_by_tax.get(tc.id, set()))
+
+    summary_rows: list[list[Any]] = [
+        [
+            item["hsn"],
+            item["desc"],
+            item["gst"],
+            item["sku_count"],
+            len(item["prod_ids"]),
+        ]
+        for item in summary_by_hsn.values()
+    ]
+
+    # Sheet 1: 49-column Order GST & HSN Report ("data" sheet)
+    order_report_dicts = _build_hsn_gst_order_report_rows(
+        db=db,
+        org_id=org_id,
+        d_from=d_from,
+        d_to=d_to,
+        branch_id=effective_branch_id,
+    )
+    if q:
+        order_report_dicts = [
+            rec
+            for rec in order_report_dicts
+            if q
+            in (
+                f"{rec.get('HSN Code', '')} {rec.get('Item Name', '')} {rec.get('Sku No', '')} "
+                f"{rec.get('Customer Name', '')} {rec.get('Order No.', '')} {rec.get('GST Rate', '')}"
+            ).lower()
+        ]
+    order_report_rows = [
+        [rec.get(h, "") if rec.get(h, "") is not None else "" for h in HSN_ORDER_REPORT_HEADERS]
+        for rec in order_report_dicts
+    ]
+
+    # Build .xlsx workbook with openpyxl
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    header_fill = PatternFill(start_color="0F2D59", end_color="0F2D59", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    header_align = Alignment(horizontal="left", vertical="center")
+
+    def _populate_sheet(ws: Any, title: str, headers: list[str], rows: list[list[Any]]) -> None:
+        ws.title = title[:31]
+        ws.append(headers)
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = header_align
+        for r in rows:
+            ws.append(r)
+        ws.freeze_panes = "A2"
+        if headers:
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, len(rows) + 1)}"
+        for col_idx, h in enumerate(headers, start=1):
+            max_len = len(str(h))
+            for r in rows[:200]:
+                if col_idx - 1 < len(r):
+                    val_len = len(str(r[col_idx - 1] or ""))
+                    if val_len > max_len:
+                        max_len = val_len
+            ws.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 12), 45)
+
+    # Sheet 1: data (49-column Order GST & HSN Report)
+    _populate_sheet(wb.active, "data", HSN_ORDER_REPORT_HEADERS, order_report_rows)
+
+    # Sheet 2: HSN & GST Master
+    _populate_sheet(
+        wb.create_sheet(),
+        "HSN & GST Master",
+        [
+            "Serial Number",
+            "HSN Code",
+            "Description",
+            "GST Rate (%)",
+            "Number of SKUs Using It",
+            "Created Date",
+            "Last Updated Date",
+            "Record Status",
+        ],
+        master_rows,
+    )
+
+    # Sheet 3: SKU Mapping
+    _populate_sheet(
+        wb.create_sheet(),
+        "SKU Mapping",
+        [
+            "Serial Number",
+            "Product Name",
+            "SKU Code",
+            "Barcode",
+            "HSN Code",
+            "HSN Description",
+            "GST Rate (%)",
+            "Product Category",
+            "Product Status",
+        ],
+        sku_mapping_rows,
+    )
+
+    # Sheet 4: GST Summary
+    _populate_sheet(
+        wb.create_sheet(),
+        "GST Summary",
+        [
+            "HSN Code",
+            "Description",
+            "GST Rate",
+            "Total Mapped SKUs",
+            "Product Count",
+        ],
+        summary_rows,
+    )
+
+    # Sheet 5: Export Information
+    info_rows = [
+        ["Organization Name", org_name],
+        ["Selected Branch / Permitted Scope", branch_scope_label],
+        ["Export Date and Time (IST)", now_ist.strftime("%d-%m-%Y %I:%M:%S %p")],
+        ["Selected From Date", d_from.isoformat()],
+        ["Selected To Date", d_to.isoformat()],
+        ["Applied Search Filter", search.strip() if search and search.strip() else "None"],
+        ["Order GST Report Rows (data)", len(order_report_rows)],
+        ["HSN & GST Master Records", len(master_rows)],
+        ["SKU Mapping Rows", len(sku_mapping_rows)],
+        ["GST Summary Rows", len(summary_rows)],
+    ]
+    _populate_sheet(wb.create_sheet(), "Export Information", ["Field", "Value"], info_rows)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"{safe_org_prefix}_HSN_GST_{now_ist.strftime('%Y-%m-%d')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @router.get("/inventory/stock-movements", dependencies=[Depends(require_admin_user)])
@@ -10112,31 +10716,75 @@ def list_settlement_old_returns(
     ]
 
 
-@router.get("/hsn-gst/export-report", dependencies=[Depends(require_admin_user)])
-def export_hsn_gst_report(
-    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
-    date_to: str = Query(..., description="End date YYYY-MM-DD"),
-    current_user: AuthContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
+HSN_ORDER_REPORT_HEADERS = [
+    "Sl No",
+    "Dc Name",
+    "Sku No",
+    "Order Created On",
+    "UUID",
+    "Date",
+    "Order No.",
+    "Invoice No.",
+    "E Way Bill Number",
+    "IRN Number",
+    "empID",
+    "Order Taken By",
+    "Order Taken Email",
+    "Main Category",
+    "Brand",
+    "Customer Name",
+    "Party GSTIN",
+    "HSN Code",
+    "Item Name",
+    "Local Name",
+    "UOM",
+    "Quantity",
+    "Move Back",
+    "Prime Qty",
+    "Total Prime Qty",
+    "GST Rate",
+    "CESS Rate",
+    "Tax Amount",
+    "Taxable Value",
+    "SGST Amount",
+    "CGST Amount",
+    "CESS",
+    "IGST Amount",
+    "Net Amount",
+    "Cash Received",
+    "Bank Name",
+    "Bank Paid",
+    "Partial Return Remarks",
+    "Reason for Partial Return Remarks",
+    "Full Return Remarks",
+    "Reason for Full Return Remarks",
+    "Route",
+    "Pincode",
+    "ShopName",
+    "Village",
+    "Taluk",
+    "R-V",
+    "R-V-C",
+    "Source",
+]
+
+
+def _build_hsn_gst_order_report_rows(
+    db: Session,
+    org_id: str,
+    d_from: date,
+    d_to: date,
+    branch_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Return 49-column GST & HSN line-item rows for invoiced/delivered orders in [date_from, date_to]."""
-    try:
-        d_from = date.fromisoformat(date_from.strip()[:10])
-        d_to = date.fromisoformat(date_to.strip()[:10])
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
-
+    """Build 49-column GST & HSN line-item rows for invoiced/delivered orders in [d_from, d_to]."""
     ist = ZoneInfo("Asia/Kolkata")
-    org_id = current_user.organization_id
-
-    orders = db.scalars(
-        select(Order)
-        .where(
-            Order.organization_id == org_id,
-            Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed"]),
-        )
-        .order_by(Order.order_date.asc(), Order.created_at.asc())
-    ).all()
+    stmt = select(Order).where(
+        Order.organization_id == org_id,
+        Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed"]),
+    )
+    if branch_id:
+        stmt = stmt.where(Order.branch_id == branch_id)
+    orders = db.scalars(stmt.order_by(Order.order_date.asc(), Order.created_at.asc())).all()
 
     def _to_ist_dt(dt_val: datetime | None) -> datetime | None:
         if dt_val is None:
@@ -10374,6 +11022,364 @@ def export_hsn_gst_report(
     return rows
 
 
+@router.get("/hsn-gst/export-report", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_report(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return 49-column GST & HSN line-item rows for invoiced/delivered orders in [date_from, date_to]."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+    return _build_hsn_gst_order_report_rows(db, current_user.organization_id, d_from, d_to)
+
+
+@router.get("/hsn-gst/export-workbook", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_workbook(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    search: str | None = Query(default=None, description="Optional search filter"),
+    branch_id: str | None = Query(default=None, description="Optional branch ID"),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Export complete multi-sheet HSN & GST Excel workbook (.xlsx) from authorized DB records."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+    if d_from > d_to:
+        raise HTTPException(status_code=400, detail="date_from cannot be after date_to")
+
+    org_id = current_user.organization_id
+    raw_branch = (branch_id or x_branch_id or "").strip()
+    effective_branch_id: str | None = None
+    branch_scope_label = (
+        "All Branches (Super Admin)"
+        if current_user.is_super_admin
+        else f"Permitted Branches ({len(current_user.branch_ids)})"
+    )
+    if raw_branch and raw_branch.lower() != "all":
+        if not current_user.can_access_branch(raw_branch):
+            raise HTTPException(status_code=403, detail="Access denied to requested branch")
+        effective_branch_id = raw_branch
+        branch_obj = db.scalar(
+            select(Branch).where(Branch.id == raw_branch, Branch.organization_id == org_id)
+        )
+        branch_scope_label = branch_obj.branch_name if branch_obj else raw_branch
+
+    org_obj = db.scalar(select(Organization).where(Organization.id == org_id))
+    org_name = (org_obj.name if org_obj and org_obj.name else "Organization").strip()
+    safe_org_prefix = re.sub(r"[^A-Za-z0-9]+", "_", org_name).strip("_") or "Organization"
+
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = datetime.now(ist)
+
+    def _fmt_ist_date(dt_val: datetime | None) -> str:
+        if dt_val is None:
+            return ""
+        dt_ist = dt_val.astimezone(ist) if dt_val.tzinfo else dt_val.replace(tzinfo=UTC).astimezone(ist)
+        return dt_ist.strftime("%d-%m-%Y %I:%M %p")
+
+    def _norm_gst(raw_val: Any) -> float | None:
+        if raw_val is None:
+            return None
+        val = float(raw_val)
+        return round(val / 100.0 if val > 100 else val, 2)
+
+    # 1. Fetch all authorized tax configurations (org-scoped + shared defaults if any)
+    tax_configs = db.scalars(
+        select(ProductTaxConfiguration)
+        .where(
+            (ProductTaxConfiguration.organization_id == org_id)
+            | (ProductTaxConfiguration.organization_id.is_(None))
+        )
+        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.name.asc())
+    ).all()
+    tax_by_id = {tc.id: tc for tc in tax_configs}
+
+    # 2. Fetch all non-deleted products for this organization (no pagination cap)
+    deleted_prod_ids = _active_deleted_ids(db, org_id, ("sku", "product"))
+    all_products = db.scalars(
+        select(Product)
+        .where(Product.organization_id == org_id)
+        .order_by(Product.name.asc())
+    ).all()
+    products = [p for p in all_products if p.id not in deleted_prod_ids]
+
+    prod_ids = [p.id for p in products]
+    variants_by_prod: dict[str, list[ProductVariant]] = {}
+    variant_ids: list[str] = []
+    if prod_ids:
+        for v in db.scalars(
+            select(ProductVariant)
+            .where(ProductVariant.product_id.in_(prod_ids))
+            .order_by(ProductVariant.sku.asc())
+        ).all():
+            variants_by_prod.setdefault(v.product_id, []).append(v)
+            variant_ids.append(v.id)
+
+    barcode_by_variant: dict[str, str] = {}
+    if variant_ids:
+        for bc in db.scalars(
+            select(ProductBarcode)
+            .where(ProductBarcode.product_variant_id.in_(variant_ids))
+            .order_by(ProductBarcode.is_primary.desc(), ProductBarcode.created_at.asc())
+        ).all():
+            if bc.product_variant_id not in barcode_by_variant and bc.barcode:
+                barcode_by_variant[bc.product_variant_id] = bc.barcode
+
+    cat_map = {
+        c.id: c.name
+        for c in db.scalars(
+            select(ProductCategory).where(
+                (ProductCategory.organization_id == org_id)
+                | (ProductCategory.organization_id.is_(None))
+            )
+        ).all()
+    }
+
+    # Calculate exact SKU & Product counts per tax_config_id (no double counting)
+    sku_count_by_tax: dict[str, int] = {}
+    prod_ids_by_tax: dict[str, set[str]] = {}
+    for p in products:
+        if not p.tax_config_id:
+            continue
+        prod_ids_by_tax.setdefault(p.tax_config_id, set()).add(p.id)
+        p_vars = variants_by_prod.get(p.id, [])
+        sku_count_by_tax[p.tax_config_id] = sku_count_by_tax.get(p.tax_config_id, 0) + (len(p_vars) if p_vars else 1)
+
+    q = (search or "").strip().lower()
+
+    # Sheet 2: HSN & GST Master
+    master_rows: list[list[Any]] = []
+    filtered_tax_configs: list[ProductTaxConfiguration] = []
+    for tc in tax_configs:
+        hsn_code = (tc.hsn_sac_code or "").strip()
+        desc = (tc.name or tc.description or "").strip()
+        gst_pct = _norm_gst(tc.tax_rate)
+        if q:
+            hay = f"{hsn_code} {desc} {gst_pct if gst_pct is not None else ''}".lower()
+            if q not in hay:
+                continue
+        filtered_tax_configs.append(tc)
+
+    for idx, tc in enumerate(filtered_tax_configs, start=1):
+        master_rows.append([
+            idx,
+            (tc.hsn_sac_code or "").strip(),
+            (tc.name or tc.description or "").strip(),
+            _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
+            sku_count_by_tax.get(tc.id, 0),
+            _fmt_ist_date(tc.created_at),
+            _fmt_ist_date(tc.updated_at),
+            "Active" if tc.is_active else "Inactive",
+        ])
+
+    # Sheet 3: SKU Mapping (every matching product/variant, including unmapped without inventing HSN)
+    sku_mapping_rows: list[list[Any]] = []
+    sku_sl = 0
+    for p in products:
+        tc = tax_by_id.get(p.tax_config_id) if p.tax_config_id else None
+        hsn_code = (tc.hsn_sac_code or "").strip() if tc else ""
+        hsn_desc = (tc.name or tc.description or "").strip() if tc else ""
+        gst_pct = _norm_gst(tc.tax_rate) if (tc and tc.tax_rate is not None) else ""
+        cat_name = cat_map.get(p.category_id or "", "")
+        p_status = "Active" if p.is_active else "Inactive"
+        p_vars = variants_by_prod.get(p.id, [])
+
+        entries = p_vars if p_vars else [None]
+        for v in entries:
+            sku_code = (v.sku if v and v.sku else "") or (p.code or "")
+            barcode = barcode_by_variant.get(v.id, "") if v else ""
+            prod_name = (v.variant_name if v and v.variant_name and v.variant_name != p.name else p.name) or p.name
+            if q:
+                hay = f"{prod_name} {sku_code} {barcode} {hsn_code} {hsn_desc} {gst_pct} {cat_name}".lower()
+                if q not in hay:
+                    continue
+            sku_sl += 1
+            sku_mapping_rows.append([
+                sku_sl,
+                prod_name,
+                sku_code,
+                barcode,
+                hsn_code,
+                hsn_desc,
+                gst_pct,
+                cat_name,
+                p_status,
+            ])
+
+    # Sheet 4: GST Summary (HSN-wise, deduplicated by HSN Code if multiple tax configs share one)
+    summary_by_hsn: dict[str, dict[str, Any]] = {}
+    for tc in filtered_tax_configs:
+        hsn_key = (tc.hsn_sac_code or "").strip() or f"NO-HSN-{tc.id[:8]}"
+        entry = summary_by_hsn.setdefault(
+            hsn_key,
+            {
+                "hsn": (tc.hsn_sac_code or "").strip(),
+                "desc": (tc.name or tc.description or "").strip(),
+                "gst": _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
+                "sku_count": 0,
+                "prod_ids": set(),
+            },
+        )
+        entry["sku_count"] += sku_count_by_tax.get(tc.id, 0)
+        entry["prod_ids"].update(prod_ids_by_tax.get(tc.id, set()))
+
+    summary_rows: list[list[Any]] = [
+        [
+            item["hsn"],
+            item["desc"],
+            item["gst"],
+            item["sku_count"],
+            len(item["prod_ids"]),
+        ]
+        for item in summary_by_hsn.values()
+    ]
+
+    # Sheet 1: 49-column Order GST & HSN Report ("data" sheet)
+    order_report_dicts = _build_hsn_gst_order_report_rows(
+        db=db,
+        org_id=org_id,
+        d_from=d_from,
+        d_to=d_to,
+        branch_id=effective_branch_id,
+    )
+    if q:
+        order_report_dicts = [
+            rec
+            for rec in order_report_dicts
+            if q
+            in (
+                f"{rec.get('HSN Code', '')} {rec.get('Item Name', '')} {rec.get('Sku No', '')} "
+                f"{rec.get('Customer Name', '')} {rec.get('Order No.', '')} {rec.get('GST Rate', '')}"
+            ).lower()
+        ]
+    order_report_rows = [
+        [rec.get(h, "") if rec.get(h, "") is not None else "" for h in HSN_ORDER_REPORT_HEADERS]
+        for rec in order_report_dicts
+    ]
+
+    # Build .xlsx workbook with openpyxl
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    header_fill = PatternFill(start_color="0F2D59", end_color="0F2D59", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    header_align = Alignment(horizontal="left", vertical="center")
+
+    def _populate_sheet(ws: Any, title: str, headers: list[str], rows: list[list[Any]]) -> None:
+        ws.title = title[:31]
+        ws.append(headers)
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = header_align
+        for r in rows:
+            ws.append(r)
+        ws.freeze_panes = "A2"
+        if headers:
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, len(rows) + 1)}"
+        for col_idx, h in enumerate(headers, start=1):
+            max_len = len(str(h))
+            for r in rows[:200]:
+                if col_idx - 1 < len(r):
+                    val_len = len(str(r[col_idx - 1] or ""))
+                    if val_len > max_len:
+                        max_len = val_len
+            ws.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 12), 45)
+
+    # Sheet 1: data (49-column Order GST & HSN Report)
+    _populate_sheet(wb.active, "data", HSN_ORDER_REPORT_HEADERS, order_report_rows)
+
+    # Sheet 2: HSN & GST Master
+    _populate_sheet(
+        wb.create_sheet(),
+        "HSN & GST Master",
+        [
+            "Serial Number",
+            "HSN Code",
+            "Description",
+            "GST Rate (%)",
+            "Number of SKUs Using It",
+            "Created Date",
+            "Last Updated Date",
+            "Record Status",
+        ],
+        master_rows,
+    )
+
+    # Sheet 3: SKU Mapping
+    _populate_sheet(
+        wb.create_sheet(),
+        "SKU Mapping",
+        [
+            "Serial Number",
+            "Product Name",
+            "SKU Code",
+            "Barcode",
+            "HSN Code",
+            "HSN Description",
+            "GST Rate (%)",
+            "Product Category",
+            "Product Status",
+        ],
+        sku_mapping_rows,
+    )
+
+    # Sheet 4: GST Summary
+    _populate_sheet(
+        wb.create_sheet(),
+        "GST Summary",
+        [
+            "HSN Code",
+            "Description",
+            "GST Rate",
+            "Total Mapped SKUs",
+            "Product Count",
+        ],
+        summary_rows,
+    )
+
+    # Sheet 5: Export Information
+    info_rows = [
+        ["Organization Name", org_name],
+        ["Selected Branch / Permitted Scope", branch_scope_label],
+        ["Export Date and Time (IST)", now_ist.strftime("%d-%m-%Y %I:%M:%S %p")],
+        ["Selected From Date", d_from.isoformat()],
+        ["Selected To Date", d_to.isoformat()],
+        ["Applied Search Filter", search.strip() if search and search.strip() else "None"],
+        ["Order GST Report Rows (data)", len(order_report_rows)],
+        ["HSN & GST Master Records", len(master_rows)],
+        ["SKU Mapping Rows", len(sku_mapping_rows)],
+        ["GST Summary Rows", len(summary_rows)],
+    ]
+    _populate_sheet(wb.create_sheet(), "Export Information", ["Field", "Value"], info_rows)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"{safe_org_prefix}_HSN_GST_{now_ist.strftime('%Y-%m-%d')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
 @router.post("/storage/migrate-to-r2", dependencies=[Depends(require_admin_user)])
 def migrate_inline_media_to_r2(
     current_user: AuthContext = Depends(get_current_user),
@@ -10534,6 +11540,364 @@ def list_b2b_customer_carts(
             "items": items_list,
         })
     return rows
+
+
+@router.get("/hsn-gst/export-report", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_report(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return 49-column GST & HSN line-item rows for invoiced/delivered orders in [date_from, date_to]."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+    return _build_hsn_gst_order_report_rows(db, current_user.organization_id, d_from, d_to)
+
+
+@router.get("/hsn-gst/export-workbook", dependencies=[Depends(require_admin_user)])
+def export_hsn_gst_workbook(
+    date_from: str = Query(..., description="Start date YYYY-MM-DD"),
+    date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    search: str | None = Query(default=None, description="Optional search filter"),
+    branch_id: str | None = Query(default=None, description="Optional branch ID"),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Export complete multi-sheet HSN & GST Excel workbook (.xlsx) from authorized DB records."""
+    try:
+        d_from = date.fromisoformat(date_from.strip()[:10])
+        d_to = date.fromisoformat(date_to.strip()[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
+    if d_from > d_to:
+        raise HTTPException(status_code=400, detail="date_from cannot be after date_to")
+
+    org_id = current_user.organization_id
+    raw_branch = (branch_id or x_branch_id or "").strip()
+    effective_branch_id: str | None = None
+    branch_scope_label = (
+        "All Branches (Super Admin)"
+        if current_user.is_super_admin
+        else f"Permitted Branches ({len(current_user.branch_ids)})"
+    )
+    if raw_branch and raw_branch.lower() != "all":
+        if not current_user.can_access_branch(raw_branch):
+            raise HTTPException(status_code=403, detail="Access denied to requested branch")
+        effective_branch_id = raw_branch
+        branch_obj = db.scalar(
+            select(Branch).where(Branch.id == raw_branch, Branch.organization_id == org_id)
+        )
+        branch_scope_label = branch_obj.branch_name if branch_obj else raw_branch
+
+    org_obj = db.scalar(select(Organization).where(Organization.id == org_id))
+    org_name = (org_obj.name if org_obj and org_obj.name else "Organization").strip()
+    safe_org_prefix = re.sub(r"[^A-Za-z0-9]+", "_", org_name).strip("_") or "Organization"
+
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = datetime.now(ist)
+
+    def _fmt_ist_date(dt_val: datetime | None) -> str:
+        if dt_val is None:
+            return ""
+        dt_ist = dt_val.astimezone(ist) if dt_val.tzinfo else dt_val.replace(tzinfo=UTC).astimezone(ist)
+        return dt_ist.strftime("%d-%m-%Y %I:%M %p")
+
+    def _norm_gst(raw_val: Any) -> float | None:
+        if raw_val is None:
+            return None
+        val = float(raw_val)
+        return round(val / 100.0 if val > 100 else val, 2)
+
+    # 1. Fetch all authorized tax configurations (org-scoped + shared defaults if any)
+    tax_configs = db.scalars(
+        select(ProductTaxConfiguration)
+        .where(
+            (ProductTaxConfiguration.organization_id == org_id)
+            | (ProductTaxConfiguration.organization_id.is_(None))
+        )
+        .order_by(ProductTaxConfiguration.hsn_sac_code.asc(), ProductTaxConfiguration.name.asc())
+    ).all()
+    tax_by_id = {tc.id: tc for tc in tax_configs}
+
+    # 2. Fetch all non-deleted products for this organization (no pagination cap)
+    deleted_prod_ids = _active_deleted_ids(db, org_id, ("sku", "product"))
+    all_products = db.scalars(
+        select(Product)
+        .where(Product.organization_id == org_id)
+        .order_by(Product.name.asc())
+    ).all()
+    products = [p for p in all_products if p.id not in deleted_prod_ids]
+
+    prod_ids = [p.id for p in products]
+    variants_by_prod: dict[str, list[ProductVariant]] = {}
+    variant_ids: list[str] = []
+    if prod_ids:
+        for v in db.scalars(
+            select(ProductVariant)
+            .where(ProductVariant.product_id.in_(prod_ids))
+            .order_by(ProductVariant.sku.asc())
+        ).all():
+            variants_by_prod.setdefault(v.product_id, []).append(v)
+            variant_ids.append(v.id)
+
+    barcode_by_variant: dict[str, str] = {}
+    if variant_ids:
+        for bc in db.scalars(
+            select(ProductBarcode)
+            .where(ProductBarcode.product_variant_id.in_(variant_ids))
+            .order_by(ProductBarcode.is_primary.desc(), ProductBarcode.created_at.asc())
+        ).all():
+            if bc.product_variant_id not in barcode_by_variant and bc.barcode:
+                barcode_by_variant[bc.product_variant_id] = bc.barcode
+
+    cat_map = {
+        c.id: c.name
+        for c in db.scalars(
+            select(ProductCategory).where(
+                (ProductCategory.organization_id == org_id)
+                | (ProductCategory.organization_id.is_(None))
+            )
+        ).all()
+    }
+
+    # Calculate exact SKU & Product counts per tax_config_id (no double counting)
+    sku_count_by_tax: dict[str, int] = {}
+    prod_ids_by_tax: dict[str, set[str]] = {}
+    for p in products:
+        if not p.tax_config_id:
+            continue
+        prod_ids_by_tax.setdefault(p.tax_config_id, set()).add(p.id)
+        p_vars = variants_by_prod.get(p.id, [])
+        sku_count_by_tax[p.tax_config_id] = sku_count_by_tax.get(p.tax_config_id, 0) + (len(p_vars) if p_vars else 1)
+
+    q = (search or "").strip().lower()
+
+    # Sheet 2: HSN & GST Master
+    master_rows: list[list[Any]] = []
+    filtered_tax_configs: list[ProductTaxConfiguration] = []
+    for tc in tax_configs:
+        hsn_code = (tc.hsn_sac_code or "").strip()
+        desc = (tc.name or tc.description or "").strip()
+        gst_pct = _norm_gst(tc.tax_rate)
+        if q:
+            hay = f"{hsn_code} {desc} {gst_pct if gst_pct is not None else ''}".lower()
+            if q not in hay:
+                continue
+        filtered_tax_configs.append(tc)
+
+    for idx, tc in enumerate(filtered_tax_configs, start=1):
+        master_rows.append([
+            idx,
+            (tc.hsn_sac_code or "").strip(),
+            (tc.name or tc.description or "").strip(),
+            _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
+            sku_count_by_tax.get(tc.id, 0),
+            _fmt_ist_date(tc.created_at),
+            _fmt_ist_date(tc.updated_at),
+            "Active" if tc.is_active else "Inactive",
+        ])
+
+    # Sheet 3: SKU Mapping (every matching product/variant, including unmapped without inventing HSN)
+    sku_mapping_rows: list[list[Any]] = []
+    sku_sl = 0
+    for p in products:
+        tc = tax_by_id.get(p.tax_config_id) if p.tax_config_id else None
+        hsn_code = (tc.hsn_sac_code or "").strip() if tc else ""
+        hsn_desc = (tc.name or tc.description or "").strip() if tc else ""
+        gst_pct = _norm_gst(tc.tax_rate) if (tc and tc.tax_rate is not None) else ""
+        cat_name = cat_map.get(p.category_id or "", "")
+        p_status = "Active" if p.is_active else "Inactive"
+        p_vars = variants_by_prod.get(p.id, [])
+
+        entries = p_vars if p_vars else [None]
+        for v in entries:
+            sku_code = (v.sku if v and v.sku else "") or (p.code or "")
+            barcode = barcode_by_variant.get(v.id, "") if v else ""
+            prod_name = (v.variant_name if v and v.variant_name and v.variant_name != p.name else p.name) or p.name
+            if q:
+                hay = f"{prod_name} {sku_code} {barcode} {hsn_code} {hsn_desc} {gst_pct} {cat_name}".lower()
+                if q not in hay:
+                    continue
+            sku_sl += 1
+            sku_mapping_rows.append([
+                sku_sl,
+                prod_name,
+                sku_code,
+                barcode,
+                hsn_code,
+                hsn_desc,
+                gst_pct,
+                cat_name,
+                p_status,
+            ])
+
+    # Sheet 4: GST Summary (HSN-wise, deduplicated by HSN Code if multiple tax configs share one)
+    summary_by_hsn: dict[str, dict[str, Any]] = {}
+    for tc in filtered_tax_configs:
+        hsn_key = (tc.hsn_sac_code or "").strip() or f"NO-HSN-{tc.id[:8]}"
+        entry = summary_by_hsn.setdefault(
+            hsn_key,
+            {
+                "hsn": (tc.hsn_sac_code or "").strip(),
+                "desc": (tc.name or tc.description or "").strip(),
+                "gst": _norm_gst(tc.tax_rate) if tc.tax_rate is not None else "",
+                "sku_count": 0,
+                "prod_ids": set(),
+            },
+        )
+        entry["sku_count"] += sku_count_by_tax.get(tc.id, 0)
+        entry["prod_ids"].update(prod_ids_by_tax.get(tc.id, set()))
+
+    summary_rows: list[list[Any]] = [
+        [
+            item["hsn"],
+            item["desc"],
+            item["gst"],
+            item["sku_count"],
+            len(item["prod_ids"]),
+        ]
+        for item in summary_by_hsn.values()
+    ]
+
+    # Sheet 1: 49-column Order GST & HSN Report ("data" sheet)
+    order_report_dicts = _build_hsn_gst_order_report_rows(
+        db=db,
+        org_id=org_id,
+        d_from=d_from,
+        d_to=d_to,
+        branch_id=effective_branch_id,
+    )
+    if q:
+        order_report_dicts = [
+            rec
+            for rec in order_report_dicts
+            if q
+            in (
+                f"{rec.get('HSN Code', '')} {rec.get('Item Name', '')} {rec.get('Sku No', '')} "
+                f"{rec.get('Customer Name', '')} {rec.get('Order No.', '')} {rec.get('GST Rate', '')}"
+            ).lower()
+        ]
+    order_report_rows = [
+        [rec.get(h, "") if rec.get(h, "") is not None else "" for h in HSN_ORDER_REPORT_HEADERS]
+        for rec in order_report_dicts
+    ]
+
+    # Build .xlsx workbook with openpyxl
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    header_fill = PatternFill(start_color="0F2D59", end_color="0F2D59", fill_type="solid")
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    header_align = Alignment(horizontal="left", vertical="center")
+
+    def _populate_sheet(ws: Any, title: str, headers: list[str], rows: list[list[Any]]) -> None:
+        ws.title = title[:31]
+        ws.append(headers)
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = header_align
+        for r in rows:
+            ws.append(r)
+        ws.freeze_panes = "A2"
+        if headers:
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, len(rows) + 1)}"
+        for col_idx, h in enumerate(headers, start=1):
+            max_len = len(str(h))
+            for r in rows[:200]:
+                if col_idx - 1 < len(r):
+                    val_len = len(str(r[col_idx - 1] or ""))
+                    if val_len > max_len:
+                        max_len = val_len
+            ws.column_dimensions[get_column_letter(col_idx)].width = min(max(max_len + 4, 12), 45)
+
+    # Sheet 1: data (49-column Order GST & HSN Report)
+    _populate_sheet(wb.active, "data", HSN_ORDER_REPORT_HEADERS, order_report_rows)
+
+    # Sheet 2: HSN & GST Master
+    _populate_sheet(
+        wb.create_sheet(),
+        "HSN & GST Master",
+        [
+            "Serial Number",
+            "HSN Code",
+            "Description",
+            "GST Rate (%)",
+            "Number of SKUs Using It",
+            "Created Date",
+            "Last Updated Date",
+            "Record Status",
+        ],
+        master_rows,
+    )
+
+    # Sheet 3: SKU Mapping
+    _populate_sheet(
+        wb.create_sheet(),
+        "SKU Mapping",
+        [
+            "Serial Number",
+            "Product Name",
+            "SKU Code",
+            "Barcode",
+            "HSN Code",
+            "HSN Description",
+            "GST Rate (%)",
+            "Product Category",
+            "Product Status",
+        ],
+        sku_mapping_rows,
+    )
+
+    # Sheet 4: GST Summary
+    _populate_sheet(
+        wb.create_sheet(),
+        "GST Summary",
+        [
+            "HSN Code",
+            "Description",
+            "GST Rate",
+            "Total Mapped SKUs",
+            "Product Count",
+        ],
+        summary_rows,
+    )
+
+    # Sheet 5: Export Information
+    info_rows = [
+        ["Organization Name", org_name],
+        ["Selected Branch / Permitted Scope", branch_scope_label],
+        ["Export Date and Time (IST)", now_ist.strftime("%d-%m-%Y %I:%M:%S %p")],
+        ["Selected From Date", d_from.isoformat()],
+        ["Selected To Date", d_to.isoformat()],
+        ["Applied Search Filter", search.strip() if search and search.strip() else "None"],
+        ["Order GST Report Rows (data)", len(order_report_rows)],
+        ["HSN & GST Master Records", len(master_rows)],
+        ["SKU Mapping Rows", len(sku_mapping_rows)],
+        ["GST Summary Rows", len(summary_rows)],
+    ]
+    _populate_sheet(wb.create_sheet(), "Export Information", ["Field", "Value"], info_rows)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"{safe_org_prefix}_HSN_GST_{now_ist.strftime('%Y-%m-%d')}.xlsx"
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 

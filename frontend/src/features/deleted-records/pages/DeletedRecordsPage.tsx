@@ -64,8 +64,8 @@ export const DeletedRecordsPage: React.FC = () => {
       toast.success(`Record "${rec.title}" successfully restored!`, {
         description: `Entity reinstated back into active ${rec.entityType.toUpperCase()} database records.`,
       });
-    } catch {
-      toast.error('Failed to restore record');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to restore record');
     } finally {
       setRestoringId(null);
     }
@@ -121,8 +121,12 @@ export const DeletedRecordsPage: React.FC = () => {
     const counts: Record<DeletedEntityType | 'all', number> = {
       all: 0,
       order: 0,
+      purchase: 0,
       sku: 0,
       customer: 0,
+      employee: 0,
+      supplier: 0,
+      incentive: 0,
       trip: 0,
       expense: 0,
       audit: 0,
@@ -142,9 +146,13 @@ export const DeletedRecordsPage: React.FC = () => {
     switch (type) {
       case 'order':
         return <ShoppingBag className="w-3.5 h-3.5 text-blue-600" />;
+      case 'purchase':
+        return <Receipt className="w-3.5 h-3.5 text-violet-600" />;
       case 'sku':
         return <Package className="w-3.5 h-3.5 text-amber-600" />;
       case 'customer':
+      case 'employee':
+      case 'supplier':
         return <Users className="w-3.5 h-3.5 text-emerald-600" />;
       case 'trip':
         return <Truck className="w-3.5 h-3.5 text-indigo-600" />;
@@ -235,9 +243,13 @@ export const DeletedRecordsPage: React.FC = () => {
           {[
             { id: 'all', label: 'All' },
             { id: 'order', label: `Orders (${typeCounts.order})` },
+            { id: 'purchase', label: `Purchases (${typeCounts.purchase})` },
             { id: 'sku', label: `SKUs (${typeCounts.sku})` },
             { id: 'customer', label: `Customers (${typeCounts.customer})` },
-            { id: 'trip', label: `Trips (${typeCounts.trip})` },
+            { id: 'employee', label: `Employees (${typeCounts.employee})` },
+            { id: 'supplier', label: `Vendors (${typeCounts.supplier})` },
+            { id: 'incentive', label: `Schemes (${typeCounts.incentive})` },
+            { id: 'trip', label: `Vehicles (${typeCounts.trip})` },
             { id: 'expense', label: `Expenses (${typeCounts.expense})` },
           ].map((pill) => (
             <button
