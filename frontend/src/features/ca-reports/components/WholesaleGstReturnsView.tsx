@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Printer, Search, CheckCircle } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth.store';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
 import { computeGstReturnData } from '../data/mockCaReports';
+import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
 
 interface Props {
@@ -58,7 +59,103 @@ export const WholesaleGstReturnsView: React.FC<Props> = ({
   };
 
   const handleExport = () => {
-    toast.success(`Exported GSTR-${returnType} official filing dataset (Excel/CSV)`);
+    const periodSlug = returnType === '9' ? financialYear.replace(/\s+/g, '_') : returnMonth;
+    if (returnType === '1') {
+      if (gstData.gstr1.b2bRows.length > 0) {
+        downloadExcelXlsx(
+          `GSTR1_B2B_${periodSlug}.xlsx`,
+          'b2b',
+          ['Date', 'Invoice No', 'Customer', 'GSTIN', 'Taxable Value', 'Tax', 'Total'],
+          gstData.gstr1.b2bRows.map((r) => [
+            r.date,
+            r.invoiceNo,
+            r.customer,
+            r.gstin,
+            r.taxable,
+            r.tax,
+            r.total,
+          ]),
+          undefined,
+          { plainNumbers: true }
+        );
+      } else {
+        downloadExcelXlsx(
+          `GSTR1_Summary_${periodSlug}.xlsx`,
+          'GSTR-1 Summary',
+          ['Period', 'Company', 'GSTIN', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Invoices', 'Credit Notes'],
+          [[
+            periodLabel,
+            companyName,
+            companyGstin,
+            gstData.gstr1.taxableValue,
+            gstData.gstr1.igst,
+            gstData.gstr1.cgst,
+            gstData.gstr1.sgst,
+            gstData.gstr1.invoicesCount,
+            gstData.gstr1.creditNotesCount,
+          ]],
+          undefined,
+          { plainNumbers: true }
+        );
+      }
+    } else if (returnType === '2') {
+      downloadExcelXlsx(
+        `GSTR2_ITC_${periodSlug}.xlsx`,
+        'GSTR-2 ITC',
+        ['Rate', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Total Tax'],
+        gstData.gstr2.rateRows.map((rr) => [
+          rr.rate,
+          rr.taxable,
+          rr.igst,
+          rr.cgst,
+          rr.sgst,
+          rr.totalTax,
+        ]),
+        undefined,
+        { plainNumbers: true }
+      );
+    } else if (returnType === '3b') {
+      downloadExcelXlsx(
+        `GSTR3B_${periodSlug}.xlsx`,
+        '3.1',
+        ['Nature of Supplies', 'Total Taxable Value', 'Integrated Tax', 'Central Tax', 'State/UT Tax', 'Cess'],
+        [
+          [
+            '(a) Outward taxable supplies (other than zero rated, nil rated and exempted)',
+            gstData.gstr3b.taxableOutward,
+            gstData.gstr3b.igst,
+            gstData.gstr3b.cgst,
+            gstData.gstr3b.sgst,
+            0,
+          ],
+          ['(b) Outward taxable supplies (zero rated)', 0, 0, 0, 0, 0],
+          ['(c) Other outward supplies (nil rated, exempted)', 0, 0, 0, 0, 0],
+          ['(d) Inward supplies (liable to reverse charge)', 0, 0, 0, 0, 0],
+          ['(e) Non-GST outward supplies', 0, 0, 0, 0, 0],
+        ],
+        undefined,
+        { plainNumbers: true }
+      );
+    } else {
+      downloadExcelXlsx(
+        `GSTR9_${periodSlug}.xlsx`,
+        'GSTR-9',
+        ['Financial Year', 'Company', 'GSTIN', 'Invoices', 'Taxable Turnover', 'Total Output Tax', 'Total ITC Availed', 'Net Tax Paid in Cash'],
+        [[
+          financialYear,
+          companyName,
+          companyGstin,
+          gstData.gstr9.ordersCount,
+          gstData.gstr9.turnover,
+          gstData.gstr9.outputTax,
+          gstData.gstr9.itcAvailed,
+          gstData.gstr9.paidInCash,
+        ]],
+        undefined,
+        { plainNumbers: true }
+      );
+    }
+    toast.success(`Exported GSTR-${returnType.toUpperCase()} Excel (.xlsx)`);
   };
 
   const handlePrint = () => {
