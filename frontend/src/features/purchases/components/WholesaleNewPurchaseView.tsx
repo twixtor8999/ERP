@@ -634,7 +634,7 @@ export function WholesaleNewPurchaseView() {
         invoice_no: newPurchase.invoiceNo,
         vendor_name: newPurchase.vendorName,
         po_date: newPurchase.date,
-        round_up: Number(roundUp) || 0,
+        round_up: Number(summary.roundUp) || 0,
         items: mappedLines.map((l) => ({
           sku_name: l.skuName,
           qty: Number(l.qty) || 0,

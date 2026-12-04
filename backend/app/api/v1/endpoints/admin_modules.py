@@ -2526,6 +2526,8 @@ def restore_deleted_record(
             ord_obj.status = prev_status
             ord_obj.cancelled_at = None
             ord_obj.cancellation_reason = None
+            if ord_obj.delivery_notes:
+                ord_obj.delivery_notes = re.sub(r"\s*\[IDEM:[^\]]+\]", "", ord_obj.delivery_notes).strip() or None
             invalidate_orders = True
             touched_branch_id = ord_obj.branch_id
             if prev_status.upper() not in ("DELIVERED", "RETURNED", "CANCELLED"):
@@ -8341,13 +8343,32 @@ def update_crm_order_stage(
 
     if order:
         if effective_idem_key and _extract_delivery_note_tag(order.delivery_notes, "IDEM") == effective_idem_key:
+            replayed_restocked = 0.0
+            if stage == "cancelled":
+                has_unreleased = db.scalar(
+                    select(InventoryReservation.id).where(
+                        InventoryReservation.organization_id == org_id,
+                        InventoryReservation.reference_type == "ORDER",
+                        InventoryReservation.reference_id == order.id,
+                        InventoryReservation.is_released.is_(False),
+                    )
+                )
+                if has_unreleased:
+                    replayed_restocked = release_order_reservations_on_cancel(
+                        db=db,
+                        org_id=org_id,
+                        order=order,
+                        reason=payload.cancel_reason or "Cancelled by admin",
+                        actor_id=current_user.user_id,
+                    )
+                    db.commit()
             return {
                 "status": "success",
                 "idempotent_replay": True,
                 "order_id": order.id,
                 "stage": stage,
                 "db_status": order.status,
-                "restocked_qty": 0.0,
+                "restocked_qty": replayed_restocked,
             }
         if effective_idem_key:
             order.delivery_notes = _upsert_delivery_note_tag(order.delivery_notes, "IDEM", effective_idem_key)
