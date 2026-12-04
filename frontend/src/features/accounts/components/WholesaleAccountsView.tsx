@@ -16,7 +16,10 @@ import { toast } from "sonner";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getStoredSkus } from "../../inventory/data/mockInventory";
 import { getStoredExpenses, loadExpensesFromApi, saveStoredExpenses } from "../../expenses/data/mockExpenses";
+import { fetchLiveSkuProducts } from "../../products/data/mockProducts";
+import { loadPurchasesFromApi, saveStoredPurchases } from "../../purchases/data/mockPurchases";
 import { fetchAccounts, fetchCrmOrders } from "@/lib/api/apiService";
+import { useRealtimeStream } from "@/lib/realtime/useRealtimeStream";
 import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
@@ -97,12 +100,16 @@ export function WholesaleAccountsView() {
   const [allDatesActive, setAllDatesActive] = useState(false);
   const [apiRev, setApiRev] = useState(0);
 
-  useEffect(() => {
+  const refreshAccountsData = () => {
     let active = true;
     Promise.allSettled([
       fetchAccounts(),
       loadExpensesFromApi().then((list) => {
         if (active && list.length > 0) saveStoredExpenses(list);
+      }),
+      fetchLiveSkuProducts(),
+      loadPurchasesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredPurchases(list);
       }),
       fetchCrmOrders(500),
     ]).then(() => {
@@ -111,8 +118,20 @@ export function WholesaleAccountsView() {
     return () => {
       active = false;
     };
+  };
+
+  useEffect(() => {
+    return refreshAccountsData();
   }, []);
-  void apiRev;
+
+  useRealtimeStream({
+    onEvent: (ev) => {
+      const t = (ev.type || ev.event_type || "").toUpperCase();
+      if (t.includes("ORDER") || t.includes("INVENTORY") || t.includes("PURCHASE") || t.includes("EXPENSE")) {
+        refreshAccountsData();
+      }
+    },
+  });
   const [pageSearch, setPageSearch] = useState("");
 
   // Sub-tabs on Credit & Debit: 'sheet' | 'list' | 'heads'
@@ -303,7 +322,7 @@ export function WholesaleAccountsView() {
       bankTotalIn: bTotIn,
       bankTotalOut: bTotOut,
     };
-  }, [appliedFromDate, appliedToDate, allDatesActive, manualEntries]);
+  }, [appliedFromDate, appliedToDate, allDatesActive, manualEntries, apiRev]);
 
   // Filter transactions by pageSearch
   const filteredCashRows = useMemo(() => {
@@ -381,7 +400,7 @@ export function WholesaleAccountsView() {
       profitAndReserves: profit,
       totalLiabilities: totLiab,
     };
-  }, [cashClosing, bankClosing, customAssets, customLiabilities]);
+  }, [cashClosing, bankClosing, customAssets, customLiabilities, apiRev]);
 
   // Handlers
   const handleExport = () => {

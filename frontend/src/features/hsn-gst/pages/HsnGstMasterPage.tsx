@@ -8,7 +8,6 @@ import {
   Download,
 } from 'lucide-react';
 import { HsnGstRecord } from '../types';
-import { INITIAL_HSN_CODES } from '../data/mockHsnData';
 import { apiClient } from '@/lib/api/client';
 import { fetchTaxes } from '@/lib/api/apiService';
 import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
@@ -68,7 +67,7 @@ const HSN_EXPORT_HEADERS = [
 
 export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
-  const [hsnList, setHsnList] = useState<HsnGstRecord[]>(() => INITIAL_HSN_CODES);
+  const [hsnList, setHsnList] = useState<HsnGstRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [exportFromDate, setExportFromDate] = useState('2026-11-03');
   const [exportToDate, setExportToDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -77,42 +76,53 @@ export const HsnGstMasterPage: React.FC = () => {
   useEffect(() => {
     let active = true;
     Promise.allSettled([
-      apiClient.get<any[]>('/api/v1/admin/products'),
+      apiClient.get<any[]>('/api/v1/admin/products', { headers: { 'Cache-Control': 'no-cache' } }),
       fetchTaxes(),
     ]).then(([prodRes, taxRes]) => {
       if (!active) return;
       const byCode = new Map<string, HsnGstRecord>();
-      INITIAL_HSN_CODES.forEach((h) => byCode.set(h.code, h));
+      const skuCounts = new Map<string, number>();
 
       if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value.data)) {
         prodRes.value.data.forEach((p: any) => {
           const code = String(p.hsn_code || '').trim();
           if (!code) return;
-          const rawGst = Number(p.tax_rate ?? 5);
-          const gst = rawGst > 100 ? rawGst / 100 : rawGst;
-          if (!byCode.has(code)) {
-            byCode.set(code, {
-              code,
-              desc: p.category || p.display_name || p.name || 'SKU Category',
-              gst,
-              updatedAt: new Date().toLocaleDateString('en-IN'),
-            });
-          }
+          const varCount = Array.isArray(p.variants) && p.variants.length > 0 ? p.variants.length : 1;
+          skuCounts.set(code, (skuCounts.get(code) || 0) + varCount);
         });
       }
 
       if (taxRes.status === 'fulfilled' && Array.isArray(taxRes.value)) {
         taxRes.value.forEach((t: any) => {
-          const code = String(t.hsn_code || t.code || '').trim();
-          if (!code || byCode.has(code)) return;
+          const code = String(t.hsn_code || t.hsn_sac_code || t.code || '').trim();
+          if (!code) return;
           const rawGst = Number(t.rate ?? t.tax_rate ?? 5);
-          const gst = rawGst > 100 ? rawGst / 100 : rawGst;
+          const gst = rawGst > 0 && rawGst < 1 ? Math.round(rawGst * 10000) / 100 : rawGst > 100 ? rawGst / 100 : rawGst;
           byCode.set(code, {
             code,
             desc: t.name || t.description || 'Tax Slab',
             gst,
+            skusCount: skuCounts.get(code) || 0,
             updatedAt: new Date().toLocaleDateString('en-IN'),
           });
+        });
+      }
+
+      if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value.data)) {
+        prodRes.value.data.forEach((p: any) => {
+          const code = String(p.hsn_code || '').trim();
+          if (!code) return;
+          if (!byCode.has(code)) {
+            const rawGst = Number(p.tax_rate ?? 5);
+            const gst = rawGst > 100 ? rawGst / 100 : rawGst;
+            byCode.set(code, {
+              code,
+              desc: p.category || p.display_name || p.name || 'SKU Category',
+              gst,
+              skusCount: skuCounts.get(code) || 0,
+              updatedAt: new Date().toLocaleDateString('en-IN'),
+            });
+          }
         });
       }
 
@@ -194,7 +204,7 @@ export const HsnGstMasterPage: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDeleteClick = (code: string) => {
+  const handleDeleteClick = async (code: string) => {
     const target = hsnList.find((h) => h.code === code);
     if (!target) return;
     if (target.skusCount && target.skusCount > 0) {
@@ -202,9 +212,18 @@ export const HsnGstMasterPage: React.FC = () => {
         return;
       }
     }
-    const updated = hsnList.filter((h) => h.code !== code);
-    setHsnList(updated);
-    toast.success(`HSN code ${code} deleted from master`);
+    try {
+      await apiClient.delete(`/api/v1/admin/taxes/${encodeURIComponent(code)}`);
+      setHsnList((prev) => prev.filter((h) => h.code !== code));
+      toast.success(`HSN code ${code} deleted from database`);
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        setHsnList((prev) => prev.filter((h) => h.code !== code));
+        toast.success(`HSN code ${code} removed`);
+      } else {
+        toast.error(err?.response?.data?.detail || 'Failed to delete HSN code from server');
+      }
+    }
   };
 
   const handleExportExcel = async () => {

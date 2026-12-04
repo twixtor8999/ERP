@@ -18,6 +18,7 @@ import {
 } from "@/features/crm/data/mockCrmReports";
 import { type SettlementRow } from "@/features/settlements/components/WholesaleSettlementView";
 import { getStoredSkus } from "@/features/inventory/data/mockInventory";
+import { fetchLiveSkuProducts } from "@/features/products/data/mockProducts";
 
 interface CrmStaffMember {
   id: string;
@@ -364,6 +365,7 @@ export function BusinessDashboardView() {
       const [res] = await Promise.all([
         apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000"),
         syncBackendCrmOrders(),
+        fetchLiveSkuProducts().catch(() => []),
       ]);
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
         const existingPipeline = getStoredPipelineOrders();

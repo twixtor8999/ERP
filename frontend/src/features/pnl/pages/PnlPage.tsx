@@ -12,6 +12,9 @@ import { getIstDateString } from '@/lib/utilities/istTime';
 import { syncBackendCrmOrders } from '@/features/crm/data/mockCrmReports';
 import { loadExpensesFromApi, saveStoredExpenses } from '@/features/expenses/data/mockExpenses';
 import { loadTripsFromApi, loadVehiclesFromApi } from '@/features/vehicles/data/mockVehicles';
+import { fetchLiveSkuProducts } from '@/features/products/data/mockProducts';
+import { loadPurchasesFromApi, saveStoredPurchases } from '@/features/purchases/data/mockPurchases';
+import { useRealtimeStream } from '@/lib/realtime/useRealtimeStream';
 import { toast } from 'sonner';
 
 export function PnlPage() {
@@ -30,7 +33,7 @@ export function PnlPage() {
   const [selectedPeriod, setSelectedPeriod] = useState<string>('today');
   const [pnlSyncTick, setPnlSyncTick] = useState(0);
 
-  useEffect(() => {
+  const refreshLivePnlData = () => {
     let active = true;
     Promise.allSettled([
       syncBackendCrmOrders(),
@@ -39,14 +42,30 @@ export function PnlPage() {
       }),
       loadTripsFromApi(),
       loadVehiclesFromApi(),
+      fetchLiveSkuProducts(),
+      loadPurchasesFromApi().then((list) => {
+        if (active && list.length > 0) saveStoredPurchases(list);
+      }),
     ]).then(() => {
       if (active) setPnlSyncTick((t) => t + 1);
     });
     return () => {
       active = false;
     };
+  };
+
+  useEffect(() => {
+    return refreshLivePnlData();
   }, []);
-  void pnlSyncTick;
+
+  useRealtimeStream({
+    onEvent: (ev) => {
+      const t = (ev.type || ev.event_type || '').toUpperCase();
+      if (t.includes('ORDER') || t.includes('INVENTORY') || t.includes('PURCHASE') || t.includes('EXPENSE')) {
+        refreshLivePnlData();
+      }
+    },
+  });
 
   useEffect(() => {
     if (tabParam && ['pl', 'plo', 'plc', 'plv', 'pls', 'pli'].includes(tabParam)) {
@@ -143,6 +162,7 @@ export function PnlPage() {
       {/* SUB-TAB VIEWS */}
       {activeTab === 'pl' && (
         <WholesalePnlSummaryView
+          key={`pl-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           onFromChange={setFromDate}
@@ -153,6 +173,7 @@ export function PnlPage() {
 
       {activeTab === 'plo' && (
         <WholesaleOrderWiseProfitView
+          key={`plo-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           onFromChange={setFromDate}
@@ -163,6 +184,7 @@ export function PnlPage() {
 
       {activeTab === 'plc' && (
         <WholesaleCrmWiseProfitView
+          key={`plc-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           onFromChange={setFromDate}
@@ -173,6 +195,7 @@ export function PnlPage() {
 
       {activeTab === 'plv' && (
         <WholesaleVehicleWiseProfitView
+          key={`plv-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           onFromChange={setFromDate}
@@ -183,6 +206,7 @@ export function PnlPage() {
 
       {activeTab === 'pls' && (
         <WholesaleProfitSharingView
+          key={`pls-${pnlSyncTick}`}
           fromDate={fromDate}
           toDate={toDate}
           onFromChange={setFromDate}

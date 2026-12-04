@@ -1556,6 +1556,37 @@ def upsert_tax_configuration(
     }
 
 
+@router.delete("/taxes/{hsn_or_id}", dependencies=[Depends(require_admin_user)])
+def delete_tax_configuration(
+    hsn_or_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    clean = hsn_or_id.strip()
+    tax_obj = db.scalar(
+        select(ProductTaxConfiguration).where(
+            ProductTaxConfiguration.organization_id == org_id,
+            or_(
+                ProductTaxConfiguration.id == clean,
+                ProductTaxConfiguration.hsn_sac_code == clean,
+            ),
+        )
+    )
+    if not tax_obj:
+        raise HTTPException(status_code=404, detail="HSN / Tax configuration not found")
+
+    # Unlink any products referencing this tax config so FK constraints stay clean
+    for p in db.scalars(
+        select(Product).where(Product.organization_id == org_id, Product.tax_config_id == tax_obj.id)
+    ).all():
+        p.tax_config_id = None
+
+    db.delete(tax_obj)
+    db.commit()
+    return {"deleted": True, "hsn_sac_code": tax_obj.hsn_sac_code}
+
+
 @router.get("/uoms")
 def list_units_of_measure(
     current_user: AuthContext = Depends(get_current_user),
