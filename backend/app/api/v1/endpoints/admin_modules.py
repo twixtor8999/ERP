@@ -555,24 +555,37 @@ def create_admin_product(
         rate_dec = Decimal(str(payload.tax_rate))
         if rate_dec > 1:
             rate_dec = rate_dec / Decimal("100")
-        tcfg = db.scalar(
-            select(ProductTaxConfiguration).where(
-                (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None)),
-                ProductTaxConfiguration.tax_rate == rate_dec,
+        hsn_val = (payload.hsn_code or "").strip()
+        tcfg = None
+        if hsn_val:
+            tcfg = db.scalar(
+                select(ProductTaxConfiguration).where(
+                    ProductTaxConfiguration.organization_id == current_user.organization_id,
+                    ProductTaxConfiguration.hsn_sac_code == hsn_val,
+                )
             )
-        )
+        if not tcfg:
+            tcfg = db.scalar(
+                select(ProductTaxConfiguration).where(
+                    (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None)),
+                    ProductTaxConfiguration.tax_rate == rate_dec,
+                )
+            )
         if tcfg:
             tax_config_id = tcfg.id
         else:
             pct = int(rate_dec * 100)
+            fallback_hsn = hsn_val or f"GST-{pct}"
+            half_rate = (rate_dec / Decimal("2")).quantize(Decimal("0.0001"))
             tcfg = ProductTaxConfiguration(
                 id=str(uuid.uuid4()),
                 organization_id=current_user.organization_id,
-                tax_name=f"GST {pct}%",
                 tax_rate=rate_dec,
-                hsn_sac_code=payload.hsn_code,
+                cgst_rate=half_rate,
+                sgst_rate=half_rate,
+                igst_rate=rate_dec,
+                hsn_sac_code=fallback_hsn,
                 description=f"Standard GST {pct}%",
-                is_active=True,
             )
             db.add(tcfg)
             db.flush()
