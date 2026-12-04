@@ -8,8 +8,7 @@ import {
   type SavedAudit,
   type AuditLine,
 } from "../data/mockInventory";
-import { getAllCrmOrders } from "@/features/crm/data/mockCrmReports";
-import { getIstDateString, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
@@ -19,17 +18,33 @@ export function WholesaleDailyAuditReportView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const canAuditReportExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.AUDIT_REPORT_EXPORT);
-  const todayIso = getIstDateString();
   const [savedAudits, setSavedAudits] = useState<SavedAudit[]>(() => getStoredSavedAudits());
   const [selectedAuditId, setSelectedAuditId] = useState<string>(""); // "" represents Live
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
   const [dataRevision, setDataRevision] = useState(0);
 
   const syncReport = useCallback(async () => {
-    setSavedAudits(getStoredSavedAudits());
     try {
-      const live = await fetchRealtimeInventory();
+      const [live, auditRes] = await Promise.all([
+        fetchRealtimeInventory(),
+        apiClient.get<any[]>("/api/v1/admin/inventory/audits?audit_type=daily"),
+      ]);
       setSkus(live);
+      if (Array.isArray(auditRes.data)) {
+        setSavedAudits(
+          auditRes.data.map((a) => ({
+            id: a.id,
+            date: a.date,
+            time: a.time,
+            auditor: a.auditor,
+            role: a.role,
+            status: a.status === "approved" ? "approved" : "saved",
+            netSales: Number(a.netSales || 0),
+            inventoryClosingValue: Number(a.inventoryClosingValue || 0),
+            lines: Array.isArray(a.payload?.lines) ? a.payload.lines : [],
+          }))
+        );
+      }
     } catch { /* ignore */ }
     setDataRevision((r) => r + 1);
   }, []);
@@ -114,17 +129,17 @@ export function WholesaleDailyAuditReportView() {
 
     const shrinkage = grand.diffAmt;
     const selectedAudit = selectedAuditId ? savedAudits.find((a) => a.id === selectedAuditId) : null;
-    const crmOrders = getAllCrmOrders();
-    const liveNetSales = crmOrders
-      .filter((o) => o.status !== "cancelled" && normalizeDateToIso(o.orderDate) === todayIso)
-      .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const liveNetSales = skus.reduce(
+      (sum, s) => sum + Math.max(0, (s.sales || 0) - (s.salesReturn || 0)) * (s.price || s.cost || 0),
+      0
+    );
     const netSales = selectedAudit ? selectedAudit.netSales : liveNetSales;
     const invClosingVal = grand.closeVal;
     const shrinkOnClose = invClosingVal > 0 ? ((shrinkage / invClosingVal) * 100).toFixed(2) + "%" : "0%";
     const shrinkOnSales = netSales > 0 ? ((shrinkage / netSales) * 100).toFixed(2) + "%" : "0%";
 
     return { groups, grand, shrinkage, netSales, invClosingVal, shrinkOnClose, shrinkOnSales };
-  }, [currentLines, selectedAuditId, savedAudits, todayIso, dataRevision]);
+  }, [currentLines, selectedAuditId, savedAudits, skus]);
 
   const handleExport = () => {
     const csvRows = [

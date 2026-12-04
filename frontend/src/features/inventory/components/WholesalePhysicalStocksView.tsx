@@ -5,13 +5,9 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
-import {
-  getSuperStockAudits,
-  saveSuperStockAudits,
-  type SavedAudit,
-} from "../data/mockInventory";
-import { getAllCrmOrders } from "@/features/crm/data/mockCrmReports";
-import { getIstDateString, getIstDisplayDate, getIstTimeString, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { type SavedAudit } from "../data/mockInventory";
+import { getIstDisplayDate, getIstTimeString } from "@/lib/utilities/istTime";
+import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiService";
 
 export function WholesalePhysicalStocksView() {
@@ -20,18 +16,34 @@ export function WholesalePhysicalStocksView() {
   const canPhysicalApprove = hasActionPermission(user, INVENTORY_ACTION_CODES.PHYSICAL_APPROVE);
   const auditorName = user?.fullName || "Owner / Auditor";
   const auditorRole = user?.role ? user.role.replace(/_/g, " ") : "Owner";
-  const todayIso = getIstDateString();
 
-  const [superAudits, setSuperAudits] = useState<SavedAudit[]>(() => getSuperStockAudits());
+  const [superAudits, setSuperAudits] = useState<SavedAudit[]>([]);
   const [selectedAuditId, setSelectedAuditId] = useState<string>(""); // "" = Live Railway DB Stock
   const [searchQuery, setSearchQuery] = useState("");
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
 
   const syncPhysical = useCallback(async () => {
-    setSuperAudits(getSuperStockAudits());
     try {
-      const live = await fetchRealtimeInventory();
+      const [live, auditRes] = await Promise.all([
+        fetchRealtimeInventory(),
+        apiClient.get<any[]>("/api/v1/admin/inventory/audits?audit_type=physical"),
+      ]);
       setSkus(live);
+      if (Array.isArray(auditRes.data)) {
+        setSuperAudits(
+          auditRes.data.map((a) => ({
+            id: a.id,
+            date: a.date,
+            time: a.time,
+            auditor: a.auditor,
+            role: a.role,
+            status: a.status === "approved" ? "approved" : "saved",
+            netSales: Number(a.netSales || 0),
+            inventoryClosingValue: Number(a.inventoryClosingValue || 0),
+            lines: Array.isArray(a.payload?.lines) ? a.payload.lines : [],
+          }))
+        );
+      }
     } catch { /* ignore */ }
   }, []);
 
@@ -80,11 +92,24 @@ export function WholesalePhysicalStocksView() {
     );
   }, [activeAudit, skus, searchQuery]);
 
-  // Create/Approve physical super audit from live closing stock
-  const handleApproveSampleSuperAudit = () => {
-    const todayNetSales = getAllCrmOrders()
-      .filter((o) => o.status !== "cancelled" && normalizeDateToIso(o.orderDate) === todayIso)
-      .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+  // Create/Approve physical super audit from live closing stock and persist to PostgreSQL
+  const handleApproveSampleSuperAudit = async () => {
+    const todayNetSales = skus.reduce(
+      (sum, s) => sum + Math.max(0, (s.sales || 0) - (s.salesReturn || 0)) * (s.price || s.cost || 0),
+      0
+    );
+    const lines = skus.map((s) => ({
+      skuId: s.id,
+      name: s.name,
+      code: s.code,
+      category: s.category,
+      closing: s.closing,
+      phys: s.closing,
+      diff: 0,
+      grn: s.cost,
+      diffAmount: 0,
+      remarks: "Matched" as const,
+    }));
     const newSuperAudit: SavedAudit = {
       id: "SUP-" + Date.now().toString(36).toUpperCase(),
       date: getIstDisplayDate(),
@@ -94,25 +119,31 @@ export function WholesalePhysicalStocksView() {
       status: "approved",
       netSales: todayNetSales,
       inventoryClosingValue: skus.reduce((a, b) => a + b.closing * b.cost, 0),
-      lines: skus.map((s) => ({
-        skuId: s.id,
-        name: s.name,
-        code: s.code,
-        category: s.category,
-        closing: s.closing,
-        phys: s.closing,
-        diff: 0,
-        grn: s.cost,
-        diffAmount: 0,
-        remarks: "Matched",
-      })),
+      lines,
     };
+
+    try {
+      await apiClient.post("/api/v1/admin/inventory/audits", {
+        id: newSuperAudit.id,
+        audit_type: "physical",
+        date: newSuperAudit.date,
+        time: newSuperAudit.time,
+        auditor: newSuperAudit.auditor,
+        role: newSuperAudit.role,
+        status: "approved",
+        net_sales: newSuperAudit.netSales,
+        inventory_closing_value: newSuperAudit.inventoryClosingValue,
+        payload: { lines },
+      });
+    } catch {
+      toast.error("Failed to save audit to server");
+      return;
+    }
 
     const updated = [newSuperAudit, ...superAudits];
     setSuperAudits(updated);
-    saveSuperStockAudits(updated);
     setSelectedAuditId(newSuperAudit.id);
-    toast.success("Super stock audit approved: physical stock made closing stock");
+    toast.success("Super stock audit approved & saved to PostgreSQL");
   };
 
   return (

@@ -161,6 +161,23 @@ export const SuperStockAuditLiveView: React.FC<Props> = ({
       onUpdateItems(updatedItems);
       saveStoredSuperAuditItems(updatedItems);
 
+      try {
+        await apiClient.post('/api/v1/admin/inventory/audits', {
+          id: newReport.id,
+          audit_type: 'super',
+          date: dateStr,
+          time: timeStr,
+          auditor,
+          role: currentUser?.role ? currentUser.role.replace(/_/g, ' ') : 'Owner',
+          status: 'approved',
+          net_sales: 0,
+          inventory_closing_value: updatedItems.reduce((s, it) => s + (it.bookStock || 0) * (it.grnCost || 0), 0),
+          payload: { report: newReport },
+        });
+      } catch {
+        // Non-blocking: stock adjustments already posted above
+      }
+
       if (failedCount > 0) {
         toast.warning(`Audit saved locally; ${failedCount} SKU adjustment(s) failed to sync to PostgreSQL.`);
       } else {

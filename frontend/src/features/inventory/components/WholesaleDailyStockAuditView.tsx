@@ -13,8 +13,8 @@ import {
   type SavedAudit,
   type AuditLine,
 } from "../data/mockInventory";
-import { getAllCrmOrders } from "@/features/crm/data/mockCrmReports";
-import { getIstDateString, getIstDisplayDate, getIstTimeString, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { getIstDisplayDate, getIstTimeString } from "@/lib/utilities/istTime";
+import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiService";
 
 export function WholesaleDailyStockAuditView() {
@@ -23,7 +23,6 @@ export function WholesaleDailyStockAuditView() {
   const canAuditSubmit = hasActionPermission(user, INVENTORY_ACTION_CODES.AUDIT_SUBMIT);
   const auditorName = user?.fullName || "Auditor / Staff";
   const auditorRole = user?.role ? user.role.replace(/_/g, " ") : "Owner";
-  const todayIso = getIstDateString();
 
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -100,7 +99,7 @@ export function WholesaleDailyStockAuditView() {
     }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const lines: AuditLine[] = skus.map((s) => {
       const inputVal = draftCounts[s.id];
       const phys = inputVal !== undefined && inputVal !== "" ? Number(inputVal) : s.closing;
@@ -123,9 +122,10 @@ export function WholesaleDailyStockAuditView() {
       };
     });
 
-    const todaySalesTotal = getAllCrmOrders()
-      .filter((o) => o.status !== "cancelled" && normalizeDateToIso(o.orderDate) === todayIso)
-      .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const todaySalesTotal = skus.reduce(
+      (sum, s) => sum + Math.max(0, (s.sales || 0) - (s.salesReturn || 0)) * (s.price || s.cost || 0),
+      0
+    );
 
     const newAudit: SavedAudit = {
       id: "AUD-" + Date.now().toString(36).toUpperCase(),
@@ -139,12 +139,30 @@ export function WholesaleDailyStockAuditView() {
       inventoryClosingValue: skus.reduce((a, b) => a + b.closing * b.cost, 0),
     };
 
+    try {
+      await apiClient.post("/api/v1/admin/inventory/audits", {
+        id: newAudit.id,
+        audit_type: "daily",
+        date: newAudit.date,
+        time: newAudit.time,
+        auditor: newAudit.auditor,
+        role: newAudit.role,
+        status: "saved",
+        net_sales: newAudit.netSales,
+        inventory_closing_value: newAudit.inventoryClosingValue,
+        payload: { lines },
+      });
+    } catch {
+      toast.error("Failed to save daily stock audit to server");
+      return;
+    }
+
     const existing = getStoredSavedAudits();
     const updatedAudits = [newAudit, ...existing];
     saveStoredSavedAudits(updatedAudits);
     window.dispatchEvent(new Event("inventory_updated"));
 
-    toast.success("Daily stock audit submitted & saved successfully!");
+    toast.success("Daily stock audit submitted & saved to PostgreSQL!");
     navigate("/inventory?tab=report");
   };
 

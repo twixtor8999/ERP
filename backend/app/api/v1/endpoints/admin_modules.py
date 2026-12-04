@@ -4967,6 +4967,162 @@ def reconcile_inventory_endpoint(
     return report
 
 
+_STOCK_AUDITS_TABLE_READY = False
+
+
+def _ensure_stock_audits_table(db: Session) -> None:
+    global _STOCK_AUDITS_TABLE_READY
+    if _STOCK_AUDITS_TABLE_READY:
+        return
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS stock_audits (
+                id VARCHAR(64) PRIMARY KEY,
+                organization_id VARCHAR(36) NOT NULL,
+                audit_type VARCHAR(20) NOT NULL DEFAULT 'daily',
+                audit_date VARCHAR(30) NOT NULL,
+                audit_time VARCHAR(30) NOT NULL DEFAULT '',
+                auditor VARCHAR(150) NOT NULL DEFAULT 'Owner',
+                role VARCHAR(80) NOT NULL DEFAULT 'Owner',
+                status VARCHAR(30) NOT NULL DEFAULT 'saved',
+                net_sales DOUBLE PRECISION NOT NULL DEFAULT 0,
+                inventory_closing_value DOUBLE PRECISION NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL DEFAULT '{}',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_stock_audits_org_type ON stock_audits (organization_id, audit_type, created_at DESC)"
+        )
+    )
+    db.commit()
+    _STOCK_AUDITS_TABLE_READY = True
+
+
+class SaveStockAuditPayload(BaseModel):
+    id: str | None = None
+    audit_type: str = "daily"  # "daily" | "super" | "physical"
+    date: str
+    time: str = ""
+    auditor: str = "Owner"
+    role: str = "Owner"
+    status: str = "saved"
+    net_sales: float = 0.0
+    inventory_closing_value: float = 0.0
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/inventory/audits", dependencies=[Depends(require_admin_user)])
+def list_stock_audits(
+    audit_type: str | None = None,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    _ensure_stock_audits_table(db)
+    org_id = current_user.organization_id
+    if audit_type:
+        rows = db.execute(
+            text(
+                """
+                SELECT id, audit_type, audit_date, audit_time, auditor, role, status,
+                       net_sales, inventory_closing_value, payload_json
+                FROM stock_audits
+                WHERE organization_id = :org_id AND audit_type = :audit_type
+                ORDER BY created_at DESC
+                LIMIT 100
+                """
+            ),
+            {"org_id": org_id, "audit_type": audit_type.strip().lower()},
+        ).all()
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT id, audit_type, audit_date, audit_time, auditor, role, status,
+                       net_sales, inventory_closing_value, payload_json
+                FROM stock_audits
+                WHERE organization_id = :org_id
+                ORDER BY created_at DESC
+                LIMIT 100
+                """
+            ),
+            {"org_id": org_id},
+        ).all()
+
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        parsed_payload: dict[str, Any] = {}
+        try:
+            parsed_payload = json.loads(r[9] or "{}")
+        except Exception:
+            parsed_payload = {}
+        out.append({
+            "id": r[0],
+            "auditType": r[1],
+            "date": r[2],
+            "time": r[3],
+            "auditor": r[4],
+            "role": r[5],
+            "status": r[6],
+            "netSales": float(r[7] or 0),
+            "inventoryClosingValue": float(r[8] or 0),
+            "payload": parsed_payload,
+        })
+    return out
+
+
+@router.post("/inventory/audits", dependencies=[Depends(require_admin_user)])
+def create_stock_audit(
+    body: SaveStockAuditPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_stock_audits_table(db)
+    org_id = current_user.organization_id
+    audit_id = (body.id or f"AUD-{uuid.uuid4().hex[:8].upper()}")[:64]
+    audit_type = (body.audit_type or "daily").strip().lower()[:20]
+    payload_str = json.dumps(body.payload or {})
+    db.execute(
+        text(
+            """
+            INSERT INTO stock_audits
+            (id, organization_id, audit_type, audit_date, audit_time, auditor, role, status, net_sales, inventory_closing_value, payload_json)
+            VALUES (:id, :org_id, :audit_type, :audit_date, :audit_time, :auditor, :role, :status, :net_sales, :inv_val, :payload_json)
+            """
+        ),
+        {
+            "id": audit_id,
+            "org_id": org_id,
+            "audit_type": audit_type,
+            "audit_date": (body.date or "")[:30],
+            "audit_time": (body.time or "")[:30],
+            "auditor": (body.auditor or "Owner")[:150],
+            "role": (body.role or "Owner")[:80],
+            "status": (body.status or "saved")[:30],
+            "net_sales": float(body.net_sales or 0),
+            "inv_val": float(body.inventory_closing_value or 0),
+            "payload_json": payload_str,
+        },
+    )
+    db.commit()
+    return {
+        "id": audit_id,
+        "auditType": audit_type,
+        "date": body.date,
+        "time": body.time,
+        "auditor": body.auditor,
+        "role": body.role,
+        "status": body.status,
+        "netSales": float(body.net_sales or 0),
+        "inventoryClosingValue": float(body.inventory_closing_value or 0),
+        "payload": body.payload or {},
+    }
+
+
 @router.get("/subscription", dependencies=[Depends(require_admin_user)])
 def get_admin_subscription(
     current_user: AuthContext = Depends(get_current_user),

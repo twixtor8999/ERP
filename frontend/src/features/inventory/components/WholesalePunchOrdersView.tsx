@@ -1,13 +1,8 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Search, Eye } from "lucide-react";
-import {
-  INITIAL_PUNCH_ORDERS,
-  type PunchOrderItem,
-} from "../data/mockInventory";
-import { getAllCrmOrders, type CrmOrderRecord } from "@/features/crm/data/mockCrmReports";
-import { getIstDateString } from "@/lib/utilities/istTime";
-import { fetchAndMergeCrmPipelineOrders } from "../utils/liveInventory";
+import { type PunchOrderItem } from "../data/mockInventory";
+import { apiClient } from "@/lib/api/client";
 import { fetchRealtimeInventory, type ApiRealtimeSku } from "@/lib/api/apiService";
 
 interface SkuPunchSummary {
@@ -27,23 +22,24 @@ interface SkuPunchSummary {
 
 export function WholesalePunchOrdersView() {
   const navigate = useNavigate();
-  const todayIso = getIstDateString();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSkuSummary, setSelectedSkuSummary] = useState<SkuPunchSummary | null>(null);
 
   const [skus, setSkus] = useState<ApiRealtimeSku[]>([]);
-  const [dataRevision, setDataRevision] = useState(0);
+  const [apiOrders, setApiOrders] = useState<any[]>([]);
 
   const syncPunch = useCallback(async () => {
     try {
-      const [live] = await Promise.all([
+      const [live, ordRes] = await Promise.all([
         fetchRealtimeInventory(),
-        fetchAndMergeCrmPipelineOrders(todayIso),
+        apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=2000"),
       ]);
       setSkus(live);
+      if (Array.isArray(ordRes.data)) {
+        setApiOrders(ordRes.data);
+      }
     } catch { /* ignore */ }
-    setDataRevision((r) => r + 1);
-  }, [todayIso]);
+  }, []);
 
   useEffect(() => {
     const bump = () => void syncPunch();
@@ -60,15 +56,13 @@ export function WholesalePunchOrdersView() {
     };
   }, [syncPunch]);
 
-  // Dynamically derive live punch orders directly from CRM Wholesale orders + pipeline orders
+  // Dynamically derive live punch orders directly from Railway PostgreSQL CRM/Store orders
   const orders = useMemo<PunchOrderItem[]>(() => {
-    void dataRevision;
-    const crmOrders: CrmOrderRecord[] = getAllCrmOrders();
     const liveList: PunchOrderItem[] = [];
 
     // Filter strictly for un-dispatched pending orders (placed, packed, invoiced)
-    crmOrders.forEach((o) => {
-      const statusKey = (o.status || "").toLowerCase();
+    apiOrders.forEach((o) => {
+      const statusKey = String(o.status || "").toLowerCase();
       if (
         statusKey.includes("cancelled") ||
         statusKey.includes("return") ||
@@ -87,34 +81,34 @@ export function WholesalePunchOrdersView() {
           ? "packed"
           : "placed";
 
-      if (o.items && o.items.length > 0) {
-        o.items.forEach((item, idx) => {
-          // Find matching SKU
+      if (Array.isArray(o.items) && o.items.length > 0) {
+        o.items.forEach((item: any, idx: number) => {
+          const itemName = String(item.product_name || item.name || "Item");
           const foundSku = skus.find(
             (s) =>
-              s.name.toLowerCase() === item.name.toLowerCase() ||
-              item.name.toLowerCase().includes(s.name.toLowerCase()) ||
-              s.name.toLowerCase().includes(item.name.toLowerCase())
+              s.name.toLowerCase() === itemName.toLowerCase() ||
+              itemName.toLowerCase().includes(s.name.toLowerCase()) ||
+              s.name.toLowerCase().includes(itemName.toLowerCase())
           );
 
           liveList.push({
             orderId: `${o.id}-${idx}`,
-            orderNo: o.orderNo || `ORD-${o.id}`,
-            customerName: o.customerName,
+            orderNo: o.order_number || `ORD-${o.id}`,
+            customerName: o.customer_name || o.shop_name || "Customer",
             village: o.village || "Vijayapura",
-            orderDate: o.orderDate,
-            skuId: foundSku ? foundSku.id : 1794579615417490,
-            skuName: foundSku ? foundSku.name : item.name,
-            qty: item.qty,
-            rate: item.price,
+            orderDate: o.order_date || "",
+            skuId: foundSku ? foundSku.id : 0,
+            skuName: foundSku ? foundSku.name : itemName,
+            qty: Number(item.quantity ?? item.qty) || 0,
+            rate: Number(item.unit_price ?? item.price) || 0,
             status: mappedStatus,
           });
         });
       }
     });
 
-    return liveList.length > 0 ? liveList : INITIAL_PUNCH_ORDERS;
-  }, [skus]);
+    return liveList;
+  }, [skus, apiOrders]);
 
   // Group orders by SKU
   const skuSummaries = useMemo<SkuPunchSummary[]>(() => {

@@ -9,6 +9,7 @@ import {
   getStoredSuperAuditItems,
   getStoredSuperAuditHistory,
 } from '../data/mockSuperAudit';
+import { apiClient } from '@/lib/api/client';
 import { fetchRealtimeInventory } from '@/lib/api/apiService';
 import { SuperStockAuditLiveView } from '../components/SuperStockAuditLiveView';
 import { SuperStockAuditReportView } from '../components/SuperStockAuditReportView';
@@ -19,7 +20,22 @@ export const SuperStockAuditPage: React.FC = () => {
   const [items, setItems] = useState<SuperAuditItem[]>(() => getStoredSuperAuditItems());
   const [history, setHistory] = useState<ApprovedSuperAuditReport[]>(() => getStoredSuperAuditHistory());
 
+  const loadSuperHistory = () => {
+    apiClient
+      .get<any[]>('/api/v1/admin/inventory/audits?audit_type=super')
+      .then((res) => {
+        if (Array.isArray(res.data)) {
+          const mapped: ApprovedSuperAuditReport[] = res.data
+            .map((a) => a.payload?.report)
+            .filter(Boolean);
+          if (mapped.length > 0) setHistory(mapped);
+        }
+      })
+      .catch(() => { /* keep fallback */ });
+  };
+
   useEffect(() => {
+    loadSuperHistory();
     fetchRealtimeInventory()
       .then((live) => {
         if (live.length > 0) {
@@ -43,6 +59,7 @@ export const SuperStockAuditPage: React.FC = () => {
 
   const handleAuditApproved = () => {
     setHistory(getStoredSuperAuditHistory());
+    loadSuperHistory();
   };
 
   return (
