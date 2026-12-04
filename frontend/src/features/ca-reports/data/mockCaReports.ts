@@ -2042,7 +2042,67 @@ export const BACKUP_SALES_RETURNS: BackupSalesReturn[] = [
 ];
 
 function getAllCombinedSalesReturns(): BackupSalesReturn[] {
-  return [...BACKUP_SALES_RETURNS];
+  const customers = getStoredCustomers();
+  const custByName = new Map(
+    customers.map((c) => [String(c.name || '').trim().toLowerCase(), c])
+  );
+  const skus = getStoredSkuProducts();
+  const skuById = new Map(skus.map((s) => [String(s.id), s]));
+
+  const liveReturns: BackupSalesReturn[] = [];
+  const orders = getAllMergedPnlOrders();
+
+  for (const o of orders) {
+    const items = Array.isArray(o.items) ? o.items : [];
+    const orderTotal = items.reduce((s, it) => s + Number(it.q || 1) * Number(it.p || 0), 0);
+    const isFullRet = o.st === 'return' || o.st === 'returned';
+    const retAmt = isFullRet && !(Number(o.returnAmount) > 0) ? orderTotal : Number(o.returnAmount || 0);
+    if (!isFullRet && retAmt <= 0) continue;
+
+    const cust = custByName.get(String(o.custName || '').trim().toLowerCase());
+    const gstin = String(cust?.gstin || 'URP').trim().toUpperCase() || 'URP';
+    const rDate = String(o.dsp || o.date || '').slice(0, 10);
+
+    if (items.length === 0) {
+      liveReturns.push({
+        id: `${o.id}-ret`,
+        date: rDate,
+        orderNo: o.no,
+        invoiceNo: o.inv || o.no,
+        customerName: o.custName || 'Customer',
+        gstin,
+        skuId: 0,
+        itemName: 'Order Return',
+        returnQty: 1,
+        returnAmount: Math.round(retAmt * 100) / 100,
+        reason: isFullRet ? 'Full Return' : 'Partial Return',
+      });
+      continue;
+    }
+
+    const ratio = isFullRet || orderTotal <= 0 ? 1 : Math.min(1, retAmt / orderTotal);
+    items.forEach((it, idx) => {
+      const lineGross = Number(it.q || 1) * Number(it.p || 0);
+      const lineRet = isFullRet ? lineGross : Math.round(lineGross * ratio * 100) / 100;
+      if (lineRet <= 0) return;
+      const sku = skuById.get(String(it.s));
+      liveReturns.push({
+        id: `${o.id}-ret-${idx}`,
+        date: rDate,
+        orderNo: o.no,
+        invoiceNo: o.inv || o.no,
+        customerName: o.custName || 'Customer',
+        gstin,
+        skuId: it.s,
+        itemName: it.name || sku?.name || `SKU-${it.s}`,
+        returnQty: isFullRet ? Number(it.q || 1) : Math.max(1, Math.round(Number(it.q || 1) * ratio)),
+        returnAmount: lineRet,
+        reason: isFullRet ? 'Full Return' : 'Partial Return',
+      });
+    });
+  }
+
+  return liveReturns;
 }
 
 export const CA_REPORT_CONFIGS: Record<string, RegisterConfig> = {

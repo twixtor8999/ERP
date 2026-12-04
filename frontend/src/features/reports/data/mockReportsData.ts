@@ -37,7 +37,9 @@ export const DEFAULT_GST_SLABS: GstRateRow[] = [
 ];
 
 export function computeRealGstSlabs(fromDate: string, toDate: string): GstRateRow[] {
-  const orders = getAllMergedPnlOrders().filter((o) => o.st !== 'cancelled');
+  const orders = getAllMergedPnlOrders().filter(
+    (o) => !['cancelled', 'placed', 'packing'].includes(String(o.st || '').toLowerCase())
+  );
   const skus = getStoredSkuProducts();
   const skuById = new Map(skus.map((s) => [String(s.id), s]));
   const pnlSkuById = new Map(PNL_SKUS.map((s) => [String(s.id), s]));
@@ -55,7 +57,7 @@ export function computeRealGstSlabs(fromDate: string, toDate: string): GstRateRo
     if (fromDate && toDate && !isDateInRange(oDate, fromDate, toDate)) continue;
     for (const it of order.items || []) {
       const sku = skuById.get(String(it.s)) || pnlSkuById.get(String(it.s));
-      const ratePct = Number(sku?.gst ?? 5);
+      const ratePct = Number(sku?.gst ?? 0);
       const rateKey = `${ratePct}%`;
       if (!slabs[rateKey]) slabs[rateKey] = { taxable: 0, cgst: 0, sgst: 0, totalTax: 0 };
       const gross = Number(it.q || 1) * Number(it.p || 0);
