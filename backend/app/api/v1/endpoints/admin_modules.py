@@ -1723,9 +1723,26 @@ def create_admin_branch(
         is_active=True,
     )
     db.add(branch)
+    db.flush()
+
+    wh = Warehouse(
+        id=str(uuid.uuid4()),
+        organization_id=current_user.organization_id,
+        branch_id=branch.id,
+        code=f"WH-{code}",
+        name=f"{branch.branch_name} Warehouse",
+        address=branch.address,
+        is_active=True,
+    )
+    db.add(wh)
     db.commit()
 
-    return {"message": "Branch established successfully", "branch_id": branch.id, "branch_code": branch.branch_code}
+    return {
+        "message": "Branch established successfully",
+        "branch_id": branch.id,
+        "branch_code": branch.branch_code,
+        "warehouse_id": wh.id,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -4138,14 +4155,17 @@ def update_dashboard_announcement(
 
 @router.get("/vehicles", dependencies=[Depends(require_admin_user)])
 def list_admin_vehicles(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    vehicles = db.scalars(
-        select(Vehicle)
-        .where(Vehicle.organization_id == current_user.organization_id, Vehicle.is_active == True)
-        .order_by(Vehicle.vehicle_number)
-    ).all()
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    stmt = select(Vehicle).where(
+        Vehicle.organization_id == current_user.organization_id,
+        Vehicle.is_active == True,
+    )
+    stmt = _apply_branch_filter(stmt, Vehicle, eff_branch_id, allowed_branches)
+    vehicles = db.scalars(stmt.order_by(Vehicle.vehicle_number)).all()
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
     return [
@@ -4179,6 +4199,7 @@ class UpsertVehiclePayload(BaseModel):
 @router.post("/vehicles", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_vehicle(
     payload: UpsertVehiclePayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -4199,7 +4220,8 @@ def create_admin_vehicle(
         db.commit()
         return {"id": existing.id, "vehicle_number": existing.vehicle_number, "message": "Vehicle updated"}
 
-    target_branch = payload.branch_id or current_user.active_branch_id
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
+    target_branch = eff_branch_id or current_user.active_branch_id
     if not target_branch:
         first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
         target_branch = first_b.id if first_b else str(uuid.uuid4())
@@ -4314,14 +4336,17 @@ def _parse_expense_tags(raw_desc: str | None) -> dict[str, str]:
 def list_admin_expenses(
     date_from: str | None = None,
     date_to: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     query = (
         select(Expense)
         .where(Expense.organization_id == current_user.organization_id)
         .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
     )
+    query = _apply_branch_filter(query, Expense, eff_branch_id, allowed_branches)
     if date_from:
         try:
             query = query.where(Expense.expense_date >= date.fromisoformat(date_from[:10]))
@@ -4367,6 +4392,7 @@ def list_admin_expenses(
 @router.post("/expenses", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_expense(
     payload: CreateExpensePayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -4393,7 +4419,8 @@ def create_admin_expense(
 
     count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
     exp_num = f"EXP-{count + 1:04d}"
-    target_branch = payload.branch_id or current_user.active_branch_id
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
+    target_branch = eff_branch_id or current_user.active_branch_id
     if not target_branch:
         first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
         target_branch = first_b.id if first_b else str(uuid.uuid4())
@@ -4509,9 +4536,11 @@ def create_admin_supplier(
 def list_admin_purchases(
     date_from: str | None = None,
     date_to: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     query = (
         select(PurchaseOrder)
         .options(joinedload(PurchaseOrder.items))
@@ -4521,6 +4550,7 @@ def list_admin_purchases(
         )
         .order_by(PurchaseOrder.created_at.desc())
     )
+    query = _apply_branch_filter(query, PurchaseOrder, eff_branch_id, allowed_branches)
     if date_from:
         try:
             query = query.where(PurchaseOrder.po_date >= date.fromisoformat(date_from[:10]))
@@ -4927,25 +4957,28 @@ class ReceivePurchasePayload(BaseModel):
 @router.post("/purchases/receive-stock", dependencies=[Depends(require_admin_user)])
 def receive_purchase_stock(
     payload: ReceivePurchasePayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Increment StockBalance in DB when Admin approves a purchase invoice."""
     org_id = current_user.organization_id
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     inv_num_check = (payload.invoice_no or "").strip()
     if inv_num_check:
-        already_received = db.scalar(
-            select(StockMovement.id).where(
-                StockMovement.organization_id == org_id,
-                StockMovement.movement_type.in_(["PURCHASE", "IN"]),
-                StockMovement.reference_type == "PURCHASE_INVOICE",
-                func.lower(func.trim(StockMovement.reference_id)) == inv_num_check.lower(),
-            )
+        already_stmt = select(StockMovement.id).where(
+            StockMovement.organization_id == org_id,
+            StockMovement.movement_type.in_(["PURCHASE", "IN"]),
+            StockMovement.reference_type == "PURCHASE_INVOICE",
+            func.lower(func.trim(StockMovement.reference_id)) == inv_num_check.lower(),
         )
+        if eff_branch_id:
+            already_stmt = already_stmt.where(StockMovement.branch_id == eff_branch_id)
+        already_received = db.scalar(already_stmt)
         if already_received:
             return {"updated": 0, "already_received": True, "invoice_no": inv_num_check}
 
-    warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
+    warehouse = _get_or_create_branch_warehouse(db, org_id, eff_branch_id)
     updated_count = 0
     touched_variant_ids: list[str] = []
     touched_branch_id: str | None = warehouse.branch_id if warehouse else None
@@ -5060,7 +5093,7 @@ def receive_purchase_stock(
             if not supplier:
                 supplier = db.scalar(select(Supplier).where(Supplier.organization_id == org_id))
 
-            branch_id = warehouse.branch_id if warehouse else getattr(current_user, "branch_id", None)
+            branch_id = eff_branch_id or (warehouse.branch_id if warehouse else getattr(current_user, "branch_id", None))
             if not branch_id:
                 first_branch = db.scalar(select(Branch).where(Branch.organization_id == org_id))
                 if first_branch:
@@ -6008,13 +6041,14 @@ def list_admin_trips(
     branch_id: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, branch_id, x_branch_id)
     query = select(DeliveryTrip).where(DeliveryTrip.organization_id == org_id).order_by(DeliveryTrip.trip_date.desc(), DeliveryTrip.created_at.desc())
-    if branch_id:
-        query = query.where(DeliveryTrip.branch_id == branch_id)
+    query = _apply_branch_filter(query, DeliveryTrip, eff_branch_id, allowed_branches)
     if date_from:
         d_from = date.fromisoformat(date_from[:10])
         query = query.where(DeliveryTrip.trip_date >= d_from)
@@ -6093,11 +6127,13 @@ def list_admin_trips(
 @router.post("/trips", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_trip(
     payload: CreateTripPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
-    target_branch = payload.branch_id or current_user.active_branch_id
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
+    target_branch = eff_branch_id or current_user.active_branch_id
     if not target_branch:
         first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
         target_branch = first_b.id if first_b else str(uuid.uuid4())
@@ -8861,15 +8897,19 @@ class SaveSettlementPayload(BaseModel):
 
 @router.get("/settlements", dependencies=[Depends(require_admin_user)])
 def list_admin_settlements(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    rows = db.scalars(
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    stmt = (
         select(Settlement)
         .where(Settlement.organization_id == current_user.organization_id)
         .order_by(Settlement.settlement_date.desc(), Settlement.created_at.desc())
         .limit(200)
-    ).all()
+    )
+    stmt = _apply_branch_filter(stmt, Settlement, eff_branch_id, allowed_branches)
+    rows = db.scalars(stmt).all()
 
     return [
         {
@@ -8892,11 +8932,13 @@ def list_admin_settlements(
 @router.post("/settlements", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def save_admin_settlement(
     payload: SaveSettlementPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
-    branch_id = current_user.active_branch_id or (
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    branch_id = eff_branch_id or current_user.active_branch_id or (
         current_user.allowed_branch_ids[0] if current_user.allowed_branch_ids else None
     )
     if not branch_id:
@@ -9284,6 +9326,36 @@ def save_vehicle_denomination(
 # ---------------------------------------------------------------------------
 # 23. Live Inventory: Realtime, Stock Movement & Product Journey (PostgreSQL)
 # ---------------------------------------------------------------------------
+
+
+def _apply_branch_filter(stmt: Any, model: Any, eff_branch_id: str | None, allowed_branches: list[str] | None) -> Any:
+    if eff_branch_id:
+        return stmt.where(model.branch_id == eff_branch_id)
+    if allowed_branches:
+        return stmt.where(model.branch_id.in_(allowed_branches))
+    return stmt
+
+
+def _get_or_create_branch_warehouse(db: Session, org_id: str, branch_id: str | None) -> Warehouse | None:
+    if branch_id:
+        wh = db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id, Warehouse.branch_id == branch_id))
+        if wh:
+            return wh
+        br = db.scalar(select(Branch).where(Branch.id == branch_id, Branch.organization_id == org_id))
+        if br:
+            wh = Warehouse(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                branch_id=br.id,
+                code=f"WH-{br.branch_code}",
+                name=f"{br.branch_name} Warehouse",
+                address=br.address,
+                is_active=True,
+            )
+            db.add(wh)
+            db.flush()
+            return wh
+    return db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
 
 
 def _resolve_inventory_branch_scope(
@@ -10323,11 +10395,13 @@ def save_admin_profit_sharing(
 def get_admin_pnl_report(
     date_from: str | None = None,
     date_to: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Compute complete P&L, Order-wise, CRM-wise, Vehicle-wise, Item-wise, and Daily Profit Sharing from PostgreSQL."""
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     ist = ZoneInfo("Asia/Kolkata")
     today_ist = (datetime.now(UTC).astimezone(ist)).date()
     try:
@@ -10355,7 +10429,7 @@ def get_admin_pnl_report(
         else func.coalesce(Order.order_date, func.date(Order.created_at))
     )
 
-    ord_rows = db.execute(
+    ord_stmt = (
         select(
             Order.id,
             Order.order_number,
@@ -10385,7 +10459,8 @@ def get_admin_pnl_report(
                 ),
             ),
         )
-    ).all()
+    )
+    ord_rows = db.execute(_apply_branch_filter(ord_stmt, Order, eff_branch_id, allowed_branches)).all()
 
     delivered_orders: list[dict[str, Any]] = []
     pending_orders_count = 0
@@ -10544,7 +10619,7 @@ def get_admin_pnl_report(
             "_gross": gross_r,
         })
 
-    trip_rows = db.execute(
+    trip_stmt = (
         select(DeliveryTrip, Vehicle.vehicle_number)
         .outerjoin(Vehicle, DeliveryTrip.vehicle_id == Vehicle.id)
         .where(
@@ -10553,7 +10628,8 @@ def get_admin_pnl_report(
             DeliveryTrip.trip_date <= d_to,
             func.upper(DeliveryTrip.status) != "CANCELLED",
         )
-    ).all()
+    )
+    trip_rows = db.execute(_apply_branch_filter(trip_stmt, DeliveryTrip, eff_branch_id, allowed_branches)).all()
 
     orders_by_date_veh: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for po in pnl_orders:
@@ -10602,14 +10678,13 @@ def get_admin_pnl_report(
             alloc = (trip_total * max(0.0, o["_salesEx"]) / trip_sales_sum) if trip_sales_sum > 0 else (trip_total / max(1, len(matching_orders)))
             share_map[o["id"]] = round(share_map.get(o["id"], 0.0) + alloc, 2)
 
-    exp_rows = db.scalars(
-        select(Expense).where(
-            Expense.organization_id == org_id,
-            Expense.expense_date >= d_from,
-            Expense.expense_date <= d_to,
-            func.upper(Expense.status).notin_(["REJECTED", "CANCELLED"]),
-        )
-    ).all()
+    exp_stmt = select(Expense).where(
+        Expense.organization_id == org_id,
+        Expense.expense_date >= d_from,
+        Expense.expense_date <= d_to,
+        func.upper(Expense.status).notin_(["REJECTED", "CANCELLED"]),
+    )
+    exp_rows = db.scalars(_apply_branch_filter(exp_stmt, Expense, eff_branch_id, allowed_branches)).all()
 
     category_expenses: dict[str, float] = {}
     other_expenses = 0.0
@@ -11094,11 +11169,13 @@ def generate_delivery_qr(
 
 @router.get("/settlements/old-returns", dependencies=[Depends(require_admin_user)])
 def list_settlement_old_returns(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     ist = ZoneInfo("Asia/Kolkata")
-    rows = db.execute(
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    stmt = (
         select(
             SalesReturn.return_date,
             SalesReturn.total_amount,
@@ -11110,7 +11187,8 @@ def list_settlement_old_returns(
         .where(
             SalesReturn.organization_id == current_user.organization_id,
         )
-    ).all()
+    )
+    rows = db.execute(_apply_branch_filter(stmt, Order, eff_branch_id, allowed_branches)).all()
 
     grouped: dict[tuple[str, str], float] = {}
     for ret_date, ret_amt, ord_date, dispatched_at, del_notes in rows:
@@ -11138,6 +11216,7 @@ def list_settlement_old_return_details(
     vehicle_no: str,
     date_from: str,
     date_to: str,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
@@ -11149,8 +11228,9 @@ def list_settlement_old_return_details(
         raise HTTPException(status_code=400, detail="Invalid date_from or date_to")
 
     ist = ZoneInfo("Asia/Kolkata")
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     target_veh = vehicle_no.strip().upper()
-    rows = db.execute(
+    stmt = (
         select(
             SalesReturn.return_number,
             SalesReturn.return_date,
@@ -11172,7 +11252,8 @@ def list_settlement_old_return_details(
             SalesReturn.return_date <= d_to,
         )
         .order_by(SalesReturn.return_date.desc(), Order.order_number.asc())
-    ).all()
+    )
+    rows = db.execute(_apply_branch_filter(stmt, Order, eff_branch_id, allowed_branches)).all()
 
     results: list[dict[str, Any]] = []
     for ret_no, ret_date, ret_amt, ord_no, ord_date, dispatched_at, ord_tot, del_notes, ship_name, disp_name, comp_name in rows:
