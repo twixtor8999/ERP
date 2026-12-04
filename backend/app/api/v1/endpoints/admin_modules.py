@@ -4714,7 +4714,57 @@ def delete_admin_purchase(
             )
         )
     if not po:
-        raise HTTPException(status_code=404, detail="Purchase order not found")
+        inv_norm_fallback = (invoice_no or "").strip().lower()
+        orphan_mvs = (
+            db.scalars(
+                select(StockMovement).where(
+                    StockMovement.organization_id == org_id,
+                    StockMovement.movement_type.in_(["PURCHASE", "IN"]),
+                    StockMovement.reference_type == "PURCHASE_INVOICE",
+                    func.lower(func.trim(StockMovement.reference_id)) == inv_norm_fallback,
+                )
+            ).all()
+            if inv_norm_fallback
+            else []
+        )
+        if not orphan_mvs:
+            raise HTTPException(status_code=404, detail="Purchase order not found")
+
+        touched_vids: list[str] = []
+        touched_bid: str | None = None
+        for mv in orphan_mvs:
+            qty = abs(Decimal(str(mv.quantity or 0)))
+            if qty > Decimal("0"):
+                sb = db.scalar(
+                    select(StockBalance)
+                    .where(
+                        StockBalance.organization_id == org_id,
+                        StockBalance.product_variant_id == mv.product_variant_id,
+                    )
+                    .with_for_update()
+                    .limit(1)
+                )
+                if sb:
+                    sb.quantity_on_hand = max(Decimal("0.0000"), Decimal(str(sb.quantity_on_hand or 0)) - qty)
+                    sb.quantity_available = max(
+                        Decimal("0.0000"),
+                        sb.quantity_on_hand - Decimal(str(sb.quantity_reserved or 0)),
+                    )
+                    sb.total_value = sb.quantity_on_hand * Decimal(str(sb.average_unit_cost or 0))
+                    if sb.branch_id:
+                        touched_bid = sb.branch_id
+                touched_vids.append(mv.product_variant_id)
+            db.delete(mv)
+        db.commit()
+        if touched_vids:
+            broadcast_inventory_updates_sync(
+                db=db,
+                org_id=org_id,
+                branch_id=touched_bid,
+                event_type="INVENTORY_UPDATED",
+                variant_ids=touched_vids,
+            )
+        return {"id": purchase_id, "message": "Orphan purchase stock movements reversed"}
 
     po_number = po.po_number
     po_norm = (po_number or "").strip().lower()
