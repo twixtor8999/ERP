@@ -122,9 +122,9 @@ function amountToWordsIn(amount: number): string {
   ];
   const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
   const words = (n: number): string => {
-    if (n < 20) return ones[n];
-    if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 ? ` ${ones[n % 10]}` : "");
-    if (n < 1000) return `${ones[Math.floor(n / 100)]} Hundred${n % 100 ? ` ${words(n % 100)}` : ""}`;
+    if (n < 20) return ones[n] || "";
+    if (n < 100) return (tens[Math.floor(n / 10)] || "") + (n % 10 ? ` ${ones[n % 10] || ""}` : "");
+    if (n < 1000) return `${ones[Math.floor(n / 100)] || ""} Hundred${n % 100 ? ` ${words(n % 100)}` : ""}`;
     if (n < 100000) return `${words(Math.floor(n / 1000))} Thousand${n % 1000 ? ` ${words(n % 1000)}` : ""}`;
     if (n < 10000000) return `${words(Math.floor(n / 100000))} Lakh${n % 100000 ? ` ${words(n % 100000)}` : ""}`;
     return `${words(Math.floor(n / 10000000))} Crore${n % 10000000 ? ` ${words(n % 10000000)}` : ""}`;
@@ -217,15 +217,15 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
   for (const l of lines) {
     byRate.set(l.gstRate, (byRate.get(l.gstRate) || 0) + l.gstAmt);
   }
-  const taxRows = [...byRate.entries()]
+  const taxRows: Array<readonly [string, number]> = [...byRate.entries()]
     .filter(([rate]) => rate > 0)
     .sort(([a], [bRate]) => a - bRate)
-    .flatMap(([rate, amt]) =>
+    .flatMap<readonly [string, number]>(([rate, amt]) =>
       isIgst
-        ? [[`INPUT IGST @ ${rate}%`, amt] as const]
+        ? [[`INPUT IGST @ ${rate}%`, amt]]
         : [
-            [`INPUT CGST @ ${rate / 2}%`, amt / 2] as const,
-            [`INPUT SGST @ ${rate / 2}%`, amt / 2] as const,
+            [`INPUT CGST @ ${rate / 2}%`, amt / 2],
+            [`INPUT SGST @ ${rate / 2}%`, amt / 2],
           ]
     );
 
