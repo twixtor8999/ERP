@@ -4316,6 +4316,7 @@ def delete_admin_supplier(
 @router.delete("/purchases/{purchase_id}", dependencies=[Depends(require_admin_user)])
 def delete_admin_purchase(
     purchase_id: str,
+    invoice_no: str | None = None,
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -4325,10 +4326,21 @@ def delete_admin_purchase(
         .options(joinedload(PurchaseOrder.items))
         .where(PurchaseOrder.id == purchase_id, PurchaseOrder.organization_id == org_id)
     )
+    if not po and invoice_no and invoice_no.strip():
+        inv_clean = invoice_no.strip().lower()
+        po = db.scalar(
+            select(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.items))
+            .where(
+                PurchaseOrder.organization_id == org_id,
+                func.lower(func.trim(PurchaseOrder.po_number)) == inv_clean,
+            )
+        )
     if not po:
         raise HTTPException(status_code=404, detail="Purchase order not found")
 
     po_number = po.po_number
+    po_norm = (po_number or "").strip().lower()
     item_count = len(po.items or [])
     po_amount = float(po.total_amount or 0)
     touched_variant_ids: list[str] = []
@@ -4340,7 +4352,7 @@ def delete_admin_purchase(
             StockMovement.organization_id == org_id,
             StockMovement.movement_type.in_(["PURCHASE", "IN"]),
             StockMovement.reference_type == "PURCHASE_INVOICE",
-            StockMovement.reference_id == po_number,
+            func.lower(func.trim(StockMovement.reference_id)) == po_norm,
         )
     ).all()
 
@@ -7176,16 +7188,33 @@ def get_crm_orders_status(
         if is_pg
         else func.coalesce(Order.order_date, func.date(Order.created_at))
     )
+    filter_date_expr = order_date_expr
+    if stage_clean == "settled":
+        filter_date_expr = (
+            func.coalesce(
+                func.cast(func.timezone("Asia/Kolkata", Order.delivered_at), Date),
+                func.cast(func.timezone("Asia/Kolkata", Order.updated_at), Date),
+                Order.order_date,
+                func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
+            )
+            if is_pg
+            else func.coalesce(
+                func.date(Order.delivered_at),
+                func.date(Order.updated_at),
+                Order.order_date,
+                func.date(Order.created_at),
+            )
+        )
     if start_date:
         try:
             s_d = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
-            conditions.append(order_date_expr >= s_d)
+            conditions.append(filter_date_expr >= s_d)
         except ValueError:
             pass
     if end_date:
         try:
             e_d = datetime.strptime(end_date.strip(), "%Y-%m-%d").date()
-            conditions.append(order_date_expr <= e_d)
+            conditions.append(filter_date_expr <= e_d)
         except ValueError:
             pass
 

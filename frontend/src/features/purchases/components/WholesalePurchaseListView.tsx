@@ -129,7 +129,9 @@ export function WholesalePurchaseListView() {
   const handleDelete = async (id: number, inv: string) => {
     if (confirm(`Delete purchase invoice ${inv}?`)) {
       try {
-        await apiClient.delete(`/api/v1/admin/purchases/${id}`);
+        await apiClient.delete(`/api/v1/admin/purchases/${id}`, {
+          params: { invoice_no: inv },
+        });
       } catch (err: any) {
         if (err?.response?.status && err.response.status !== 404) {
           toast.error(err?.response?.data?.detail || "Failed to delete purchase on server");
