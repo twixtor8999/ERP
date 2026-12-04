@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Camera, Image as ImageIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import {
   getStoredCustomers,
   saveStoredCustomers,
   getStoredRoutes,
+  loadCustomersFromApi,
   type CustomerRecord,
 } from "../data/mockCustomers";
 
@@ -40,7 +41,7 @@ export function WholesaleNewCustomerView() {
   const [landmark, setLandmark] = useState("");
   const [state, setState] = useState("Karnataka");
   const [district] = useState("Vijayapura");
-  const [route, setRoute] = useState("Basavan Bagewadi");
+  const [route, setRoute] = useState("");
   const [village, setVillage] = useState("");
   const [beatDay, setBeatDay] = useState("Mon, Thu");
 
@@ -48,7 +49,33 @@ export function WholesaleNewCustomerView() {
   const [qrStatusMsg, setQrStatusMsg] = useState("");
   const [isLockedName, setIsLockedName] = useState(false);
 
-  const routes = getStoredRoutes();
+  const [routeOptions, setRouteOptions] = useState<string[]>(() =>
+    Array.from(new Set(getStoredRoutes().map((r) => r.name.trim()).filter(Boolean))).sort((a, b) =>
+      a.localeCompare(b)
+    )
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    loadCustomersFromApi()
+      .then((liveCust) => {
+        if (cancelled || !Array.isArray(liveCust)) return;
+        const set = new Set<string>(getStoredRoutes().map((r) => r.name.trim()).filter(Boolean));
+        for (const c of liveCust) {
+          const rName = String(c.route || "").trim();
+          if (rName) set.add(rName);
+        }
+        const sorted = Array.from(set).sort((a, b) => a.localeCompare(b));
+        setRouteOptions(sorted);
+        if (sorted.length > 0) {
+          setRoute((prev) => (prev && sorted.includes(prev) ? prev : sorted[0]!));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Format Aadhaar with spaces
   const handleAadhaarChange = (val: string) => {
@@ -441,11 +468,15 @@ export function WholesaleNewCustomerView() {
                 onChange={(e) => setRoute(e.target.value)}
                 className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               >
-                {routes.map((r) => (
-                  <option key={r.name} value={r.name}>
-                    {r.name}
-                  </option>
-                ))}
+                {routeOptions.length === 0 ? (
+                  <option value="">Loading routes...</option>
+                ) : (
+                  routeOptions.map((rName) => (
+                    <option key={rName} value={rName}>
+                      {rName}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
