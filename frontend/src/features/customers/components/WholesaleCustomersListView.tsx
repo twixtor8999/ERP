@@ -109,7 +109,8 @@ export function WholesaleCustomersListView() {
         await apiClient.delete(`/api/v1/admin/customers/${id}`);
       } catch (err: any) {
         if (err?.response?.status && err.response.status !== 404) {
-          toast.error(err?.response?.data?.detail || "Failed to delete customer on server");
+          const status = err?.response?.status ? ` (HTTP ${err.response.status})` : "";
+          toast.error(err?.response?.data?.detail || `Failed to delete customer on server${status}`);
           return;
         }
       }
