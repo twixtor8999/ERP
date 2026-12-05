@@ -791,6 +791,15 @@ def update_admin_product(
         new_cost = payload.cost_price if payload.cost_price is not None else variant.cost_price
         new_selling = payload.selling_price if payload.selling_price is not None else variant.selling_price
         new_mrp = payload.mrp if payload.mrp is not None else variant.mrp
+        auto_bump_mrp = (
+            payload.mrp is None
+            and payload.selling_price is not None
+            and new_mrp is not None
+            and new_selling > new_mrp
+        )
+        if auto_bump_mrp:
+            # Edit SKU / rate-only updates omit MRP; keep MRP >= selling price so rate increases aren't blocked
+            new_mrp = new_selling
         new_wholesale = payload.wholesale_price if payload.wholesale_price is not None else variant.wholesale_price
         new_min = payload.min_selling_price if payload.min_selling_price is not None else variant.min_selling_price
 
@@ -807,8 +816,8 @@ def update_admin_product(
             variant.cost_price = payload.cost_price
         if payload.selling_price is not None:
             variant.selling_price = payload.selling_price
-        if payload.mrp is not None:
-            variant.mrp = payload.mrp
+        if payload.mrp is not None or auto_bump_mrp:
+            variant.mrp = new_mrp
         if payload.wholesale_price is not None:
             variant.wholesale_price = payload.wholesale_price
         if payload.min_selling_price is not None:
