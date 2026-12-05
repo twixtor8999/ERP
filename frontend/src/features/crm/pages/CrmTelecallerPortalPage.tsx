@@ -6828,10 +6828,10 @@ export function CrmTelecallerPortalPage() {
       {/* (Works identically in light & dark mode)                 */}
       {/* ======================================================== */}
       {viewingOrderDetails && (
-        <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-150">
-          <div className="w-full max-w-4xl bg-[#07132a] text-slate-100 rounded-2xl border border-slate-700 shadow-2xl overflow-hidden p-5 sm:p-6 space-y-4">
+        <div className="fixed inset-0 z-[99999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-150">
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-[#07132a] text-slate-100 rounded-2xl border border-slate-700 shadow-2xl overflow-hidden p-5 sm:p-6 space-y-4">
             {/* Top Back Pill Button */}
-            <div>
+            <div className="shrink-0">
               <button
                 type="button"
                 onClick={() => setViewingOrderDetails(null)}
@@ -6842,7 +6842,7 @@ export function CrmTelecallerPortalPage() {
             </div>
 
             {/* Order Title and Customer Details */}
-            <div className="space-y-1">
+            <div className="space-y-1 shrink-0">
               <h3 className="text-xl font-black text-blue-400 flex items-center gap-2">
                 <span>📑</span>
                 <span>{viewingOrderDetails.order_number}</span>
@@ -6859,9 +6859,9 @@ export function CrmTelecallerPortalPage() {
             </div>
 
             {/* Blue Header 5-column SKU Table matching Image 7 */}
-            <div className="overflow-x-auto rounded-xl border border-blue-600/70 shadow-md">
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto rounded-xl border border-blue-600/70 shadow-md">
               <table className="w-full border-collapse text-xs sm:text-sm">
-                <thead className="bg-[#2563eb] text-white font-bold select-none">
+                <thead className="sticky top-0 z-10 bg-[#2563eb] text-white font-bold select-none shadow-xs">
                   <tr>
                     <th className="py-2.5 px-3 w-12 text-center font-bold text-white">#</th>
                     <th className="py-2.5 px-4 text-left font-bold text-white">SKU</th>
@@ -6910,7 +6910,7 @@ export function CrmTelecallerPortalPage() {
             </div>
 
             {/* Bottom Right: [ Close ] Button */}
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end pt-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewingOrderDetails(null)}
