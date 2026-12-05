@@ -1,10 +1,70 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Download, Printer, Search, CheckCircle } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth.store';
 import { getInvoiceTemplateConfig } from '@/features/orders/utils/invoiceTemplateConfig';
-import { computeGstReturnData } from '../data/mockCaReports';
+import { apiClient } from '@/lib/api/client';
 import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
 import { toast } from 'sonner';
+
+interface GstReturnsData {
+  gstr1: {
+    taxableValue: number;
+    igst: number;
+    cgst: number;
+    sgst: number;
+    invoicesCount: number;
+    creditNotesCount: number;
+    b2bRows: Array<{
+      invoiceNo: string;
+      date: string;
+      customer: string;
+      gstin: string;
+      taxable: number;
+      tax: number;
+      total: number;
+    }>;
+  };
+  gstr2: {
+    purchasesTaxable: number;
+    itcIgst: number;
+    itcCgst: number;
+    itcSgst: number;
+    netItc: number;
+    billsCount: number;
+    rateRows: Array<{
+      rate: number;
+      taxable: number;
+      igst: number;
+      cgst: number;
+      sgst: number;
+      totalTax: number;
+    }>;
+  };
+  gstr3b: {
+    taxableOutward: number;
+    igst: number;
+    cgst: number;
+    sgst: number;
+    outputTax: number;
+    netItc: number;
+    payInCash: number;
+    itcCarriedForward: number;
+  };
+  gstr9: {
+    ordersCount: number;
+    turnover: number;
+    outputTax: number;
+    itcAvailed: number;
+    paidInCash: number;
+  };
+}
+
+const EMPTY_GST_DATA: GstReturnsData = {
+  gstr1: { taxableValue: 0, igst: 0, cgst: 0, sgst: 0, invoicesCount: 0, creditNotesCount: 0, b2bRows: [] },
+  gstr2: { purchasesTaxable: 0, itcIgst: 0, itcCgst: 0, itcSgst: 0, netItc: 0, billsCount: 0, rateRows: [] },
+  gstr3b: { taxableOutward: 0, igst: 0, cgst: 0, sgst: 0, outputTax: 0, netItc: 0, payInCash: 0, itcCarriedForward: 0 },
+  gstr9: { ordersCount: 0, turnover: 0, outputTax: 0, itcAvailed: 0, paidInCash: 0 },
+};
 
 interface Props {
   initialReturnTab?: '1' | '2' | '3b' | '9';
@@ -18,6 +78,9 @@ export const WholesaleGstReturnsView: React.FC<Props> = ({
   onBack,
 }) => {
   const [returnType, setReturnType] = useState<'1' | '2' | '3b' | '9'>(initialReturnTab);
+  useEffect(() => {
+    setReturnType(initialReturnTab);
+  }, [initialReturnTab]);
   const [filingMode, setFilingMode] = useState('Monthly');
   const [returnMonth, setReturnMonth] = useState('2026-11');
   const [financialYear, setFinancialYear] = useState('FY 2025-26');
@@ -28,10 +91,24 @@ export const WholesaleGstReturnsView: React.FC<Props> = ({
   const companyName = user?.organizationName || cfg.companyName || 'My Wholesale Distribution';
   const companyGstin = cfg.gstin || '29ABCDE1234F1Z5';
 
-  const gstData = useMemo(
-    () => computeGstReturnData(returnMonth, financialYear),
-    [returnMonth, financialYear]
-  );
+  const [gstData, setGstData] = useState<GstReturnsData>(EMPTY_GST_DATA);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<GstReturnsData>('/api/v1/admin/ca-reports/gst-returns', {
+        params: { return_month: returnMonth, financial_year: financialYear },
+      })
+      .then((res) => {
+        if (active && res.data?.gstr1) setGstData(res.data);
+      })
+      .catch(() => {
+        if (active) toast.error('Failed to load GST returns from server');
+      });
+    return () => {
+      active = false;
+    };
+  }, [returnMonth, financialYear]);
 
   const periodLabel =
     returnType === '9'

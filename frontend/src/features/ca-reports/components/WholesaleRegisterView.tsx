@@ -1,10 +1,10 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Download, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   CA_REPORT_CONFIGS,
   RegisterConfig,
-  getSampleRowsForRegister,
 } from '../data/mockCaReports';
+import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 import { getIstDateString, isDateInRange, normalizeDateToIso } from '@/lib/utilities/istTime';
 
@@ -27,9 +27,28 @@ export const WholesaleRegisterView: React.FC<Props> = ({ reportId, onBack }) => 
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 20;
 
-  const rows = useMemo(() => {
-    return getSampleRowsForRegister(config.id);
-  }, [config.id]);
+  const [rows, setRows] = useState<Array<Array<string | number>>>([]);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<{ kind: string; rows: Array<Array<string | number>> }>('/api/v1/admin/ca-reports/register', {
+        params: {
+          kind: config.id,
+          date_from: appliedFromDate,
+          date_to: appliedToDate,
+        },
+      })
+      .then((res) => {
+        if (active && Array.isArray(res.data?.rows)) setRows(res.data.rows);
+      })
+      .catch(() => {
+        if (active) toast.error(`Failed to load ${config.title} from server`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [config.id, config.title, appliedFromDate, appliedToDate]);
 
   const handlePeriodChange = (val: string) => {
     setPeriod(val);

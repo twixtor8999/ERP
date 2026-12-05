@@ -72,6 +72,7 @@ from app.models import (
     ProductVariant,
     PurchaseOrder,
     PurchaseOrderItem,
+    PurchaseReturn,
     Role,
     RolePermission,
     SalarySlip,
@@ -10922,6 +10923,652 @@ def get_admin_pnl_report(
         "vehicleWise": vehicle_wise_rows,
         "dailySummary": daily_summary,
     }
+
+
+@router.get("/ca-reports/gst-returns", dependencies=[Depends(require_admin_user)])
+def get_ca_gst_returns(
+    return_month: str | None = None,
+    financial_year: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Compute GSTR-1, GSTR-2, GSTR-3B, and GSTR-9 directly from live PostgreSQL orders, returns, and purchases."""
+    org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    ist = ZoneInfo("Asia/Kolkata")
+    today_ist = datetime.now(UTC).astimezone(ist).date()
+
+    rm_str = (return_month or today_ist.strftime("%Y-%m")).strip()[:7]
+    try:
+        m_start = date.fromisoformat(f"{rm_str}-01")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid return_month format (expected YYYY-MM)")
+    m_end = (date(m_start.year + 1, 1, 1) if m_start.month == 12 else date(m_start.year, m_start.month + 1, 1)) - timedelta(days=1)
+
+    # Parse financial year like "FY 2026-27" or "FY 2025-26"
+    fy_match = re.search(r"(20\d{2})", financial_year or "")
+    fy_start_yr = int(fy_match.group(1)) if fy_match else (m_start.year if m_start.month >= 4 else m_start.year - 1)
+    fy_start = date(fy_start_yr, 4, 1)
+    fy_end = date(fy_start_yr + 1, 3, 31)
+
+    range_start = min(m_start, fy_start)
+    range_end = max(m_end, fy_end)
+
+    org = db.scalar(select(Organization).where(Organization.id == org_id))
+    org_state_code = ((org.gstin or "29")[:2] if org else "29")
+
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    deliv_date_expr = (
+        func.coalesce(
+            func.cast(func.timezone("Asia/Kolkata", Order.delivered_at), Date),
+            func.cast(func.timezone("Asia/Kolkata", Order.updated_at), Date),
+            Order.order_date,
+            func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
+        )
+        if is_pg
+        else func.coalesce(func.date(Order.delivered_at), func.date(Order.updated_at), Order.order_date, func.date(Order.created_at))
+    )
+
+    ord_stmt = (
+        select(
+            Order.id,
+            Order.order_number,
+            deliv_date_expr.label("deliv_day"),
+            Order.shipping_recipient_name,
+            Customer.display_name,
+            Customer.company_name,
+            Customer.gstin,
+            CustomerAddress.state,
+        )
+        .outerjoin(Customer, Order.customer_id == Customer.id)
+        .outerjoin(CustomerAddress, Customer.id == CustomerAddress.customer_id)
+        .where(
+            Order.organization_id == org_id,
+            func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]),
+            deliv_date_expr >= range_start,
+            deliv_date_expr <= range_end,
+        )
+    )
+    ord_rows_raw = db.execute(_apply_branch_filter(ord_stmt, Order, eff_branch_id, allowed_branches)).all()
+    ord_map: dict[str, dict[str, Any]] = {}
+    for oid, ono, dday, ship_name, disp_name, comp_name, cgstin, cstate in ord_rows_raw:
+        if oid in ord_map:
+            continue
+        ord_map[oid] = {
+            "id": oid,
+            "no": (ono or "").replace("-B", ""),
+            "day": dday,
+            "cust": (disp_name or comp_name or ship_name or "Customer").strip(),
+            "gstin": (cgstin or "").strip(),
+            "state": (cstate or "Karnataka").strip(),
+        }
+
+    all_oids = list(ord_map.keys())
+    inv_no_by_oid: dict[str, str] = {}
+    items_by_oid: dict[str, list[tuple[float, float, float]]] = {}
+    ret_by_oid: dict[str, float] = {}
+    if all_oids:
+        for oid, inv_no in db.execute(select(Invoice.order_id, Invoice.invoice_number).where(Invoice.order_id.in_(all_oids))).all():
+            if oid and inv_no:
+                inv_no_by_oid[oid] = inv_no
+        for oid, qty, uprice, t_amt, tax_r in db.execute(
+            select(
+                OrderItem.order_id,
+                OrderItem.quantity,
+                OrderItem.unit_price,
+                OrderItem.total_amount,
+                ProductTaxConfiguration.tax_rate,
+            )
+            .outerjoin(ProductVariant, OrderItem.product_variant_id == ProductVariant.id)
+            .outerjoin(Product, ProductVariant.product_id == Product.id)
+            .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+            .where(OrderItem.order_id.in_(all_oids))
+        ).all():
+            q_f = float(qty or 0)
+            p_f = float(uprice or 0)
+            if p_f <= 0 and q_f > 0 and t_amt:
+                p_f = float(t_amt) / q_f
+            items_by_oid.setdefault(oid, []).append((q_f, p_f, float(tax_r or 0)))
+
+        for oid, r_sum in db.execute(
+            select(SalesReturn.order_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
+            .where(SalesReturn.organization_id == org_id, SalesReturn.order_id.in_(all_oids))
+            .group_by(SalesReturn.order_id)
+        ).all():
+            if oid:
+                ret_by_oid[oid] = float(r_sum or 0)
+
+    month_ret_cnt = db.scalar(
+        _apply_branch_filter(
+            select(func.count(SalesReturn.id)).where(
+                SalesReturn.organization_id == org_id,
+                SalesReturn.return_date >= m_start,
+                SalesReturn.return_date <= m_end,
+            ),
+            SalesReturn,
+            eff_branch_id,
+            allowed_branches,
+        )
+    ) or 0
+
+    sales_taxable = sales_cgst = sales_sgst = sales_igst = 0.0
+    month_inv_cnt = 0
+    b2b_rows: list[dict[str, Any]] = []
+    fy_turnover = fy_output_tax = 0.0
+    fy_orders_cnt = 0
+
+    for oid, o in ord_map.items():
+        o_taxable = 0.0
+        o_tax = 0.0
+        for q_f, p_f, rate in items_by_oid.get(oid, []):
+            gross = q_f * p_f
+            base = gross / (1.0 + rate / 100.0) if rate > 0 else gross
+            o_taxable += base
+            o_tax += gross - base
+        ret_amt = ret_by_oid.get(oid, 0.0)
+        if ret_amt > 0 and (o_taxable + o_tax) > 0:
+            keep = max(0.0, 1.0 - min(1.0, ret_amt / (o_taxable + o_tax)))
+            o_taxable *= keep
+            o_tax *= keep
+
+        dday = o["day"]
+        if dday and fy_start <= dday <= fy_end:
+            fy_orders_cnt += 1
+            fy_turnover += o_taxable
+            fy_output_tax += o_tax
+
+        if dday and m_start <= dday <= m_end:
+            month_inv_cnt += 1
+            sales_taxable += o_taxable
+            gstin = o["gstin"]
+            is_inter = len(gstin) >= 10 and not gstin.startswith(org_state_code) and o["state"].lower() != "karnataka"
+            if is_inter:
+                sales_igst += o_tax
+            else:
+                sales_cgst += o_tax / 2.0
+                sales_sgst += o_tax / 2.0
+            if len(gstin) >= 10:
+                b2b_rows.append({
+                    "invoiceNo": inv_no_by_oid.get(oid) or o["no"],
+                    "date": dday.strftime("%d-%m-%Y"),
+                    "customer": o["cust"],
+                    "gstin": gstin,
+                    "taxable": round(o_taxable, 2),
+                    "tax": round(o_tax, 2),
+                    "total": round(o_taxable + o_tax, 2),
+                })
+
+    # Purchases (GSTR-2 & FY ITC)
+    po_stmt = (
+        select(PurchaseOrder, Supplier.gstin)
+        .outerjoin(Supplier, PurchaseOrder.supplier_id == Supplier.id)
+        .options(joinedload(PurchaseOrder.items))
+        .where(
+            PurchaseOrder.organization_id == org_id,
+            PurchaseOrder.status != "DELETED",
+            PurchaseOrder.po_date >= range_start,
+            PurchaseOrder.po_date <= range_end,
+        )
+    )
+    po_rows = db.execute(_apply_branch_filter(po_stmt, PurchaseOrder, eff_branch_id, allowed_branches)).unique().all()
+
+    pur_taxable = pur_cgst = pur_sgst = pur_igst = 0.0
+    pur_bills_cnt = 0
+    rate_map: dict[float, dict[str, float]] = {}
+    fy_itc = 0.0
+
+    for po, sgstin in po_rows:
+        in_month = bool(po.po_date and m_start <= po.po_date <= m_end)
+        in_fy = bool(po.po_date and fy_start <= po.po_date <= fy_end)
+        if in_month:
+            pur_bills_cnt += 1
+        s_gstin = (sgstin or "").strip()
+        is_inter = len(s_gstin) >= 2 and s_gstin[:2] != org_state_code
+
+        for it in po.items or []:
+            rate = float(it.tax_rate or 0)
+            tot_c = float(it.total_amount or 0)
+            tax_c = float(it.tax_amount or 0)
+            if tax_c > 0:
+                base = max(0.0, tot_c - tax_c)
+            elif rate > 0:
+                base = tot_c / (1.0 + rate / 100.0)
+                tax_c = tot_c - base
+            else:
+                base = tot_c
+                tax_c = 0.0
+
+            if in_fy:
+                fy_itc += tax_c
+            if in_month:
+                pur_taxable += base
+                ig = tax_c if is_inter else 0.0
+                cg = 0.0 if is_inter else tax_c / 2.0
+                sg = 0.0 if is_inter else tax_c / 2.0
+                pur_igst += ig
+                pur_cgst += cg
+                pur_sgst += sg
+                rb = rate_map.setdefault(rate, {"rate": rate, "taxable": 0.0, "igst": 0.0, "cgst": 0.0, "sgst": 0.0, "totalTax": 0.0})
+                rb["taxable"] += base
+                rb["igst"] += ig
+                rb["cgst"] += cg
+                rb["sgst"] += sg
+                rb["totalTax"] += tax_c
+
+    out_tax_total = sales_cgst + sales_sgst + sales_igst
+    itc_total = pur_cgst + pur_sgst + pur_igst
+
+    return {
+        "gstr1": {
+            "taxableValue": round(sales_taxable),
+            "igst": round(sales_igst),
+            "cgst": round(sales_cgst),
+            "sgst": round(sales_sgst),
+            "invoicesCount": month_inv_cnt,
+            "creditNotesCount": month_ret_cnt,
+            "b2bRows": b2b_rows,
+        },
+        "gstr2": {
+            "purchasesTaxable": round(pur_taxable),
+            "itcIgst": round(pur_igst),
+            "itcCgst": round(pur_cgst),
+            "itcSgst": round(pur_sgst),
+            "netItc": round(itc_total),
+            "billsCount": pur_bills_cnt,
+            "rateRows": [
+                {
+                    "rate": r["rate"],
+                    "taxable": round(r["taxable"], 2),
+                    "igst": round(r["igst"], 2),
+                    "cgst": round(r["cgst"], 2),
+                    "sgst": round(r["sgst"], 2),
+                    "totalTax": round(r["totalTax"], 2),
+                }
+                for r in sorted(rate_map.values(), key=lambda x: x["rate"])
+            ],
+        },
+        "gstr3b": {
+            "taxableOutward": round(sales_taxable, 2),
+            "igst": round(sales_igst, 2),
+            "cgst": round(sales_cgst, 2),
+            "sgst": round(sales_sgst, 2),
+            "outputTax": round(out_tax_total),
+            "netItc": round(itc_total),
+            "payInCash": round(max(0.0, out_tax_total - itc_total)),
+            "itcCarriedForward": round(max(0.0, itc_total - out_tax_total)),
+        },
+        "gstr9": {
+            "ordersCount": fy_orders_cnt,
+            "turnover": round(fy_turnover),
+            "outputTax": round(fy_output_tax),
+            "itcAvailed": round(fy_itc),
+            "paidInCash": round(max(0.0, fy_output_tax - fy_itc)),
+        },
+    }
+
+
+@router.get("/ca-reports/register", dependencies=[Depends(require_admin_user)])
+def get_ca_register_rows(
+    kind: str,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return live PostgreSQL rows for any of the 9 CA Registers."""
+    org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    ist = ZoneInfo("Asia/Kolkata")
+    today_ist = datetime.now(UTC).astimezone(ist).date()
+    try:
+        d_from = date.fromisoformat((date_from or today_ist.replace(day=1).isoformat())[:10])
+        d_to = date.fromisoformat((date_to or today_ist.isoformat())[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to format")
+    if d_from > d_to:
+        d_from, d_to = d_to, d_from
+
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    deliv_date_expr = (
+        func.coalesce(
+            func.cast(func.timezone("Asia/Kolkata", Order.delivered_at), Date),
+            func.cast(func.timezone("Asia/Kolkata", Order.updated_at), Date),
+            Order.order_date,
+            func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
+        )
+        if is_pg
+        else func.coalesce(func.date(Order.delivered_at), func.date(Order.updated_at), Order.order_date, func.date(Order.created_at))
+    )
+    org = db.scalar(select(Organization).where(Organization.id == org_id))
+    org_state_code = ((org.gstin or "29")[:2] if org else "29")
+    rows_out: list[list[Any]] = []
+
+    if kind == "carsal":
+        ord_stmt = (
+            select(
+                Order.id, Order.order_number, deliv_date_expr.label("dday"),
+                Order.shipping_recipient_name, Customer.display_name, Customer.company_name,
+                Customer.gstin, CustomerAddress.state,
+            )
+            .outerjoin(Customer, Order.customer_id == Customer.id)
+            .outerjoin(CustomerAddress, Customer.id == CustomerAddress.customer_id)
+            .where(
+                Order.organization_id == org_id,
+                func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]),
+                deliv_date_expr >= d_from,
+                deliv_date_expr <= d_to,
+            )
+            .order_by(deliv_date_expr.desc(), Order.order_number.asc())
+        )
+        ord_list = db.execute(_apply_branch_filter(ord_stmt, Order, eff_branch_id, allowed_branches)).all()
+        seen_o: set[str] = set()
+        oids = []
+        o_meta: list[tuple[Any, ...]] = []
+        for r in ord_list:
+            if r[0] not in seen_o:
+                seen_o.add(r[0])
+                oids.append(r[0])
+                o_meta.append(r)
+        inv_map: dict[str, str] = {}
+        it_map: dict[str, list[tuple[float, float, float]]] = {}
+        if oids:
+            for oid, ino in db.execute(select(Invoice.order_id, Invoice.invoice_number).where(Invoice.order_id.in_(oids))).all():
+                if oid and ino:
+                    inv_map[oid] = ino
+            for oid, q, p, t, g in db.execute(
+                select(OrderItem.order_id, OrderItem.quantity, OrderItem.unit_price, OrderItem.total_amount, ProductTaxConfiguration.tax_rate)
+                .outerjoin(ProductVariant, OrderItem.product_variant_id == ProductVariant.id)
+                .outerjoin(Product, ProductVariant.product_id == Product.id)
+                .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+                .where(OrderItem.order_id.in_(oids))
+            ).all():
+                qf, pf = float(q or 0), float(p or 0)
+                if pf <= 0 and qf > 0 and t:
+                    pf = float(t) / qf
+                it_map.setdefault(oid, []).append((qf, pf, float(g or 0)))
+        for oid, ono, dday, sname, dname, cname, gstin, state in o_meta:
+            g_str = (gstin or "").strip()
+            st_str = (state or "Karnataka").strip()
+            is_inter = len(g_str) >= 10 and not g_str.startswith(org_state_code) and st_str.lower() != "karnataka"
+            tx = tax_v = 0.0
+            for qf, pf, gf in it_map.get(oid, []):
+                gross = qf * pf
+                base = gross / (1.0 + gf / 100.0) if gf > 0 else gross
+                tx += base
+                tax_v += gross - base
+            rows_out.append([
+                dday.strftime("%d-%m-%Y") if dday else "",
+                inv_map.get(oid) or (ono or "").replace("-B", ""),
+                (dname or cname or sname or "Customer").strip(),
+                g_str or "—",
+                f"{g_str[:2]}-{st_str}" if len(g_str) >= 2 else f"{org_state_code}-{st_str}",
+                round(tx, 2),
+                round(tax_v if is_inter else 0.0, 2),
+                round(0.0 if is_inter else tax_v / 2.0, 2),
+                round(0.0 if is_inter else tax_v / 2.0, 2),
+                round(tx + tax_v, 2),
+            ])
+
+    elif kind == "carpur":
+        po_stmt = (
+            select(PurchaseOrder, Supplier.company_name, Supplier.gstin)
+            .outerjoin(Supplier, PurchaseOrder.supplier_id == Supplier.id)
+            .options(joinedload(PurchaseOrder.items))
+            .where(
+                PurchaseOrder.organization_id == org_id,
+                PurchaseOrder.status != "DELETED",
+                PurchaseOrder.po_date >= d_from,
+                PurchaseOrder.po_date <= d_to,
+            )
+            .order_by(PurchaseOrder.po_date.desc())
+        )
+        for po, sname, sgstin in db.execute(_apply_branch_filter(po_stmt, PurchaseOrder, eff_branch_id, allowed_branches)).unique().all():
+            s_g = (sgstin or "").strip()
+            is_inter = len(s_g) >= 2 and s_g[:2] != org_state_code
+            sub = float(po.subtotal or 0)
+            tax_v = float(po.tax_amount or 0)
+            tot = float(po.total_amount or 0)
+            rows_out.append([
+                po.po_date.strftime("%d-%m-%Y") if po.po_date else "",
+                po.po_number,
+                sname or "Vendor",
+                s_g or "—",
+                round(sub, 2),
+                round(tax_v if is_inter else 0.0, 2),
+                round(0.0 if is_inter else tax_v / 2.0, 2),
+                round(0.0 if is_inter else tax_v / 2.0, 2),
+                round(tot, 2),
+                0.0,
+                round(tot, 2),
+            ])
+
+    elif kind == "carcdn":
+        sr_stmt = (
+            select(SalesReturn, Order.order_number, Customer.display_name, Customer.company_name, Customer.gstin)
+            .join(Order, SalesReturn.order_id == Order.id)
+            .outerjoin(Customer, Order.customer_id == Customer.id)
+            .where(SalesReturn.organization_id == org_id, SalesReturn.return_date >= d_from, SalesReturn.return_date <= d_to)
+            .order_by(SalesReturn.return_date.desc())
+        )
+        for sr, ono, dname, cname, gstin in db.execute(_apply_branch_filter(sr_stmt, SalesReturn, eff_branch_id, allowed_branches)).all():
+            rows_out.append([
+                sr.return_date.strftime("%d-%m-%Y"),
+                sr.return_number,
+                "Credit Note",
+                (dname or cname or "Customer").strip(),
+                (gstin or "—").strip() or "—",
+                (ono or "").replace("-B", ""),
+                sr.reason or "Sales Return",
+                1,
+                round(float(sr.total_amount or 0), 2),
+            ])
+        pr_stmt = (
+            select(PurchaseReturn, Supplier.company_name, Supplier.gstin)
+            .outerjoin(Supplier, PurchaseReturn.supplier_id == Supplier.id)
+            .where(PurchaseReturn.organization_id == org_id, PurchaseReturn.return_date >= d_from, PurchaseReturn.return_date <= d_to)
+            .order_by(PurchaseReturn.return_date.desc())
+        )
+        for pr, sname, sgstin in db.execute(_apply_branch_filter(pr_stmt, PurchaseReturn, eff_branch_id, allowed_branches)).all():
+            rows_out.append([
+                pr.return_date.strftime("%d-%m-%Y"),
+                pr.return_number,
+                "Debit Note",
+                sname or "Vendor",
+                (sgstin or "—").strip() or "—",
+                "—",
+                pr.reason or "Purchase Return",
+                1,
+                round(float(pr.total_amount or 0), 2),
+            ])
+
+    elif kind == "carexp":
+        exp_stmt = (
+            select(Expense)
+            .where(Expense.organization_id == org_id, Expense.expense_date >= d_from, Expense.expense_date <= d_to, func.upper(Expense.status).notin_(["REJECTED", "CANCELLED"]))
+            .order_by(Expense.expense_date.desc())
+        )
+        for e in db.scalars(_apply_branch_filter(exp_stmt, Expense, eff_branch_id, allowed_branches)).all():
+            tags = _parse_expense_tags(e.description)
+            rows_out.append([
+                e.expense_date.strftime("%d-%m-%Y") if e.expense_date else "",
+                tags.get("CAT") or "Office Expenses",
+                tags.get("TEXT") or e.paid_to or "Expense",
+                round(float(e.total_amount or e.amount or 0), 2),
+                tags.get("MODE") or "Cash",
+                e.paid_to or "Admin",
+                tags.get("VEH") or "—",
+            ])
+
+    elif kind == "carhsn":
+        hsn_stmt = (
+            select(
+                func.coalesce(ProductTaxConfiguration.hsn_sac_code, "—"),
+                Product.name,
+                func.coalesce(UnitOfMeasure.code, "PCS"),
+                func.coalesce(ProductTaxConfiguration.tax_rate, 0),
+                OrderItem.quantity,
+                OrderItem.unit_price,
+                OrderItem.total_amount,
+                Customer.gstin,
+            )
+            .join(Order, OrderItem.order_id == Order.id)
+            .outerjoin(Customer, Order.customer_id == Customer.id)
+            .outerjoin(ProductVariant, OrderItem.product_variant_id == ProductVariant.id)
+            .outerjoin(Product, ProductVariant.product_id == Product.id)
+            .outerjoin(UnitOfMeasure, Product.uom_id == UnitOfMeasure.id)
+            .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+            .where(
+                Order.organization_id == org_id,
+                func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]),
+                deliv_date_expr >= d_from,
+                deliv_date_expr <= d_to,
+            )
+        )
+        hsn_map: dict[tuple[str, float], dict[str, Any]] = {}
+        for hsn, pname, uqc, rate, qty, up, ta, cgstin in db.execute(_apply_branch_filter(hsn_stmt, Order, eff_branch_id, allowed_branches)).all():
+            r_f = float(rate or 0)
+            q_f = float(qty or 0)
+            p_f = float(up or 0)
+            if p_f <= 0 and q_f > 0 and ta:
+                p_f = float(ta) / q_f
+            gross = q_f * p_f
+            base = gross / (1.0 + r_f / 100.0) if r_f > 0 else gross
+            tax_v = gross - base
+            is_inter = len((cgstin or "").strip()) >= 10 and not (cgstin or "").strip().startswith(org_state_code)
+            key = (hsn or "—", r_f)
+            ent = hsn_map.setdefault(key, {"hsn": key[0], "desc": pname or "Goods", "uqc": uqc or "PCS", "qty": 0.0, "rate": r_f, "val": 0.0, "tx": 0.0, "ig": 0.0, "cg": 0.0, "sg": 0.0})
+            ent["qty"] += q_f
+            ent["val"] += gross
+            ent["tx"] += base
+            if is_inter:
+                ent["ig"] += tax_v
+            else:
+                ent["cg"] += tax_v / 2.0
+                ent["sg"] += tax_v / 2.0
+        for ent in sorted(hsn_map.values(), key=lambda x: x["val"], reverse=True):
+            rows_out.append([
+                ent["hsn"], ent["desc"], ent["uqc"], round(ent["qty"], 2), f"{ent['rate']:g}%",
+                round(ent["val"], 2), round(ent["tx"], 2), round(ent["ig"], 2), round(ent["cg"], 2), round(ent["sg"], 2),
+            ])
+
+    elif kind == "cargsm":
+        months: dict[str, dict[str, float]] = {}
+        s_stmt = (
+            select(deliv_date_expr, OrderItem.quantity, OrderItem.unit_price, OrderItem.total_amount, ProductTaxConfiguration.tax_rate)
+            .join(Order, OrderItem.order_id == Order.id)
+            .outerjoin(ProductVariant, OrderItem.product_variant_id == ProductVariant.id)
+            .outerjoin(Product, ProductVariant.product_id == Product.id)
+            .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+            .where(Order.organization_id == org_id, func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]), deliv_date_expr >= d_from, deliv_date_expr <= d_to)
+        )
+        for dday, q, p, t, g in db.execute(_apply_branch_filter(s_stmt, Order, eff_branch_id, allowed_branches)).all():
+            mk = dday.strftime("%Y-%m") if dday else d_from.strftime("%Y-%m")
+            qf, pf, gf = float(q or 0), float(p or 0), float(g or 0)
+            if pf <= 0 and qf > 0 and t:
+                pf = float(t) / qf
+            gross = qf * pf
+            base = gross / (1.0 + gf / 100.0) if gf > 0 else gross
+            b = months.setdefault(mk, {"stx": 0.0, "out": 0.0, "ptx": 0.0, "in": 0.0})
+            b["stx"] += base
+            b["out"] += gross - base
+        p_stmt = select(PurchaseOrder.po_date, PurchaseOrder.subtotal, PurchaseOrder.tax_amount).where(
+            PurchaseOrder.organization_id == org_id, PurchaseOrder.status != "DELETED", PurchaseOrder.po_date >= d_from, PurchaseOrder.po_date <= d_to
+        )
+        for pdate, psub, ptax in db.execute(_apply_branch_filter(p_stmt, PurchaseOrder, eff_branch_id, allowed_branches)).all():
+            mk = pdate.strftime("%Y-%m") if pdate else d_from.strftime("%Y-%m")
+            b = months.setdefault(mk, {"stx": 0.0, "out": 0.0, "ptx": 0.0, "in": 0.0})
+            b["ptx"] += float(psub or 0)
+            b["in"] += float(ptax or 0)
+        for mk, b in sorted(months.items(), reverse=True):
+            rows_out.append([mk, round(b["stx"], 2), round(b["out"], 2), round(b["ptx"], 2), round(b["in"], 2), round(max(0.0, b["out"] - b["in"]), 2)])
+
+    elif kind == "carven":
+        v_stmt = (
+            select(Supplier.id, Supplier.company_name, Supplier.gstin, func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.subtotal), 0), func.coalesce(func.sum(PurchaseOrder.tax_amount), 0), func.coalesce(func.sum(PurchaseOrder.total_amount), 0))
+            .join(PurchaseOrder, PurchaseOrder.supplier_id == Supplier.id)
+            .where(PurchaseOrder.organization_id == org_id, PurchaseOrder.status != "DELETED", PurchaseOrder.po_date >= d_from, PurchaseOrder.po_date <= d_to)
+            .group_by(Supplier.id, Supplier.company_name, Supplier.gstin)
+        )
+        pr_by_sup: dict[str, float] = {}
+        for sid, rsum in db.execute(
+            _apply_branch_filter(
+                select(PurchaseReturn.supplier_id, func.coalesce(func.sum(PurchaseReturn.total_amount), 0)).where(PurchaseReturn.organization_id == org_id, PurchaseReturn.return_date >= d_from, PurchaseReturn.return_date <= d_to).group_by(PurchaseReturn.supplier_id),
+                PurchaseReturn, eff_branch_id, allowed_branches,
+            )
+        ).all():
+            if sid:
+                pr_by_sup[sid] = float(rsum or 0)
+        for sid, sname, sgstin, cnt, sub, tax, tot in db.execute(_apply_branch_filter(v_stmt, PurchaseOrder, eff_branch_id, allowed_branches)).all():
+            ret = pr_by_sup.get(sid, 0.0)
+            tot_f = float(tot or 0)
+            rows_out.append([sname or "Vendor", sgstin or "—", "Karnataka", int(cnt or 0), round(float(sub or 0), 2), round(float(tax or 0), 2), round(tot_f, 2), round(ret, 2), round(max(0.0, tot_f - ret), 2)])
+
+    elif kind == "carstk":
+        sb_stmt = (
+            select(Product.name, ProductTaxConfiguration.hsn_sac_code, StockBalance.quantity_on_hand, StockBalance.average_unit_cost, StockBalance.total_value, ProductVariant.id)
+            .join(ProductVariant, StockBalance.product_variant_id == ProductVariant.id)
+            .join(Product, ProductVariant.product_id == Product.id)
+            .outerjoin(ProductTaxConfiguration, Product.tax_config_id == ProductTaxConfiguration.id)
+            .where(StockBalance.organization_id == org_id)
+            .order_by(Product.name.asc())
+        )
+        sb_rows = db.execute(_apply_branch_filter(sb_stmt, StockBalance, eff_branch_id, allowed_branches)).all()
+        pur_q: dict[str, float] = {}
+        for vid, qsum in db.execute(
+            _apply_branch_filter(
+                select(PurchaseOrderItem.product_variant_id, func.coalesce(func.sum(PurchaseOrderItem.quantity), 0))
+                .join(PurchaseOrder, PurchaseOrderItem.purchase_order_id == PurchaseOrder.id)
+                .where(PurchaseOrder.organization_id == org_id, PurchaseOrder.status != "DELETED", PurchaseOrder.po_date >= d_from, PurchaseOrder.po_date <= d_to)
+                .group_by(PurchaseOrderItem.product_variant_id),
+                PurchaseOrder, eff_branch_id, allowed_branches,
+            )
+        ).all():
+            if vid:
+                pur_q[vid] = float(qsum or 0)
+        sal_q: dict[str, float] = {}
+        for vid, qsum in db.execute(
+            _apply_branch_filter(
+                select(OrderItem.product_variant_id, func.coalesce(func.sum(OrderItem.quantity), 0))
+                .join(Order, OrderItem.order_id == Order.id)
+                .where(Order.organization_id == org_id, func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]), deliv_date_expr >= d_from, deliv_date_expr <= d_to)
+                .group_by(OrderItem.product_variant_id),
+                Order, eff_branch_id, allowed_branches,
+            )
+        ).all():
+            if vid:
+                sal_q[vid] = float(qsum or 0)
+        for pname, hsn, qoh, avg_c, val, vid in sb_rows:
+            rows_out.append([pname or "Item", hsn or "—", round(pur_q.get(vid, 0.0), 2), round(sal_q.get(vid, 0.0), 2), 0.0, 0.0, round(float(qoh or 0), 2), round(float(avg_c or 0), 2), round(float(val or 0), 2)])
+
+    elif kind == "carday":
+        day_items: list[tuple[date, list[Any]]] = []
+        o_stmt = (
+            select(deliv_date_expr, Order.order_number, Order.shipping_recipient_name, Customer.display_name, Order.payment_method, Order.total_amount)
+            .outerjoin(Customer, Order.customer_id == Customer.id)
+            .where(Order.organization_id == org_id, func.upper(Order.status).in_(["DELIVERED", "COMPLETED"]), deliv_date_expr >= d_from, deliv_date_expr <= d_to)
+        )
+        for dday, ono, sname, dname, pm, tot in db.execute(_apply_branch_filter(o_stmt, Order, eff_branch_id, allowed_branches)).all():
+            d_v = dday or d_from
+            day_items.append((d_v, [d_v.strftime("%d-%m-%Y"), "Sale", (ono or "").replace("-B", ""), (dname or sname or "Customer").strip(), pm or "Cash", round(float(tot or 0), 2)]))
+        p_stmt = (
+            select(PurchaseOrder.po_date, PurchaseOrder.po_number, Supplier.company_name, PurchaseOrder.total_amount)
+            .outerjoin(Supplier, PurchaseOrder.supplier_id == Supplier.id)
+            .where(PurchaseOrder.organization_id == org_id, PurchaseOrder.status != "DELETED", PurchaseOrder.po_date >= d_from, PurchaseOrder.po_date <= d_to)
+        )
+        for pd, pno, sname, tot in db.execute(_apply_branch_filter(p_stmt, PurchaseOrder, eff_branch_id, allowed_branches)).all():
+            d_v = pd or d_from
+            day_items.append((d_v, [d_v.strftime("%d-%m-%Y"), "Purchase", pno, sname or "Vendor", "Purchase", round(float(tot or 0), 2)]))
+        e_stmt = select(Expense).where(Expense.organization_id == org_id, Expense.expense_date >= d_from, Expense.expense_date <= d_to, func.upper(Expense.status).notin_(["REJECTED", "CANCELLED"]))
+        for e in db.scalars(_apply_branch_filter(e_stmt, Expense, eff_branch_id, allowed_branches)).all():
+            tags = _parse_expense_tags(e.description)
+            d_v = e.expense_date or d_from
+            day_items.append((d_v, [d_v.strftime("%d-%m-%Y"), "Expense", e.expense_number, tags.get("CAT") or "Expense", tags.get("MODE") or "Cash", round(float(e.total_amount or e.amount or 0), 2)]))
+        day_items.sort(key=lambda x: x[0], reverse=True)
+        rows_out = [r for _, r in day_items]
+
+    return {"kind": kind, "rows": rows_out}
 
 
 # ---------------------------------------------------------------------------
