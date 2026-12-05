@@ -57,6 +57,7 @@ from app.models import (
     DeliveryTripStop,
     Employee,
     Expense,
+    FollowUp,
     IncentiveRule,
     IncentiveScheme,
     InventoryReservation,
@@ -6534,6 +6535,8 @@ class LogCallPayload(BaseModel):
     outcome: str = "CONNECTED"
     notes: str | None = None
     duration_seconds: int = 60
+    follow_up_days: int | None = None
+    follow_up_date: str | None = None
 
 
 class QuickOrderItemPayload(BaseModel):
@@ -6814,17 +6817,51 @@ def get_crm_callings_sheet(
 
     DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
-    # 1. Preload real last order dates from orders table
+    # 1. Preload real order intelligence per customer in two fast grouped SQL queries
     last_orders: dict[str, str] = {}
+    order_stats: dict[str, dict[str, Any]] = {}
+    latest_order_amt: dict[str, float] = {}
+    now_utc = datetime.now(UTC)
+    today_ist = now_utc.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
     try:
         order_rows = db.execute(
-            select(Order.customer_id, func.max(Order.created_at))
-            .where(Order.organization_id == org_id, Order.customer_id.isnot(None))
+            select(
+                Order.customer_id,
+                func.max(Order.created_at),
+                func.min(Order.created_at),
+                func.count(Order.id),
+                func.avg(Order.total_amount),
+            )
+            .where(
+                Order.organization_id == org_id,
+                Order.customer_id.isnot(None),
+                func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+            )
             .group_by(Order.customer_id)
         ).all()
-        for cid, max_dt in order_rows:
+        for cid, max_dt, min_dt, cnt, avg_amt in order_rows:
             if cid and max_dt:
                 last_orders[cid] = max_dt.strftime("%d-%m-%Y")
+                order_stats[cid] = {
+                    "max_dt": max_dt,
+                    "min_dt": min_dt,
+                    "count": int(cnt or 0),
+                    "avg_amt": float(avg_amt or 0),
+                }
+
+        latest_rows = db.execute(
+            select(Order.customer_id, Order.total_amount)
+            .where(
+                Order.organization_id == org_id,
+                Order.customer_id.isnot(None),
+                func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+            )
+            .order_by(Order.customer_id, Order.created_at.desc())
+            .distinct(Order.customer_id)
+        ).all()
+        for cid, tot in latest_rows:
+            if cid:
+                latest_order_amt[cid] = float(tot or 0)
     except Exception:
         pass
 
@@ -6857,9 +6894,10 @@ def get_crm_callings_sheet(
 
     customers_raw = db.scalars(q).unique().all()
 
-    # Preload recent call logs
+    # Preload recent call logs & pending follow-ups
     c_ids = [c.id for c in customers_raw]
     recent_calls = {}
+    pending_followups: dict[str, dict[str, Any]] = {}
     if c_ids:
         try:
             calls = db.scalars(
@@ -6876,9 +6914,43 @@ def get_crm_callings_sheet(
                     }
         except Exception:
             pass
+        try:
+            fups = db.scalars(
+                select(FollowUp)
+                .where(
+                    FollowUp.organization_id == org_id,
+                    FollowUp.customer_id.in_(c_ids),
+                    FollowUp.status == "PENDING",
+                )
+                .order_by(FollowUp.scheduled_at.asc())
+            ).all()
+            ist_tz = timezone(timedelta(hours=5, minutes=30))
+            for fup in fups:
+                if fup.customer_id not in pending_followups:
+                    sched_dt = fup.scheduled_at
+                    if sched_dt.tzinfo is None:
+                        sched_dt = sched_dt.replace(tzinfo=UTC)
+                    sched_ist_date = sched_dt.astimezone(ist_tz).date()
+                    pending_followups[fup.customer_id] = {
+                        "id": fup.id,
+                        "scheduled_at": sched_dt.isoformat(),
+                        "scheduled_date": sched_ist_date.isoformat(),
+                        "is_due_today": sched_ist_date == today_ist,
+                        "is_overdue": sched_ist_date < today_ist,
+                        "notes": fup.notes,
+                        "priority": fup.priority,
+                    }
+        except Exception:
+            pass
 
     all_routes_set = set(["Bijapur"])
     customers_out = []
+    smart_summary = {
+        "call_today_count": 0,
+        "overdue_count": 0,
+        "follow_up_due_count": 0,
+        "value_drop_count": 0,
+    }
 
     for c in customers_raw:
         c_name = c.display_name or c.first_name or ""
@@ -6914,8 +6986,51 @@ def get_crm_callings_sheet(
         # Deterministic Beat Day assigned per village (so all shops in that village share the beat day)
         b_day = DAYS[abs(hash(village_name)) % len(DAYS)]
 
-        # Last Order Date
+        # Last Order Date + Smart CRM Cycle Intelligence (no udhaar/pending dues)
         last_ord = last_orders.get(c.id, "—")
+        st = order_stats.get(c.id)
+        fup = pending_followups.get(c.id)
+        ord_count = st["count"] if st else 0
+        avg_ord_val = round(st["avg_amt"], 2) if st else 0.0
+        last_ord_val = round(latest_order_amt.get(c.id, 0.0), 2)
+        days_since = None
+        avg_cycle = None
+        if st and st["max_dt"]:
+            max_dt = st["max_dt"] if st["max_dt"].tzinfo else st["max_dt"].replace(tzinfo=UTC)
+            min_dt = st["min_dt"] if (st["min_dt"] and st["min_dt"].tzinfo) else (st["min_dt"].replace(tzinfo=UTC) if st["min_dt"] else max_dt)
+            days_since = max(0, (now_utc - max_dt).days)
+            if ord_count >= 2:
+                span_days = max(1, (max_dt - min_dt).days)
+                avg_cycle = max(1, round(span_days / (ord_count - 1)))
+            else:
+                avg_cycle = 10
+
+        smart_priority = "HEALTHY"
+        smart_score = 10
+        smart_reason = "Active / on cycle"
+
+        if fup and (fup["is_due_today"] or fup["is_overdue"]):
+            smart_priority = "FOLLOW_UP"
+            smart_score = 98 if fup["is_overdue"] else 95
+            smart_reason = "Follow-up overdue" if fup["is_overdue"] else "Follow-up due today"
+            smart_summary["follow_up_due_count"] += 1
+            smart_summary["call_today_count"] += 1
+        elif ord_count >= 1 and days_since is not None and avg_cycle is not None and days_since >= max(round(avg_cycle * 1.25), 7):
+            smart_priority = "OVERDUE_CYCLE"
+            smart_score = 70 + min(22, days_since - avg_cycle)
+            smart_reason = f"Due for reorder ({days_since}d vs {avg_cycle}d avg)"
+            smart_summary["overdue_count"] += 1
+            smart_summary["call_today_count"] += 1
+        elif ord_count >= 3 and avg_ord_val > 0 and last_ord_val < avg_ord_val * 0.75:
+            smart_priority = "VALUE_DROP"
+            smart_score = 62
+            smart_reason = f"Order value dropped (₹{int(last_ord_val)} vs ₹{int(avg_ord_val)} avg)"
+            smart_summary["value_drop_count"] += 1
+            smart_summary["call_today_count"] += 1
+        elif ord_count == 0:
+            smart_priority = "NEW"
+            smart_score = 35
+            smart_reason = "No orders yet — intro call"
 
         gmap_query = f"{village_name}, {route_assigned}, Vijayapura, Karnataka"
         gmap_url = f"https://www.google.com/maps/search/?api=1&query={urllib.parse.quote_plus(gmap_query)}"
@@ -6940,6 +7055,15 @@ def get_crm_callings_sheet(
                 "current_balance": float(c.current_balance or 0),
                 "credit_limit": float(c.credit_limit or 0),
                 "last_call": recent_calls.get(c.id),
+                "order_count": ord_count,
+                "avg_order_value": avg_ord_val,
+                "last_order_value": last_ord_val,
+                "days_since_last_order": days_since,
+                "avg_cycle_days": avg_cycle,
+                "next_follow_up": fup,
+                "smart_priority": smart_priority,
+                "smart_score": smart_score,
+                "smart_reason": smart_reason,
             }
         )
 
@@ -6950,6 +7074,7 @@ def get_crm_callings_sheet(
         "routes": sorted_routes,
         "selected_route": route or "Bijapur",
         "total_results": len(customers_out),
+        "smart_summary": smart_summary,
         "customers": customers_out,
     }
 
@@ -6981,6 +7106,50 @@ def log_crm_telecaller_call(
         logged_by=current_user.user_id,
     )
     db.add(call)
+
+    scheduled_follow_up: dict[str, Any] | None = None
+    now_utc = datetime.now(UTC)
+    target_sched: datetime | None = None
+    if payload.follow_up_date:
+        try:
+            parsed_d = date.fromisoformat(payload.follow_up_date.strip()[:10])
+            ist_tz = timezone(timedelta(hours=5, minutes=30))
+            target_sched = datetime(parsed_d.year, parsed_d.month, parsed_d.day, 10, 0, tzinfo=ist_tz).astimezone(UTC)
+        except ValueError:
+            target_sched = None
+    elif payload.follow_up_days is not None and payload.follow_up_days >= 0:
+        target_sched = now_utc + timedelta(days=int(payload.follow_up_days))
+
+    if target_sched is not None or payload.outcome in ("ORDER_PLACED", "NOT_INTERESTED"):
+        existing_pending = db.scalars(
+            select(FollowUp).where(
+                FollowUp.organization_id == current_user.organization_id,
+                FollowUp.customer_id == customer.id,
+                FollowUp.status == "PENDING",
+            )
+        ).all()
+        for old_f in existing_pending:
+            old_f.status = "COMPLETED"
+
+    if target_sched is not None:
+        fup = FollowUp(
+            id=str(uuid.uuid4()),
+            organization_id=current_user.organization_id,
+            customer_id=customer.id,
+            scheduled_at=target_sched,
+            status="PENDING",
+            priority="HIGH" if (payload.follow_up_days or 0) <= 1 else "MEDIUM",
+            notes=payload.notes or payload.outcome,
+        )
+        db.add(fup)
+        ist_tz = timezone(timedelta(hours=5, minutes=30))
+        scheduled_follow_up = {
+            "id": fup.id,
+            "scheduled_at": target_sched.isoformat(),
+            "scheduled_date": target_sched.astimezone(ist_tz).date().isoformat(),
+            "notes": fup.notes,
+        }
+
     db.commit()
     db.refresh(call)
 
@@ -6990,6 +7159,192 @@ def log_crm_telecaller_call(
         "call_id": call.id,
         "outcome": call.outcome,
         "call_date": call.call_date.isoformat(),
+        "follow_up": scheduled_follow_up,
+    }
+
+
+@router.get("/crm/customer-360/{customer_id}")
+def get_crm_customer_360(
+    customer_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Fast grouped SQL Customer 360 summary for Smart Callings (no udhaar/pending dues)."""
+    org_id = current_user.organization_id
+    customer = db.scalar(
+        select(Customer).where(
+            Customer.id == customer_id,
+            Customer.organization_id == org_id,
+        )
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    now_utc = datetime.now(UTC)
+    stat_row = db.execute(
+        select(
+            func.count(Order.id),
+            func.coalesce(func.sum(Order.total_amount), 0),
+            func.coalesce(func.avg(Order.total_amount), 0),
+            func.max(Order.created_at),
+            func.min(Order.created_at),
+        ).where(
+            Order.organization_id == org_id,
+            Order.customer_id == customer_id,
+            func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+        )
+    ).one()
+    order_count = int(stat_row[0] or 0)
+    total_spend = round(float(stat_row[1] or 0), 2)
+    avg_order_value = round(float(stat_row[2] or 0), 2)
+    max_dt, min_dt = stat_row[3], stat_row[4]
+    days_since = None
+    avg_cycle_days = None
+    if max_dt:
+        max_dt_tz = max_dt if max_dt.tzinfo else max_dt.replace(tzinfo=UTC)
+        min_dt_tz = min_dt if (min_dt and min_dt.tzinfo) else (min_dt.replace(tzinfo=UTC) if min_dt else max_dt_tz)
+        days_since = max(0, (now_utc - max_dt_tz).days)
+        avg_cycle_days = max(1, round(max(1, (max_dt_tz - min_dt_tz).days) / (order_count - 1))) if order_count >= 2 else 10
+
+    top_items_rows = db.execute(
+        select(
+            OrderItem.product_variant_id,
+            func.max(OrderItem.product_name),
+            func.coalesce(func.sum(OrderItem.quantity), 0),
+            func.coalesce(func.avg(OrderItem.unit_price), 0),
+            func.count(func.distinct(OrderItem.order_id)),
+        )
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(
+            Order.organization_id == org_id,
+            Order.customer_id == customer_id,
+            func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+        )
+        .group_by(OrderItem.product_variant_id)
+        .order_by(func.sum(OrderItem.quantity).desc())
+        .limit(5)
+    ).all()
+
+    bought_variant_ids = [r[0] for r in top_items_rows if r[0]]
+    top_items = [
+        {
+            "product_variant_id": r[0],
+            "product_name": r[1],
+            "total_qty": round(float(r[2] or 0), 2),
+            "avg_unit_price": round(float(r[3] or 0), 2),
+            "order_times": int(r[4] or 0),
+        }
+        for r in top_items_rows
+    ]
+
+    recent_orders_rows = db.execute(
+        select(Order.id, Order.order_number, Order.order_date, Order.total_amount, Order.status)
+        .where(
+            Order.organization_id == org_id,
+            Order.customer_id == customer_id,
+            func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+        )
+        .order_by(Order.created_at.desc())
+        .limit(3)
+    ).all()
+    recent_orders = [
+        {
+            "id": r[0],
+            "order_number": r[1],
+            "order_date": r[2].isoformat() if r[2] else "",
+            "total_amount": round(float(r[3] or 0), 2),
+            "status": r[4],
+        }
+        for r in recent_orders_rows
+    ]
+
+    # Popular org items in the last 60 days that this customer has NOT bought yet
+    cutoff_60d = now_utc - timedelta(days=60)
+    upsell_stmt = (
+        select(
+            OrderItem.product_variant_id,
+            func.max(OrderItem.product_name),
+            func.count(func.distinct(Order.customer_id)).label("buyer_count"),
+            func.coalesce(func.avg(OrderItem.unit_price), 0),
+        )
+        .join(Order, Order.id == OrderItem.order_id)
+        .where(
+            Order.organization_id == org_id,
+            Order.created_at >= cutoff_60d,
+            func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+        )
+        .group_by(OrderItem.product_variant_id)
+        .order_by(func.count(func.distinct(Order.customer_id)).desc())
+        .limit(4)
+    )
+    if bought_variant_ids:
+        upsell_stmt = upsell_stmt.where(OrderItem.product_variant_id.notin_(bought_variant_ids))
+    upsell_rows = db.execute(upsell_stmt).all()
+    upsell_suggestions = [
+        {
+            "product_variant_id": r[0],
+            "product_name": r[1],
+            "popular_buyers": int(r[2] or 0),
+            "typical_price": round(float(r[3] or 0), 2),
+        }
+        for r in upsell_rows
+    ]
+
+    recent_calls_rows = db.scalars(
+        select(CallLog)
+        .where(CallLog.organization_id == org_id, CallLog.customer_id == customer_id)
+        .order_by(CallLog.call_date.desc())
+        .limit(5)
+    ).all()
+    recent_calls = [
+        {
+            "id": cl.id,
+            "call_date": cl.call_date.isoformat(),
+            "outcome": cl.outcome,
+            "notes": cl.notes,
+        }
+        for cl in recent_calls_rows
+    ]
+
+    pending_fup = db.scalar(
+        select(FollowUp)
+        .where(
+            FollowUp.organization_id == org_id,
+            FollowUp.customer_id == customer_id,
+            FollowUp.status == "PENDING",
+        )
+        .order_by(FollowUp.scheduled_at.asc())
+        .limit(1)
+    )
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    next_follow_up = (
+        {
+            "id": pending_fup.id,
+            "scheduled_at": pending_fup.scheduled_at.isoformat(),
+            "scheduled_date": (
+                pending_fup.scheduled_at if pending_fup.scheduled_at.tzinfo else pending_fup.scheduled_at.replace(tzinfo=UTC)
+            ).astimezone(ist_tz).date().isoformat(),
+            "notes": pending_fup.notes,
+            "priority": pending_fup.priority,
+        }
+        if pending_fup
+        else None
+    )
+
+    return {
+        "customer_id": customer.id,
+        "customer_name": customer.display_name or customer.first_name,
+        "phone": customer.phone,
+        "order_count": order_count,
+        "total_spend": total_spend,
+        "avg_order_value": avg_order_value,
+        "days_since_last_order": days_since,
+        "avg_cycle_days": avg_cycle_days,
+        "top_items": top_items,
+        "recent_orders": recent_orders,
+        "upsell_suggestions": upsell_suggestions,
+        "recent_calls": recent_calls,
+        "next_follow_up": next_follow_up,
     }
 
 
