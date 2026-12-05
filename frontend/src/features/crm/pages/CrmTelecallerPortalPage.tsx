@@ -2,6 +2,14 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CallingsRunSheetView } from "../components/CallingsRunSheetView";
+import {
+  Customer360Drawer,
+  SmartPriorityBadge,
+  SmartQueueTabs,
+  type SmartCustomerTarget,
+  type SmartPriority,
+  type SmartTab,
+} from "../components/Customer360Drawer";
 import { FireworksOverlay } from "../components/FireworksOverlay";
 import { getIstDateString, getIstDisplayDate, isDateInRange } from "@/lib/utilities/istTime";
 import { useRealtimeStream } from "@/lib/realtime/useRealtimeStream";
@@ -354,6 +362,10 @@ interface CallingCustomer {
     last_remark?: string;
     last_outcome?: string;
   };
+  smart_priority?: SmartPriority;
+  smart_score?: number;
+  smart_reason?: string;
+  next_follow_up?: any;
 }
 
 const cleanVillageName = (raw?: string): string => {
@@ -649,10 +661,12 @@ export function CrmTelecallerPortalPage() {
   const [selectedRoute, setSelectedRoute] = useState<string>("All Routes");
   const [selectedVillage, setSelectedVillage] = useState<string>("All villages");
   const [selectedBeatDay, setSelectedBeatDay] = useState<string>("All Days");
-  const [selectedVillageKey, setSelectedVillageKey] = useState<string>("Nil");
+  const [selectedVillageKey, setSelectedVillageKey] = useState<string>("All Keys");
   const [callingSearch, setCallingSearch] = useState<string>("");
   const [callingCustomers, setCallingCustomers] = useState<CallingCustomer[]>(getInitialCallingCustomers);
   const [callingsDisplayLimit, setCallingsDisplayLimit] = useState<number>(100);
+  const [smartCallingTab, setSmartCallingTab] = useState<SmartTab>("all");
+  const [selectedSmartCustomer, setSelectedSmartCustomer] = useState<SmartCustomerTarget | null>(null);
   const [customersDisplayLimit, setCustomersDisplayLimit] = useState<number>(50);
   const callingsFetchedRef = useRef(false);
 
@@ -1858,9 +1872,37 @@ export function CrmTelecallerPortalPage() {
     return ["All villages", ...Array.from(vSet).sort()];
   }, [callingCustomers, selectedRoute, selectedBeatDay]);
 
-  // Filter Calling Customers by Beat Day, Route, Village Key, Village, and Search in page
+  const smartCallingCounts = useMemo(() => {
+    let smartQueue = 0;
+    let followUps = 0;
+    let overdueCycle = 0;
+    for (const c of callingCustomers) {
+      if (c.smart_priority === "FOLLOW_UP") {
+        followUps += 1;
+        smartQueue += 1;
+      } else if (c.smart_priority === "OVERDUE_CYCLE") {
+        overdueCycle += 1;
+        smartQueue += 1;
+      } else if (c.smart_priority === "VALUE_DROP") {
+        smartQueue += 1;
+      }
+    }
+    return { total: callingCustomers.length, smartQueue, followUps, overdueCycle };
+  }, [callingCustomers]);
+
+  // Filter Calling Customers by Smart Tab, Beat Day, Route, Village Key, Village, and Search in page
   const filteredCallings = useMemo(() => {
-    return callingCustomers.filter((c) => {
+    const filtered = callingCustomers.filter((c) => {
+      if (smartCallingTab === "smart_queue") {
+        if (!["FOLLOW_UP", "OVERDUE_CYCLE", "VALUE_DROP"].includes(c.smart_priority || "")) {
+          return false;
+        }
+      } else if (smartCallingTab === "follow_ups") {
+        if (c.smart_priority !== "FOLLOW_UP" && !c.next_follow_up) return false;
+      } else if (smartCallingTab === "overdue_cycle") {
+        if (c.smart_priority !== "OVERDUE_CYCLE") return false;
+      }
+
       const matchRoute = selectedRoute === "All Routes" || (c.route || "").toLowerCase() === selectedRoute.toLowerCase();
       const matchDay = selectedBeatDay === "All Days" || (c.beat_day || "").toLowerCase() === selectedBeatDay.toLowerCase();
       const matchKey =
@@ -1880,12 +1922,16 @@ export function CrmTelecallerPortalPage() {
 
       return matchRoute && matchDay && matchKey && matchVillage && matchSearch;
     });
-  }, [callingCustomers, selectedRoute, selectedBeatDay, selectedVillageKey, selectedVillage, callingSearch]);
+    if (smartCallingTab !== "all") {
+      return [...filtered].sort((a, b) => (b.smart_score || 0) - (a.smart_score || 0));
+    }
+    return filtered;
+  }, [callingCustomers, smartCallingTab, selectedRoute, selectedBeatDay, selectedVillageKey, selectedVillage, callingSearch]);
 
   // Reset callings visible cap whenever filter criteria change
   useEffect(() => {
     setCallingsDisplayLimit(100);
-  }, [selectedRoute, selectedBeatDay, selectedVillageKey, selectedVillage, callingSearch]);
+  }, [smartCallingTab, selectedRoute, selectedBeatDay, selectedVillageKey, selectedVillage, callingSearch]);
 
   const filteredCustomers = callingCustomers;
 
@@ -3432,6 +3478,13 @@ export function CrmTelecallerPortalPage() {
             {/* ======================================================== */}
             {activeView === "callings" && (
               <div className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <SmartQueueTabs
+                    activeTab={smartCallingTab}
+                    onChange={setSmartCallingTab}
+                    counts={smartCallingCounts}
+                  />
+                </div>
                 {/* Search in this page... input */}
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
@@ -3574,8 +3627,28 @@ export function CrmTelecallerPortalPage() {
                         <tr key={c.id} className="hover:bg-slate-900/60 transition-colors">
                           <td className="py-3.5 px-3 text-center font-mono text-blue-400 font-bold">{idx + 1}</td>
                           <td className="py-3.5 px-3">
-                            <div className="font-bold text-blue-400 text-sm">{c.display_name || c.name}</div>
-                            {c.shop_name && <div className="text-[11px] text-slate-400 mt-0.5">{c.shop_name}</div>}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedSmartCustomer({
+                                  id: c.id,
+                                  name: c.display_name || c.name,
+                                  shop: c.shop_name,
+                                  village: c.village,
+                                  mobile: c.phone,
+                                })
+                              }
+                              className="text-left group cursor-pointer"
+                              title="Open Customer 360° Insights"
+                            >
+                              <div className="font-bold text-blue-400 group-hover:underline text-sm">
+                                {c.display_name || c.name}
+                              </div>
+                              {c.shop_name && <div className="text-[11px] text-slate-400 mt-0.5">{c.shop_name}</div>}
+                            </button>
+                            <div>
+                              <SmartPriorityBadge priority={c.smart_priority} reason={c.smart_reason} />
+                            </div>
                           </td>
                           <td className="py-3.5 px-3 text-slate-300 font-medium">{c.village}</td>
                           <td className="py-3.5 px-3 text-slate-400 font-mono">{c.village_key || "Nil"}</td>
@@ -3628,6 +3701,11 @@ export function CrmTelecallerPortalPage() {
                     </tbody>
                   </table>
                 </div>
+                <Customer360Drawer
+                  customer={selectedSmartCustomer}
+                  onClose={() => setSelectedSmartCustomer(null)}
+                  onUpdated={() => loadDashboardData(true)}
+                />
               </div>
             )}
 
@@ -4305,6 +4383,11 @@ export function CrmTelecallerPortalPage() {
                     </tbody>
                   </table>
                 </div>
+                <Customer360Drawer
+                  customer={selectedSmartCustomer}
+                  onClose={() => setSelectedSmartCustomer(null)}
+                  onUpdated={() => loadDashboardData(true)}
+                />
               </div>
             )}
 
