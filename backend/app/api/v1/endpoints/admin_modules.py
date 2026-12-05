@@ -6566,6 +6566,7 @@ class QuickOrderPayload(BaseModel):
     idempotency_key: str | None = None
     source: str | None = None
     merge_into_order_id: str | None = None
+    allow_new_order: bool = False
 
 
 @router.get("/crm/telecaller/summary")
@@ -7434,32 +7435,58 @@ def place_crm_quick_order(
     if not payload.items:
         raise HTTPException(status_code=400, detail="Order must contain at least one item")
 
-    # AISB v4.95 Same-Day Order Merge: Merge items into existing open order if requested
+    # Same-Day Open Order Auto-Merge:
+    # If caller specified merge_into_order_id, use it; otherwise automatically merge into
+    # today's latest open (un-dispatched) order for this customer in the same branch.
+    today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    mergeable_statuses = ("CONFIRMED", "DRAFT", "PENDING", "PROCESSING", "PLACED", "PACKING")
     target_merge_order = None
     if payload.merge_into_order_id:
         target_merge_order = db.scalar(
-            select(Order).where(
+            select(Order)
+            .where(
                 Order.organization_id == org_id,
                 or_(
                     Order.id == payload.merge_into_order_id,
                     Order.order_number == payload.merge_into_order_id,
                 ),
             )
+            .with_for_update()
+        )
+    elif not payload.allow_new_order:
+        target_merge_order = db.scalar(
+            select(Order)
+            .where(
+                Order.organization_id == org_id,
+                Order.branch_id == branch_id,
+                Order.customer_id == customer.id,
+                Order.order_date == today_ist,
+                func.upper(Order.status).in_(mergeable_statuses),
+            )
+            .order_by(Order.created_at.desc())
+            .limit(1)
+            .with_for_update()
         )
 
-    if target_merge_order and str(target_merge_order.status).upper() in (
-        "CONFIRMED", "DRAFT", "PENDING", "PROCESSING", "PLACED", "PACKING"
-    ):
+    if target_merge_order and str(target_merge_order.status).upper() in mergeable_statuses:
         order = target_merge_order
         order_no = order.order_number
         subtotal = Decimal("0.00")
         for it in payload.items:
+            if it.quantity <= Decimal("0"):
+                raise HTTPException(status_code=400, detail="Item quantity must be greater than zero")
             subtotal += it.quantity * it.unit_price
 
         order.total_amount = (order.total_amount or Decimal("0.00")) + subtotal
         order.subtotal = (order.subtotal or Decimal("0.00")) + subtotal
         if payload.delivery_notes and payload.delivery_notes.strip():
-            order.delivery_notes = f"{order.delivery_notes or ''}; {payload.delivery_notes.strip()}".strip("; ")
+            note_clean = payload.delivery_notes.strip()
+            if note_clean not in (order.delivery_notes or ""):
+                order.delivery_notes = f"{order.delivery_notes or ''}; {note_clean}".strip("; ")
+
+        existing_items_by_variant: dict[str, OrderItem] = {}
+        for ex_it in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all():
+            existing_items_by_variant[ex_it.product_variant_id] = ex_it
 
         reserved_variant_ids: list[str] = []
         for it in payload.items:
@@ -7503,20 +7530,27 @@ def place_crm_quick_order(
 
             resolved_variant_id = variant.id
             line_tot = it.quantity * it.unit_price
-            db.add(
-                OrderItem(
+            existing_line = existing_items_by_variant.get(resolved_variant_id)
+            if existing_line:
+                existing_line.quantity = (existing_line.quantity or Decimal("0.0000")) + it.quantity
+                existing_line.total_amount = (existing_line.total_amount or Decimal("0.00")) + line_tot
+                existing_line.picking_status = "PENDING_PICK"
+            else:
+                new_line = OrderItem(
                     id=str(uuid.uuid4()),
                     order_id=order.id,
                     product_variant_id=resolved_variant_id,
                     product_name=variant.product.name if variant.product else (it.product_name or "Item"),
                     sku=variant.sku,
                     quantity=it.quantity,
-                    picked_quantity=it.quantity,
-                    picking_status="PICKED",
+                    picked_quantity=Decimal("0.0000"),
+                    picking_status="PENDING_PICK",
                     unit_price=it.unit_price,
                     total_amount=line_tot,
                 )
-            )
+                db.add(new_line)
+                existing_items_by_variant[resolved_variant_id] = new_line
+
             reserve_order_item_stock(
                 db=db,
                 org_id=org_id,
@@ -7529,9 +7563,36 @@ def place_crm_quick_order(
             )
             reserved_variant_ids.append(resolved_variant_id)
 
+        # Keep linked draft/open Invoice totals in sync with merged Order
+        linked_inv = db.scalar(
+            select(Invoice).where(
+                Invoice.organization_id == org_id,
+                Invoice.order_id == order.id,
+            )
+        )
+        if linked_inv:
+            linked_inv.subtotal = (linked_inv.subtotal or Decimal("0.00")) + subtotal
+            linked_inv.total_amount = (linked_inv.total_amount or Decimal("0.00")) + subtotal
+            linked_inv.balance_due = max(
+                Decimal("0.00"),
+                linked_inv.total_amount - (linked_inv.paid_amount or Decimal("0.00")),
+            )
+
+        db.add(
+            OrderStatusHistory(
+                id=str(uuid.uuid4()),
+                order_id=order.id,
+                old_status=order.status,
+                new_status=order.status,
+                changed_by=current_user.user_id,
+                notes=f"Auto-merged {len(payload.items)} item(s) (+₹{subtotal})",
+            )
+        )
+
         customer.current_balance = (customer.current_balance or Decimal("0.00")) + subtotal
         db.commit()
         db.refresh(order)
+        invalidate_crm_orders_cache(org_id)
         broadcast_inventory_updates_sync(
             db=db,
             org_id=org_id,
@@ -7551,8 +7612,10 @@ def place_crm_quick_order(
         return {
             "success": True,
             "merged": True,
+            "id": order.id,
             "order_id": order.id,
             "order_number": order.order_number,
+            "invoice_number": linked_inv.invoice_number if linked_inv else None,
             "total_amount": float(order.total_amount or 0),
             "status": order.status,
         }
