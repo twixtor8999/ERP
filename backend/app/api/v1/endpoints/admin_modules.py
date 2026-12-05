@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Date, and_, func, or_, select, text
@@ -39,7 +39,7 @@ from app.modules.inventory.service import (
     set_cached_crm_orders,
     set_cached_stock_movements,
 )
-from app.database.session import get_db
+from app.database.session import SessionLocal, get_db
 from app.models import (
     AttendanceRecord,
     AuditLog,
@@ -7358,9 +7358,122 @@ def get_crm_customer_360(
     }
 
 
+def _batch_resolve_order_variants(
+    db: Session,
+    org_id: str,
+    items: list[QuickOrderItemPayload],
+) -> dict[int, ProductVariant]:
+    """Batch-fetch ProductVariants by ID in one query, falling back to SKU/name only for misses."""
+    req_ids = list({it.variant_id for it in items if it.variant_id})
+    by_id: dict[str, ProductVariant] = {}
+    if req_ids:
+        rows = db.scalars(
+            select(ProductVariant)
+            .options(joinedload(ProductVariant.product))
+            .where(ProductVariant.id.in_(req_ids))
+        ).unique().all()
+        by_id = {v.id: v for v in rows}
+
+    resolved: dict[int, ProductVariant] = {}
+    for idx, it in enumerate(items):
+        variant = by_id.get(it.variant_id) if it.variant_id else None
+        if not variant and it.variant_id:
+            variant = db.scalar(
+                select(ProductVariant)
+                .options(joinedload(ProductVariant.product))
+                .join(Product, ProductVariant.product_id == Product.id)
+                .where(
+                    Product.organization_id == org_id,
+                    or_(
+                        ProductVariant.sku == it.variant_id,
+                        ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
+                        ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
+                    ),
+                )
+            )
+        if not variant and it.product_name and it.product_name.strip():
+            pname = it.product_name.strip()
+            variant = db.scalar(
+                select(ProductVariant)
+                .options(joinedload(ProductVariant.product))
+                .join(Product, ProductVariant.product_id == Product.id)
+                .where(
+                    Product.organization_id == org_id,
+                    func.lower(Product.name) == pname.lower(),
+                )
+            )
+            if not variant:
+                variant = db.scalar(
+                    select(ProductVariant)
+                    .options(joinedload(ProductVariant.product))
+                    .join(Product, ProductVariant.product_id == Product.id)
+                    .where(
+                        Product.organization_id == org_id,
+                        Product.name.ilike(f"%{pname[:30]}%"),
+                    )
+                )
+        if not variant:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Product SKU not found in database: {it.product_name or it.variant_id}",
+            )
+        resolved[idx] = variant
+    return resolved
+
+
+def _bg_broadcast_order_updates(
+    org_id: str,
+    branch_id: str,
+    variant_ids: list[str],
+    inv_summary: str,
+    order_id: str,
+    order_number: str,
+    order_status: str,
+    order_total: float,
+    customer_id: str,
+    order_event_type: str,
+    order_summary: str,
+    actor_id: str | None,
+    extra_inv_data: dict[str, Any] | None = None,
+) -> None:
+    """Run inventory & order WebSocket broadcasts in background with a fresh DB session."""
+    bg_db = SessionLocal()
+    try:
+        broadcast_inventory_updates_sync(
+            db=bg_db,
+            org_id=org_id,
+            branch_id=branch_id,
+            event_type="INVENTORY_RESERVED",
+            variant_ids=variant_ids,
+            summary=inv_summary,
+            actor_id=actor_id,
+            extra_data=extra_inv_data,
+        )
+    finally:
+        bg_db.close()
+    try:
+        ws_manager.broadcast_event_sync(
+            event_type=order_event_type,
+            organization_id=org_id,
+            branch_id=branch_id or "",
+            summary=order_summary,
+            data={
+                "order_id": order_id,
+                "order_number": order_number,
+                "status": order_status,
+                "total_amount": order_total,
+                "customer_id": customer_id,
+            },
+            actor_id=actor_id,
+        )
+    except Exception:
+        pass
+
+
 @router.post("/crm/quick-order", status_code=status.HTTP_201_CREATED)
 def place_crm_quick_order(
     payload: QuickOrderPayload,
+    background_tasks: BackgroundTasks,
     idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -7488,46 +7601,10 @@ def place_crm_quick_order(
         for ex_it in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all():
             existing_items_by_variant[ex_it.product_variant_id] = ex_it
 
+        resolved_variants = _batch_resolve_order_variants(db, org_id, payload.items)
         reserved_variant_ids: list[str] = []
-        for it in payload.items:
-            variant = None
-            if it.variant_id:
-                variant = db.scalar(
-                    select(ProductVariant)
-                    .options(joinedload(ProductVariant.product))
-                    .where(ProductVariant.id == it.variant_id)
-                )
-                if not variant:
-                    variant = db.scalar(
-                        select(ProductVariant)
-                        .options(joinedload(ProductVariant.product))
-                        .join(Product, ProductVariant.product_id == Product.id)
-                        .where(
-                            Product.organization_id == org_id,
-                            or_(
-                                ProductVariant.sku == it.variant_id,
-                                ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
-                                ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
-                            ),
-                        )
-                    )
-            if not variant and it.product_name and it.product_name.strip():
-                pname = it.product_name.strip()
-                variant = db.scalar(
-                    select(ProductVariant)
-                    .options(joinedload(ProductVariant.product))
-                    .join(Product, ProductVariant.product_id == Product.id)
-                    .where(
-                        Product.organization_id == org_id,
-                        func.lower(Product.name) == pname.lower(),
-                    )
-                )
-            if not variant:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Product SKU not found in database: {it.product_name or it.variant_id}",
-                )
-
+        for idx, it in enumerate(payload.items):
+            variant = resolved_variants[idx]
             resolved_variant_id = variant.id
             line_tot = it.quantity * it.unit_price
             existing_line = existing_items_by_variant.get(resolved_variant_id)
@@ -7573,7 +7650,7 @@ def place_crm_quick_order(
         if linked_inv:
             linked_inv.subtotal = (linked_inv.subtotal or Decimal("0.00")) + subtotal
             linked_inv.total_amount = (linked_inv.total_amount or Decimal("0.00")) + subtotal
-            linked_inv.balance_due = max(
+            linked_inv.balance_amount = max(
                 Decimal("0.00"),
                 linked_inv.total_amount - (linked_inv.paid_amount or Decimal("0.00")),
             )
@@ -7593,21 +7670,21 @@ def place_crm_quick_order(
         db.commit()
         db.refresh(order)
         invalidate_crm_orders_cache(org_id)
-        broadcast_inventory_updates_sync(
-            db=db,
+        background_tasks.add_task(
+            _bg_broadcast_order_updates,
             org_id=org_id,
             branch_id=branch_id,
-            event_type="INVENTORY_RESERVED",
             variant_ids=reserved_variant_ids,
-            summary=f"Order {order.order_number} merged — stock reserved",
+            inv_summary=f"Order {order.order_number} merged — stock reserved",
+            order_id=order.id,
+            order_number=order.order_number,
+            order_status=order.status,
+            order_total=float(order.total_amount or 0),
+            customer_id=order.customer_id,
+            order_event_type="ORDER_MERGED",
+            order_summary=f"Order {order.order_number} merged",
             actor_id=current_user.user_id,
-            extra_data={"order_id": order.id, "order_number": order.order_number, "merged": True},
-        )
-        _broadcast_order_event_sync(
-            order=order,
-            event_type="ORDER_MERGED",
-            summary=f"Order {order.order_number} merged",
-            actor_id=current_user.user_id,
+            extra_inv_data={"order_id": order.id, "order_number": order.order_number, "merged": True},
         )
         return {
             "success": True,
@@ -7708,56 +7785,10 @@ def place_crm_quick_order(
     db.add(order)
     db.flush()
 
+    resolved_variants = _batch_resolve_order_variants(db, org_id, payload.items)
     reserved_variant_ids: list[str] = []
-    for it in payload.items:
-        variant = None
-        if it.variant_id:
-            variant = db.scalar(
-                select(ProductVariant)
-                .options(joinedload(ProductVariant.product))
-                .where(ProductVariant.id == it.variant_id)
-            )
-            if not variant:
-                variant = db.scalar(
-                    select(ProductVariant)
-                    .options(joinedload(ProductVariant.product))
-                    .join(Product, ProductVariant.product_id == Product.id)
-                    .where(
-                        Product.organization_id == org_id,
-                        or_(
-                            ProductVariant.sku == it.variant_id,
-                            ProductVariant.sku == f"SKU-{it.variant_id[-6:]}",
-                            ProductVariant.sku == f"SKU-{it.variant_id[-8:]}",
-                        ),
-                    )
-                )
-        if not variant and it.product_name and it.product_name.strip():
-            pname = it.product_name.strip()
-            variant = db.scalar(
-                select(ProductVariant)
-                .options(joinedload(ProductVariant.product))
-                .join(Product, ProductVariant.product_id == Product.id)
-                .where(
-                    Product.organization_id == org_id,
-                    func.lower(Product.name) == pname.lower(),
-                )
-            )
-            if not variant:
-                variant = db.scalar(
-                    select(ProductVariant)
-                    .options(joinedload(ProductVariant.product))
-                    .join(Product, ProductVariant.product_id == Product.id)
-                    .where(
-                        Product.organization_id == org_id,
-                        Product.name.ilike(f"%{pname[:30]}%"),
-                    )
-                )
-        if not variant:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Product SKU not found in database: {it.product_name or it.variant_id}",
-            )
-
+    for idx, it in enumerate(payload.items):
+        variant = resolved_variants[idx]
         resolved_variant_id = variant.id
         line_tot = it.quantity * it.unit_price
         db.add(
@@ -7834,22 +7865,22 @@ def place_crm_quick_order(
     customer.current_balance = (customer.current_balance or Decimal("0.00")) + balance_due
 
     db.commit()
-
-    broadcast_inventory_updates_sync(
-        db=db,
+    invalidate_crm_orders_cache(org_id)
+    background_tasks.add_task(
+        _bg_broadcast_order_updates,
         org_id=org_id,
         branch_id=branch_id,
-        event_type="INVENTORY_RESERVED",
         variant_ids=reserved_variant_ids,
-        summary=f"Order {order_no} placed — stock reserved",
+        inv_summary=f"Order {order_no} placed — stock reserved",
+        order_id=order.id,
+        order_number=order_no,
+        order_status=order.status,
+        order_total=float(subtotal),
+        customer_id=order.customer_id,
+        order_event_type="ORDER_CREATED",
+        order_summary=f"New CRM order {order_no} placed",
         actor_id=current_user.user_id,
-        extra_data={"order_id": order.id, "order_number": order_no},
-    )
-    _broadcast_order_event_sync(
-        order=order,
-        event_type="ORDER_CREATED",
-        summary=f"New CRM order {order_no} placed",
-        actor_id=current_user.user_id,
+        extra_inv_data={"order_id": order.id, "order_number": order_no},
     )
 
     return {
