@@ -6822,7 +6822,7 @@ def get_crm_callings_sheet(
     order_stats: dict[str, dict[str, Any]] = {}
     latest_order_amt: dict[str, float] = {}
     now_utc = datetime.now(UTC)
-    today_ist = now_utc.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
+    today_ist = now_utc.astimezone(ZoneInfo("Asia/Kolkata")).date()
     try:
         order_rows = db.execute(
             select(
@@ -6924,7 +6924,7 @@ def get_crm_callings_sheet(
                 )
                 .order_by(FollowUp.scheduled_at.asc())
             ).all()
-            ist_tz = timezone(timedelta(hours=5, minutes=30))
+            ist_tz = ZoneInfo("Asia/Kolkata")
             for fup in fups:
                 if fup.customer_id not in pending_followups:
                     sched_dt = fup.scheduled_at
@@ -7113,7 +7113,7 @@ def log_crm_telecaller_call(
     if payload.follow_up_date:
         try:
             parsed_d = date.fromisoformat(payload.follow_up_date.strip()[:10])
-            ist_tz = timezone(timedelta(hours=5, minutes=30))
+            ist_tz = ZoneInfo("Asia/Kolkata")
             target_sched = datetime(parsed_d.year, parsed_d.month, parsed_d.day, 10, 0, tzinfo=ist_tz).astimezone(UTC)
         except ValueError:
             target_sched = None
@@ -7142,7 +7142,7 @@ def log_crm_telecaller_call(
             notes=payload.notes or payload.outcome,
         )
         db.add(fup)
-        ist_tz = timezone(timedelta(hours=5, minutes=30))
+        ist_tz = ZoneInfo("Asia/Kolkata")
         scheduled_follow_up = {
             "id": fup.id,
             "scheduled_at": target_sched.isoformat(),
@@ -7316,7 +7316,7 @@ def get_crm_customer_360(
         .order_by(FollowUp.scheduled_at.asc())
         .limit(1)
     )
-    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    ist_tz = ZoneInfo("Asia/Kolkata")
     next_follow_up = (
         {
             "id": pending_fup.id,
