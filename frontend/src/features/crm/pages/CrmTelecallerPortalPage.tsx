@@ -3609,9 +3609,9 @@ export function CrmTelecallerPortalPage() {
                 </div>
 
                 {/* Exact Dark Navy Table Matching User's Screenshot media_1795359120201_407a8bf0.png */}
-                <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#0a1733] shadow-md">
+                <div className="max-h-[540px] overflow-y-auto overflow-x-auto rounded-xl border border-slate-800 bg-[#0a1733] shadow-md">
                   <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-[#2563eb] text-white uppercase font-bold text-[11px]">
+                    <thead className="sticky top-0 z-10 bg-[#2563eb] text-white uppercase font-bold text-[11px] shadow-xs">
                       <tr>
                         <th className="py-3 px-3 w-12 text-center font-bold">Sl</th>
                         <th className="py-3 px-3 font-bold">Customer Name</th>
