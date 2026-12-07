@@ -207,6 +207,7 @@ export interface ApiStockSplitPayload {
   }>;
   shrinkage_qty?: number;
   notes?: string;
+  idempotency_key?: string;
 }
 
 export async function fetchStockSplits(): Promise<any[]> {

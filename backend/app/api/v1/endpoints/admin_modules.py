@@ -10451,24 +10451,30 @@ class ExecuteStockSplitPayload(BaseModel):
     items: list[StockSplitItemPayload]
     shrinkage_qty: Decimal = Decimal("0")
     notes: str | None = None
+    idempotency_key: str | None = None
 
 
 @router.get("/inventory/stock-splits", dependencies=[Depends(require_admin_user)])
 def list_stock_splits(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """Return all Stock Split vouchers recorded in Railway PostgreSQL."""
     org_id = current_user.organization_id
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     ist_tz = ZoneInfo("Asia/Kolkata")
-    mv_rows = db.execute(
+    mv_stmt = (
         select(StockMovement, ProductVariant, Product)
         .join(ProductVariant, StockMovement.product_variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
         .where(StockMovement.organization_id == org_id, StockMovement.movement_type == "SPLIT")
         .order_by(StockMovement.created_at.desc())
         .limit(500)
-    ).all()
+    )
+    if eff_branch_id:
+        mv_stmt = mv_stmt.where(StockMovement.branch_id == eff_branch_id)
+    mv_rows = db.execute(mv_stmt).all()
 
     grouped: dict[str, dict[str, Any]] = {}
     for mv, var, prod in mv_rows:
@@ -10535,6 +10541,8 @@ def list_stock_splits(
 @router.post("/inventory/stock-split", dependencies=[Depends(require_admin_user)])
 def execute_stock_split_endpoint(
     payload: ExecuteStockSplitPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -10564,17 +10572,58 @@ def execute_stock_split_endpoint(
     if not parent_var:
         raise HTTPException(status_code=404, detail="Source bulk SKU not found in database")
 
-    branch = db.scalar(select(Branch).where(Branch.organization_id == org_id).limit(1))
-    warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id).limit(1))
-    if not branch or not warehouse:
-        raise HTTPException(status_code=400, detail="Organization branch/warehouse not configured")
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    branch = (
+        db.scalar(select(Branch).where(Branch.organization_id == org_id, Branch.id == eff_branch_id))
+        if eff_branch_id
+        else db.scalar(select(Branch).where(Branch.organization_id == org_id).limit(1))
+    )
+    if not branch:
+        raise HTTPException(status_code=400, detail="Organization branch not configured")
+
+    warehouse = db.scalar(
+        select(Warehouse).where(Warehouse.organization_id == org_id, Warehouse.branch_id == branch.id).limit(1)
+    ) or db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id).limit(1))
+    if not warehouse:
+        raise HTTPException(status_code=400, detail="Organization warehouse not configured")
+
+    effective_idem_key = (payload.idempotency_key or idempotency_key_header or "").strip() or None
+    if effective_idem_key:
+        dup_idem = db.scalar(
+            select(StockMovement).where(
+                StockMovement.organization_id == org_id,
+                StockMovement.movement_type == "SPLIT",
+                StockMovement.notes.ilike(f"%[IDEM:{effective_idem_key}]%"),
+            )
+        )
+        if dup_idem:
+            return {"success": True, "voucher_id": dup_idem.reference_id, "idempotent_replay": True}
+
+    recent_cutoff = datetime.now(UTC) - timedelta(seconds=10)
+    recent_dup = db.scalar(
+        select(StockMovement).where(
+            StockMovement.organization_id == org_id,
+            StockMovement.branch_id == branch.id,
+            StockMovement.product_variant_id == parent_var.id,
+            StockMovement.movement_type == "SPLIT",
+            StockMovement.quantity == -payload.out_qty,
+            StockMovement.created_by == current_user.user_id,
+            StockMovement.created_at >= recent_cutoff,
+        )
+    )
+    if recent_dup:
+        return {"success": True, "voucher_id": recent_dup.reference_id, "idempotent_replay": True}
 
     def get_or_create_balance(var: ProductVariant) -> StockBalance:
         sb = db.scalar(
-            select(StockBalance).where(
+            select(StockBalance)
+            .where(
                 StockBalance.organization_id == org_id,
+                StockBalance.branch_id == branch.id,
                 StockBalance.product_variant_id == var.id,
             )
+            .with_for_update()
+            .limit(1)
         )
         if not sb:
             sb = StockBalance(
@@ -10595,10 +10644,17 @@ def execute_stock_split_endpoint(
 
     voucher_id = f"SP{uuid.uuid4().hex[:8].upper()}"
     parent_sb = get_or_create_balance(parent_var)
+    parent_avail = Decimal(parent_sb.quantity_available or 0)
+    if parent_avail < payload.out_qty:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Insufficient Stock for split. Available Quantity: {parent_avail}. Requested Quantity: {payload.out_qty}.",
+        )
     parent_cost = parent_sb.average_unit_cost or parent_var.cost_price or Decimal("0.00")
     parent_sb.quantity_on_hand = max(Decimal("0.0000"), Decimal(parent_sb.quantity_on_hand or 0) - payload.out_qty)
     parent_sb.quantity_available = max(Decimal("0.0000"), parent_sb.quantity_on_hand - Decimal(parent_sb.quantity_reserved or 0))
     parent_sb.total_value = parent_sb.quantity_on_hand * parent_cost
+    idem_tag = f" [IDEM:{effective_idem_key}]" if effective_idem_key else ""
 
     db.add(
         StockMovement(
@@ -10613,7 +10669,7 @@ def execute_stock_split_endpoint(
             total_cost=payload.out_qty * parent_cost,
             reference_type="STOCK_SPLIT",
             reference_id=voucher_id,
-            notes=payload.notes or f"Stock Split Out ({voucher_id})",
+            notes=f"{payload.notes or f'Stock Split Out ({voucher_id})'}{idem_tag}",
             created_by=current_user.user_id,
         )
     )

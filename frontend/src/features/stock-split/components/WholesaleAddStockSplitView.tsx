@@ -581,6 +581,9 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
   const [liveApiSkus, setLiveApiSkus] = useState<ApiRealtimeSku[] | null>(() => getCachedRealtimeInventory());
   const [inventoryLoading, setInventoryLoading] = useState<boolean>(() => !getCachedRealtimeInventory());
   const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const idemKeyRef = useRef<string>('');
 
   const loadInventory = useCallback(async () => {
     setInventoryLoading(true);
@@ -793,6 +796,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || isSubmitting) return;
     if (!parentSku) {
       toast.error('Please select an item to split from the left list');
       return;
@@ -849,6 +853,11 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
     }
 
     let voucherId = `SP${Date.now().toString(36).toUpperCase()}`;
+    if (!idemKeyRef.current) {
+      idemKeyRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    }
+    submittingRef.current = true;
+    setIsSubmitting(true);
     try {
       const res = await executeStockSplit({
         parent_variant_id: typeof parentSku.id === 'string' ? parentSku.id : undefined,
@@ -862,12 +871,18 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
         })),
         shrinkage_qty: shrinkageQtyNum,
         notes: `Standard stock split ${parentSku.name} → ${mappedItems.map((m) => `${m.inQty}x ${m.childSku.name}`).join(', ')}`,
+        idempotency_key: idemKeyRef.current,
       });
       if (res?.voucher_id) voucherId = res.voucher_id;
-    } catch {
-      toast.error('Failed to save stock split to Railway database');
+    } catch (err: any) {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+      toast.error(err?.response?.data?.detail || 'Failed to save stock split to Railway database');
       return;
     }
+    idemKeyRef.current = '';
+    submittingRef.current = false;
+    setIsSubmitting(false);
 
     const totalCost = outQtyNum * parentSku.cost;
     const totalConverted = mappedItems.reduce((s, m) => s + m.inQty, 0);
@@ -1268,9 +1283,10 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-full shadow-sm cursor-pointer"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] disabled:opacity-50 disabled:cursor-not-allowed rounded-full shadow-sm cursor-pointer"
                 >
-                  Submit
+                  {isSubmitting ? 'Submitting...' : 'Submit'}
                 </button>
               </div>
             </form>

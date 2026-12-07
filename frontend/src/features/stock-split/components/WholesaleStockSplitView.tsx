@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download, Plus, Eye, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { StockSplitRecord } from '../types';
-import { getStoredStockSplits, saveStoredStockSplit } from '../data/mockStockSplits';
+import { getStoredStockSplits } from '../data/mockStockSplits';
 import { StockSplitDetailView } from './StockSplitDetailView';
 import { WholesaleAddStockSplitView } from './WholesaleAddStockSplitView';
 import { toast } from 'sonner';
@@ -36,7 +36,6 @@ export const WholesaleStockSplitView: React.FC<Props> = ({ onBack }) => {
         .catch(() => {});
     };
     const refresh = () => {
-      setSplits(getStoredStockSplits());
       loadFromDb();
     };
     loadFromDb();
@@ -135,10 +134,15 @@ export const WholesaleStockSplitView: React.FC<Props> = ({ onBack }) => {
   }, [filteredRows, currentPage, pageSize]);
 
   const handleSplitCreated = (record: StockSplitRecord) => {
-    const updated = saveStoredStockSplit(record);
-    setSplits(updated);
+    setSplits((prev) => (prev.some((r) => String(r.id) === String(record.id)) ? prev : [record, ...prev]));
     setShowAddModal(false);
-    toast.success(`Successfully converted ${record.parentItemName} into ${record.convertedQty}x ${record.childItemName}`);
+    fetchStockSplits()
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          setSplits(rows as StockSplitRecord[]);
+        }
+      })
+      .catch(() => {});
   };
 
   // Dedicated 2nd Page: If creating a stock split, render full dedicated page
