@@ -416,20 +416,10 @@ def validate_pricing(
         raise HTTPException(status_code=400, detail="Selling price must be greater than zero")
     if mrp is not None and mrp < Decimal("0.00"):
         raise HTTPException(status_code=400, detail="MRP cannot be negative")
-    if selling_price is not None and mrp is not None and selling_price > mrp:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Selling price (₹{selling_price}) cannot exceed MRP (₹{mrp}) under Legal Metrology Act rules",
-        )
     if wholesale_price is not None and wholesale_price < Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Wholesale price cannot be negative")
     if min_selling_price is not None and min_selling_price < Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Minimum selling price cannot be negative")
-    if min_selling_price is not None and selling_price is not None and min_selling_price > selling_price:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Minimum selling price (₹{min_selling_price}) cannot be higher than selling price (₹{selling_price})",
-        )
 
 
 def validate_product_image(image_url: str | None) -> None:
