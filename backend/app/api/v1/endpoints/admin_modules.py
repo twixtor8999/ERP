@@ -64,6 +64,7 @@ from app.models import (
     Invoice,
     Order,
     OrderItem,
+    OrderStatusHistory,
     Organization,
     OrganizationSetting,
     Product,
