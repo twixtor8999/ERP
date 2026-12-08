@@ -972,63 +972,6 @@ export function WholesaleOrdersPipelineView() {
     return () => window.removeEventListener("inventory_updated", refreshLiveStock);
   }, []);
 
-  const handleUpdateInvoiceItemQty = async (orderId: string, itemIdx: number, nextQty: number) => {
-    const targetOrder = orders.find((o) => o.id === orderId);
-    const targetItem = targetOrder?.items[itemIdx];
-    if (!targetOrder || !targetItem) return;
-
-    if (nextQty <= 0 && targetOrder.items.length <= 1) {
-      toast.error("Invoice must have at least one item");
-      return;
-    }
-
-    if (nextQty > targetItem.qty) {
-      const extraNeeded = nextQty - targetItem.qty;
-      const avail = liveStockByNameRef.current[targetItem.name.toLowerCase().trim()];
-      if (avail !== undefined && extraNeeded > avail) {
-        toast.error(`Insufficient Stock. Available Quantity: ${avail}. Requested Quantity: ${extraNeeded}.`);
-        return;
-      }
-    }
-
-    try {
-      await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/items/qty`, {
-        order_no: targetOrder.orderNo,
-        product_name: targetItem.name,
-        new_qty: nextQty,
-      });
-    } catch (err: any) {
-      const msg = err?.response?.data?.detail || "Failed to update item quantity in database";
-      toast.error(msg);
-      return;
-    }
-
-    setOrders((prev) => {
-      const updated = prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const newItems = nextQty <= 0
-          ? o.items.filter((_, idx) => idx !== itemIdx)
-          : o.items.map((it, idx) => {
-            if (idx !== itemIdx) return it;
-            const rate = (it as any).rate ?? it.price;
-            return { ...it, qty: nextQty, amount: nextQty * rate };
-          });
-        if (newItems.length === 0) {
-          toast.error("Invoice must have at least one item");
-          return o;
-        }
-        const newTotal = newItems.reduce((sum, it) => sum + ((it as any).amount ?? it.qty * ((it as any).rate ?? it.price)), 0);
-        const updatedOrder = { ...o, items: newItems, total: newTotal, balance: o.balance > 0 ? newTotal : 0 };
-        setViewingOrder(updatedOrder);
-        return updatedOrder;
-      });
-      safeSavePipelineOrders(updated);
-      window.dispatchEvent(new Event("settlements_updated"));
-      window.dispatchEvent(new Event("inventory_updated"));
-      return updated;
-    });
-  };
-
   const handlePrintAndDispatch = async (orderId: string) => {
     const orderToPrint = orders.find((o) => o.id === orderId);
     const topSelectedVehicle =
@@ -2204,13 +2147,7 @@ export function WholesaleOrdersPipelineView() {
                       <td className="py-2.5 px-3 text-center text-slate-500">{idx + 1}</td>
                       <td className="py-2.5 px-3 font-medium text-slate-800">{it.name}</td>
                       <td className="py-2.5 px-3 text-center font-mono text-slate-800">
-                        {viewingOrder.stage === "invoice" ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button type="button" onClick={() => handleUpdateInvoiceItemQty(viewingOrder.id, idx, it.qty - 1)} className="w-5 h-5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold leading-none cursor-pointer">-</button>
-                            <span className="min-w-[20px] text-center">{it.qty}</span>
-                            <button type="button" onClick={() => handleUpdateInvoiceItemQty(viewingOrder.id, idx, it.qty + 1)} className="w-5 h-5 rounded bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold leading-none cursor-pointer">+</button>
-                          </div>
-                        ) : it.qty}
+                        {it.qty}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-slate-700">
                         {rate.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
