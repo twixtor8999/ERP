@@ -515,15 +515,15 @@ ${autoPrint ? `    var printed = false;
       try { window.print(); } catch(e) {}
     }
     if (document.readyState === 'complete') {
-      setTimeout(triggerAutoPrint, 250);
+      setTimeout(triggerAutoPrint, 40);
     } else {
       window.addEventListener('load', function() {
-        setTimeout(triggerAutoPrint, 250);
+        setTimeout(triggerAutoPrint, 40);
       });
-      setTimeout(triggerAutoPrint, 900);
+      setTimeout(triggerAutoPrint, 250);
     }` : `    setTimeout(function() {
       try { window.focus(); } catch(e) {}
-    }, 150);`}
+    }, 50);`}
   </script>
 </body>
 </html>`;
@@ -535,6 +535,33 @@ export {
 };
 
 /**
+ * Opens a placeholder tab synchronously on click so browsers never block the popup
+ * while an async dispatch API call is in flight.
+ */
+export function openPendingInvoiceWindow(label?: string): Window | null {
+  try {
+    const win = window.open("", "_blank");
+    if (win && win.document) {
+      win.document.open();
+      win.document.write(
+        `<!doctype html><html><head><title>Generating Invoice${label ? ` - ${label}` : ""}...</title>` +
+          `<style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f8fafc;color:#1e293b;}` +
+          `.box{text-align:center;padding:24px 32px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 4px 16px rgba(15,23,42,.06);}` +
+          `.spin{width:28px;height:28px;border:3px solid #cbd5e1;border-top-color:#0f2d59;border-radius:50%;animation:s .7s linear infinite;margin:0 auto 12px;}` +
+          `@keyframes s{to{transform:rotate(360deg)}}</style></head>` +
+          `<body><div class="box"><div class="spin"></div><div style="font-weight:700;font-size:14px;">Generating Invoice${label ? ` (${label})` : ""}...</div>` +
+          `<div style="font-size:12px;color:#64748b;margin-top:4px;">Print dialog will open automatically</div></div></body></html>`
+      );
+      win.document.close();
+      return win;
+    }
+  } catch {
+    // ignore popup restriction
+  }
+  return null;
+}
+
+/**
  * Opens a dedicated popup tab or window with the Tax Invoice
  * (matching the client's reference application `INV-469_duplicate`).
  * Returns true if opened successfully.
@@ -544,7 +571,8 @@ export function openTaxInvoiceWindow(
   isDuplicate = true,
   formatOverride?: InvoiceFormat,
   config?: InvoiceTemplateConfig,
-  autoPrint = true
+  autoPrint = true,
+  targetWindow?: Window | null
 ): boolean {
   try {
     const effectiveConfig = config || getInvoiceTemplateConfig();
@@ -570,10 +598,12 @@ export function openTaxInvoiceWindow(
       doc = generateTaxInvoiceDocument(order, isDuplicate, effectiveConfig, autoPrint);
     }
 
-    // 1. First attempt: Direct window.open with document.write
-    let win: Window | null = null;
+    // 1. First attempt: Direct window.open (or pre-opened window) with document.write
+    let win: Window | null = targetWindow && !targetWindow.closed ? targetWindow : null;
     try {
-      win = window.open("", "_blank");
+      if (!win) {
+        win = window.open("", "_blank");
+      }
       if (win && win.document) {
         win.document.open();
         win.document.write(doc);

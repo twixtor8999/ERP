@@ -19,7 +19,7 @@ import {
   DISPATCH_ACTION_CODES,
   DELIVERY_ACTION_CODES,
 } from "@/features/roles/constants";
-import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
+import { openTaxInvoiceWindow, openPendingInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";
 import { useAuthStore } from "@/stores/auth.store";
 import { getStoredVehicles, loadVehiclesFromApi } from "@/features/vehicles/data/mockVehicles";
@@ -797,7 +797,7 @@ export function WholesaleOrdersPipelineView() {
     });
   };
 
-  const handleDuplicatePrint = (order: PipelineOrder, isDuplicate = true) => {
+  const handleDuplicatePrint = (order: PipelineOrder, isDuplicate = true, targetWindow?: Window | null) => {
     const taxOrder: TaxInvoiceOrder = {
       orderNo: order.orderNo,
       invoiceNo: order.invoiceNo || "INV-469",
@@ -840,7 +840,7 @@ export function WholesaleOrdersPipelineView() {
       total: order.total,
     };
 
-    openTaxInvoiceWindow(taxOrder, isDuplicate);
+    openTaxInvoiceWindow(taxOrder, isDuplicate, undefined, undefined, true, targetWindow);
   };
 
   const availableVehicleOptions = useMemo(() => {
@@ -998,6 +998,9 @@ export function WholesaleOrdersPipelineView() {
     }
 
     setDispatchError(null);
+    const pendingWin = orderToPrint
+      ? openPendingInvoiceWindow(orderToPrint.invoiceNo || orderToPrint.orderNo)
+      : null;
     try {
       await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
         stage: "dispatch",
@@ -1005,6 +1008,9 @@ export function WholesaleOrdersPipelineView() {
         vehicle_no: assignedVehicle,
       });
     } catch (err: any) {
+      if (pendingWin && !pendingWin.closed) {
+        try { pendingWin.close(); } catch { }
+      }
       const detail = err?.response?.data?.detail || "Failed to dispatch order";
       setDispatchError(detail);
       toast.error(detail);
@@ -1012,7 +1018,9 @@ export function WholesaleOrdersPipelineView() {
     }
 
     if (orderToPrint) {
-      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false);
+      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false, pendingWin);
+    } else if (pendingWin && !pendingWin.closed) {
+      try { pendingWin.close(); } catch { }
     }
     const nowD = new Date();
     const dStr = `${nowD.getDate().toString().padStart(2, "0")}-${(nowD.getMonth() + 1).toString().padStart(2, "0")}-${nowD.getFullYear()}`;
