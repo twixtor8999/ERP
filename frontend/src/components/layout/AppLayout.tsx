@@ -2,7 +2,8 @@ import { Outlet } from "react-router-dom";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { useGlobalInventorySync } from "@/lib/realtime/useGlobalInventorySync";
-import { FloatingAiAssistant } from "@/features/ai-assistant";
+// Kept for future re-enable:
+// import { FloatingAiAssistant } from "@/features/ai-assistant";
 
 export function AppLayout() {
   useGlobalInventorySync();
@@ -19,8 +20,8 @@ export function AppLayout() {
         </main>
       </div>
 
-      {/* Floating Admin AI Assistant Robot */}
-      <FloatingAiAssistant />
+      {/* Floating Admin AI Assistant Robot (disabled for now; kept for future use) */}
+      {/* <FloatingAiAssistant /> */}
     </div>
   );
 }
