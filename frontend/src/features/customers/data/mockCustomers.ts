@@ -106,38 +106,34 @@ export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
 }
 
 export async function addCustomerToApi(payload: Partial<CustomerRecord>): Promise<CustomerRecord | null> {
-  try {
-    const result = await _createCustomer({
-      first_name: (payload.name || "").split(" ")[0] || "Customer",
-      last_name: (payload.name || "").split(" ").slice(1).join(" ") || undefined,
-      phone: payload.ph || "",
-      company_name: payload.shop || undefined,
-      route: payload.route || undefined,
-      city: payload.village || "Bijapur",
-      state: payload.state || "Karnataka",
-      postal_code: payload.pincode || "586101",
-      gstin: payload.gstin || undefined,
-      credit_limit: 0,
-    });
-    if (!result) return null;
-    const newCustomer: CustomerRecord = {
-      ...payload,
-      id: result.customer_id as unknown as number,
-      name: payload.name || result.display_name,
-      nameKn: "",
-      ph: payload.ph || "",
-      adh: "",
-      lm: "",
-      status: "active",
-      lastBillDate: null,
-      lastBillDays: null,
-      createdAt: new Date().toISOString().split("T")[0],
-    } as CustomerRecord;
-    // Also save locally
-    const list = getStoredCustomers();
-    saveStoredCustomers([newCustomer, ...list]);
-    return newCustomer;
-  } catch {
-    return null;
-  }
+  const result = await _createCustomer({
+    first_name: (payload.name || "").split(" ")[0] || "Customer",
+    last_name: (payload.name || "").split(" ").slice(1).join(" ") || undefined,
+    phone: payload.ph || "",
+    company_name: payload.shop || undefined,
+    route: payload.route || undefined,
+    city: payload.village || "Bijapur",
+    state: payload.state || "Karnataka",
+    postal_code: payload.pincode || "586101",
+    gstin: payload.gstin || undefined,
+    credit_limit: 0,
+  });
+  if (!result) return null;
+  const newCustomer: CustomerRecord = {
+    ...payload,
+    id: result.customer_id as unknown as number,
+    name: payload.name || result.display_name,
+    nameKn: "",
+    ph: payload.ph || "",
+    adh: "",
+    lm: "",
+    status: "active",
+    lastBillDate: null,
+    lastBillDays: null,
+    createdAt: new Date().toISOString().split("T")[0],
+  } as CustomerRecord;
+  // Also save locally
+  const list = getStoredCustomers();
+  saveStoredCustomers([newCustomer, ...list]);
+  return newCustomer;
 }

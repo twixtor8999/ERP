@@ -608,29 +608,25 @@ export async function loadEmployeesFromApi(): Promise<Employee[]> {
 }
 
 export async function addEmployeeToApi(emp: Omit<Employee, "id" | "code">): Promise<Employee | null> {
-  try {
-    const nameParts = emp.name.trim().split(" ");
-    const result = await _createEmployee({
-      first_name: nameParts[0] || "Staff",
-      last_name: nameParts.slice(1).join(" ") || undefined,
-      phone: emp.ph,
-      salary_type: "MONTHLY",
-      base_salary: emp.sal,
-      role: emp.role || "employee",
-      create_login_account: false,
-    });
-    if (!result) return null;
-    const newEmp: Employee = {
-      ...emp,
-      id: result.employee_id as unknown as number,
-      code: result.employee_code,
-    };
-    const list = getStoredEmployees();
-    saveStoredEmployees([newEmp, ...list]);
-    return newEmp;
-  } catch {
-    return null;
-  }
+  const nameParts = emp.name.trim().split(" ");
+  const result = await _createEmployee({
+    first_name: nameParts[0] || "Staff",
+    last_name: nameParts.slice(1).join(" ") || undefined,
+    phone: emp.ph,
+    salary_type: "MONTHLY",
+    base_salary: emp.sal,
+    role: emp.role || "employee",
+    create_login_account: false,
+  });
+  if (!result) return null;
+  const newEmp: Employee = {
+    ...emp,
+    id: result.employee_id as unknown as number,
+    code: result.employee_code,
+  };
+  const list = getStoredEmployees();
+  saveStoredEmployees([newEmp, ...list]);
+  return newEmp;
 }
 
 export async function loadAttendanceFromApi(dateFrom?: string, dateTo?: string): Promise<AttendanceRecord[]> {

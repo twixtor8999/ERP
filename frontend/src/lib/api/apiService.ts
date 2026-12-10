@@ -157,6 +157,7 @@ export async function createExpense(payload: {
   vehicle_no?: string;
   bill_no?: string;
   remarks?: string;
+  allow_duplicate?: boolean;
 }): Promise<{ expense_id: string } | null> {
   const res = await apiClient.post("/api/v1/admin/expenses", payload);
   return res.data;

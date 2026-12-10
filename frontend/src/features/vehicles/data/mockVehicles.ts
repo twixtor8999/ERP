@@ -519,10 +519,13 @@ export async function loadVehiclesFromApi(): Promise<VehicleRecord[]> {
       brand: v.make || "Mahindra",
       type: v.vehicle_type || "Pickup",
       model: v.model || "",
-      own: v.branch_name || "Owner",
-      addr: "Bijapur",
-      oph: "",
-      insx: "2027-05-07",
+      own: v.owner_name || v.branch_name || "Owner",
+      addr: v.owner_address || "Bijapur",
+      oph: v.owner_phone || "",
+      pol: v.policy_number || undefined,
+      insx: v.insurance_expiry || "2027-05-07",
+      dr: v.driver_name || undefined,
+      ph: v.driver_phone || undefined,
       createdAt: new Date().toISOString().slice(0, 10),
     }));
 }

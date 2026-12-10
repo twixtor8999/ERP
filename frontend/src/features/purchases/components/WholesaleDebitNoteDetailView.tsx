@@ -2,6 +2,7 @@ import React from "react";
 import { ArrowLeft, Printer, Download, CheckCircle2, RotateCcw } from "lucide-react";
 import { DebitNoteRecord } from "../data/mockPurchases";
 import { toast } from "sonner";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 interface Props {
   note: DebitNoteRecord;
@@ -21,22 +22,13 @@ export const WholesaleDebitNoteDetailView: React.FC<Props> = ({
   const handleExportCsv = () => {
     const headers = ["SKU Name", "Return Qty", "GRN Rate (Rs)", "Reason", "Amount (Rs)"];
     const rows = note.lines.map((l) => [
-      `"${l.skuName}"`,
+      l.skuName,
       l.returnQty,
       l.grnPrice,
-      `"${l.reason}"`,
+      l.reason,
       l.amount,
     ]);
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Debit_Note_${note.debitNoteNo}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`Debit_Note_${note.debitNoteNo}`, headers, rows);
     toast.success("Debit note exported to CSV");
   };
 

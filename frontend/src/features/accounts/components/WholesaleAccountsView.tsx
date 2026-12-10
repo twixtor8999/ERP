@@ -171,17 +171,33 @@ export function WholesaleAccountsView() {
   const [modalHead, setModalHead] = useState("");
   const [modalMode, setModalMode] = useState("Cash");
 
-  // Load manual entries from PostgreSQL
+  // Load manual entries & custom balance sheet items from PostgreSQL
   useEffect(() => {
     let cancelled = false;
     apiClient
       .get<any[]>("/api/v1/admin/accounts/manual-entries")
       .then((res) => {
         if (cancelled || !Array.isArray(res.data)) return;
-        const mapped: CashBankEntry[] = res.data.map((r: any) => {
-          const isIn = String(r.type || "").toUpperCase() === "INFLOW";
+        const nextManual: CashBankEntry[] = [];
+        const nextAssets: CustomAssetLiability[] = [];
+        const nextLiabilities: CustomAssetLiability[] = [];
+
+        for (const r of res.data) {
+          const upperType = String(r.type || "").toUpperCase();
+          if (r.account === "BalanceSheet") {
+            const bsItem: CustomAssetLiability = {
+              id: String(r.id),
+              name: r.particulars || (upperType === "ASSET" ? "Fixed Asset" : "Current Liability"),
+              amount: Number(r.amount || 0),
+              date: r.notes || r.date || todayIso,
+            };
+            if (upperType === "ASSET") nextAssets.push(bsItem);
+            else nextLiabilities.push(bsItem);
+            continue;
+          }
+          const isIn = upperType === "INFLOW";
           const amt = Number(r.amount || 0);
-          return {
+          nextManual.push({
             id: String(r.id),
             date: r.date || formatDmy(todayIso),
             voucher: r.reference || "Manual Entry",
@@ -191,9 +207,11 @@ export function WholesaleAccountsView() {
             balance: 0,
             type: r.account === "Bank" ? "Bank" : "Cash",
             narration: r.notes || r.particulars || "",
-          };
-        });
-        setManualEntries(mapped);
+          });
+        }
+        setManualEntries(nextManual);
+        setCustomAssets(nextAssets);
+        setCustomLiabilities(nextLiabilities);
       })
       .catch(() => {});
     return () => {
@@ -439,10 +457,17 @@ export function WholesaleAccountsView() {
     window.print();
   };
 
-  const handleSaveNewEntry = (e: React.FormEvent) => {
+  const getApiErrorMessage = (err: unknown, fallback: string) => {
+    const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+    if (typeof detail === "string" && detail.trim()) return detail;
+    if (err instanceof Error && err.message) return err.message;
+    return fallback;
+  };
+
+  const handleSaveNewEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     const amt = parseFloat(modalAmount || entryAmt);
-    if (!amt || isNaN(amt)) {
+    if (!amt || isNaN(amt) || amt <= 0) {
       toast.error("Please enter a valid amount");
       return;
     }
@@ -452,70 +477,145 @@ export function WholesaleAccountsView() {
       entryType === "Opening" ||
       (entryType === "Contra" && entryTo === entryAccount);
 
-    const newEntry: CashBankEntry = {
-      id: String(Date.now()),
-      date: formatDmy(entryDate),
-      voucher: entryType === "Opening" ? "Opening Balance" : entryType,
-      party: entryParty || "—",
-      moneyIn: isMoneyIn ? amt : 0,
-      moneyOut: isMoneyIn ? 0 : amt,
-      balance: 0, // Recalculated dynamically by engine
-      type: entryAccount,
-      narration: entryNarration || `${entryType} entry for ${entryParty || entryHead || "general"}`,
-    };
+    const formattedDate = formatDmy(entryDate);
+    const voucher = entryType === "Opening" ? "Opening Balance" : entryType;
+    const party = entryParty.trim() || "—";
+    const narration = entryNarration.trim() || `${entryType} entry for ${entryParty || entryHead || "general"}`;
 
-    setManualEntries((prev) => [...prev, newEntry]);
-    void apiClient.post("/api/v1/admin/accounts/manual-entries", {
-      date: newEntry.date,
-      account: entryAccount,
-      type: isMoneyIn ? "INFLOW" : "OUTFLOW",
-      particulars: newEntry.party,
-      amount: amt,
-      reference: newEntry.voucher,
-      notes: newEntry.narration,
-    });
+    try {
+      const res = await apiClient.post("/api/v1/admin/accounts/manual-entries", {
+        date: formattedDate,
+        account: entryAccount,
+        type: isMoneyIn ? "INFLOW" : "OUTFLOW",
+        particulars: party,
+        amount: amt,
+        reference: voucher,
+        notes: narration,
+      });
 
-    toast.success("Entry Saved Successfully!", {
-      description: `${entryType}: ₹${amt.toLocaleString("en-IN")} recorded in ${entryAccount} book.`,
-    });
+      const newEntry: CashBankEntry = {
+        id: String(res.data?.id || Date.now()),
+        date: formattedDate,
+        voucher,
+        party,
+        moneyIn: isMoneyIn ? amt : 0,
+        moneyOut: isMoneyIn ? 0 : amt,
+        balance: 0, // Recalculated dynamically by engine
+        type: entryAccount,
+        narration,
+      };
 
-    setShowNewEntryModal(false);
-    setEntryAmt("");
-    setEntryParty("");
-    setEntryNarration("");
-    setEntryHead("");
+      setManualEntries((prev) => [...prev, newEntry]);
+      toast.success("Entry Saved Successfully!", {
+        description: `${entryType}: ₹${amt.toLocaleString("en-IN")} recorded in ${entryAccount} book.`,
+      });
+
+      setShowNewEntryModal(false);
+      setEntryAmt("");
+      setEntryParty("");
+      setEntryNarration("");
+      setEntryHead("");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to save entry to server"));
+    }
   };
 
-  const handleSaveAssetLiability = (type: "asset" | "liability") => {
+  const handleSaveQuickModalEntry = async (opts: {
+    account: "Cash" | "Bank";
+    isMoneyIn: boolean;
+    voucher: string;
+    party: string;
+    narration: string;
+    successTitle: string;
+    closeModal: () => void;
+  }) => {
     const amt = parseFloat(modalAmount);
-    if (!amt || isNaN(amt)) {
+    if (!amt || isNaN(amt) || amt <= 0) {
       toast.error("Please enter a valid amount");
       return;
     }
 
-    const item: CustomAssetLiability = {
-      id: String(Date.now()),
-      name: modalHead || (type === "asset" ? "Fixed Asset" : "Current Liability"),
-      amount: amt,
-      date: modalDate,
-    };
+    const formattedDate = formatDmy(modalDate);
+    try {
+      const res = await apiClient.post("/api/v1/admin/accounts/manual-entries", {
+        date: formattedDate,
+        account: opts.account,
+        type: opts.isMoneyIn ? "INFLOW" : "OUTFLOW",
+        particulars: opts.party,
+        amount: amt,
+        reference: opts.voucher,
+        notes: opts.narration,
+      });
 
-    if (type === "asset") {
-      setCustomAssets([...customAssets, item]);
-      toast.success("Asset Added to Balance Sheet", {
-        description: `${item.name}: ₹${amt.toLocaleString("en-IN")}`,
+      const newEntry: CashBankEntry = {
+        id: String(res.data?.id || Date.now()),
+        date: formattedDate,
+        voucher: opts.voucher,
+        party: opts.party,
+        moneyIn: opts.isMoneyIn ? amt : 0,
+        moneyOut: opts.isMoneyIn ? 0 : amt,
+        balance: 0,
+        type: opts.account,
+        narration: opts.narration,
+      };
+
+      setManualEntries((prev) => [...prev, newEntry]);
+      toast.success(opts.successTitle, {
+        description: `${opts.party}: ₹${amt.toLocaleString("en-IN")} (${opts.account})`,
       });
-      setShowAssetModal(false);
-    } else {
-      setCustomLiabilities([...customLiabilities, item]);
-      toast.success("Liability Added to Balance Sheet", {
-        description: `${item.name}: ₹${amt.toLocaleString("en-IN")}`,
-      });
-      setShowLiabilityModal(false);
+      setModalAmount("");
+      setModalHead("");
+      opts.closeModal();
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to save entry to server"));
+    }
+  };
+
+  const handleSaveAssetLiability = async (type: "asset" | "liability") => {
+    const amt = parseFloat(modalAmount);
+    if (!amt || isNaN(amt) || amt <= 0) {
+      toast.error("Please enter a valid amount");
+      return;
     }
 
-    setModalAmount("");
-    setModalHead("");
+    const name = modalHead.trim() || (type === "asset" ? "Fixed Asset" : "Current Liability");
+    try {
+      const res = await apiClient.post("/api/v1/admin/accounts/manual-entries", {
+        date: formatDmy(modalDate),
+        account: "BalanceSheet",
+        type: type === "asset" ? "ASSET" : "LIABILITY",
+        particulars: name,
+        amount: amt,
+        reference: type === "asset" ? "Fixed Asset" : "Current Liability",
+        notes: modalDate,
+      });
+
+      const item: CustomAssetLiability = {
+        id: String(res.data?.id || Date.now()),
+        name,
+        amount: amt,
+        date: modalDate,
+      };
+
+      if (type === "asset") {
+        setCustomAssets((prev) => [...prev, item]);
+        toast.success("Asset Added to Balance Sheet", {
+          description: `${item.name}: ₹${amt.toLocaleString("en-IN")}`,
+        });
+        setShowAssetModal(false);
+      } else {
+        setCustomLiabilities((prev) => [...prev, item]);
+        toast.success("Liability Added to Balance Sheet", {
+          description: `${item.name}: ₹${amt.toLocaleString("en-IN")}`,
+        });
+        setShowLiabilityModal(false);
+      }
+
+      setModalAmount("");
+      setModalHead("");
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, "Failed to save balance sheet item to server"));
+    }
   };
 
   return (
@@ -1414,10 +1514,17 @@ export function WholesaleAccountsView() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => {
-                    toast.success("Credit Saved");
-                    setShowCreditModal(false);
-                  }}
+                  onClick={() =>
+                    void handleSaveQuickModalEntry({
+                      account: "Cash",
+                      isMoneyIn: true,
+                      voucher: "Credit",
+                      party: modalHead.trim() || "Credit Receipt",
+                      narration: modalHead.trim() || "Credit receipt entry",
+                      successTitle: "Credit Saved",
+                      closeModal: () => setShowCreditModal(false),
+                    })
+                  }
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
                 >
                   Save Credit
@@ -1471,10 +1578,17 @@ export function WholesaleAccountsView() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => {
-                    toast.success("Expense Recorded");
-                    setShowPurchaseExpenseModal(false);
-                  }}
+                  onClick={() =>
+                    void handleSaveQuickModalEntry({
+                      account: "Cash",
+                      isMoneyIn: false,
+                      voucher: "Expense",
+                      party: modalHead.trim() || "Expense",
+                      narration: modalHead.trim() || "Purchase / Expense entry",
+                      successTitle: "Expense Recorded",
+                      closeModal: () => setShowPurchaseExpenseModal(false),
+                    })
+                  }
                   className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
                 >
                   Save Expense
@@ -1518,10 +1632,17 @@ export function WholesaleAccountsView() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => {
-                    toast.success("Investment Recorded");
-                    setShowInvestmentModal(false);
-                  }}
+                  onClick={() =>
+                    void handleSaveQuickModalEntry({
+                      account: "Cash",
+                      isMoneyIn: true,
+                      voucher: "Investment",
+                      party: modalHead.trim() || "Capital Investment",
+                      narration: "Owner capital investment",
+                      successTitle: "Investment Recorded",
+                      closeModal: () => setShowInvestmentModal(false),
+                    })
+                  }
                   className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
                 >
                   Save Investment
@@ -1576,10 +1697,17 @@ export function WholesaleAccountsView() {
                   Cancel
                 </button>
                 <button
-                  onClick={() => {
-                    toast.success("Opening Balance Updated");
-                    setShowOpeningBalanceModal(false);
-                  }}
+                  onClick={() =>
+                    void handleSaveQuickModalEntry({
+                      account: modalMode === "Bank" ? "Bank" : "Cash",
+                      isMoneyIn: true,
+                      voucher: "Opening Balance",
+                      party: "Opening Balance",
+                      narration: `Opening balance for ${modalMode}`,
+                      successTitle: "Opening Balance Updated",
+                      closeModal: () => setShowOpeningBalanceModal(false),
+                    })
+                  }
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold shadow-xs cursor-pointer"
                 >
                   Save Opening

@@ -18,15 +18,25 @@ export function WholesaleVehicleTripDetailsView({ trip, onBack, onEditTrip }: Pr
   useEffect(() => {
     let active = true;
     setLoading(true);
-    fetchCrmOrders(500)
+    fetchCrmOrders(1000)
       .then((rows) => {
         if (!active) return;
         const tripVeh = (trip.vehNo || "").trim().toUpperCase();
         const tripDate = (trip.date || "").slice(0, 10);
+        const stopNos = new Set(
+          (trip.orders || [])
+            .map((so) => String(so.no || "").trim().toUpperCase())
+            .filter(Boolean)
+        );
         const matched = rows.filter((o) => {
+          const invKey = String(o.invoice_number || "").trim().toUpperCase();
+          const ordKey = String(o.order_number || "").trim().toUpperCase();
+          if ((invKey && stopNos.has(invKey)) || (ordKey && stopNos.has(ordKey))) {
+            return true;
+          }
           const ov = (o.vehicle_no || "").trim().toUpperCase();
           if (!ov || ov !== tripVeh) return false;
-          const od = (o.order_date || "").slice(0, 10);
+          const od = String((o as any).dispatched || (o as any).delivered || o.order_date || "").slice(0, 10);
           return !tripDate || !od || od === tripDate;
         });
         setOrders(matched);
@@ -41,6 +51,23 @@ export function WholesaleVehicleTripDetailsView({ trip, onBack, onEditTrip }: Pr
   }, [trip.vehNo, trip.date]);
 
   const orderRows = useMemo(() => {
+    if (orders.length === 0 && Array.isArray(trip.orders) && trip.orders.length > 0) {
+      return trip.orders.map((so) => ({
+        orderNo: so.no || `ORD-${so.id}`,
+        invoiceNo: so.no || "—",
+        customer: so.custName || "Customer",
+        village: "—",
+        invAmt: Number(so.amount) || 0,
+        retAmt: 0,
+        netAmt: Number(so.amount) || 0,
+        cash: 0,
+        bank: 0,
+        qr: 0,
+        balance: Number(so.amount) || 0,
+        status: trip.status === "closed" ? "delivered" : "dispatched",
+        items: [] as any[],
+      }));
+    }
     return orders.map((o) => {
       const invAmt = Number(o.total_amount) || 0;
       const retAmt = Number(o.return_amount) || 0;

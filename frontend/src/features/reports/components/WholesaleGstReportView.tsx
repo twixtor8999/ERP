@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Search } from 'lucide-react';
 import { computeRealGstSlabs, GstRateRow } from '../data/mockReportsData';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { toast } from 'sonner';
+import { downloadCsv } from '@/lib/utilities/exportUtils';
 
 interface Props {
   onBack?: () => void;
@@ -43,25 +44,17 @@ export const WholesaleGstReportView: React.FC<Props> = ({ onBack }) => {
   }, [filteredRows]);
 
   const handleExportCsv = () => {
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      ['GST rate,Taxable,CGST,SGST,Total tax']
-        .concat(
-          filteredRows.map(
-            (r) =>
-              `${r.rate},${r.taxable.toFixed(2)},${r.cgst.toFixed(2)},${r.sgst.toFixed(2)},${r.totalTax.toFixed(2)}`
-          )
-        )
-        .concat([`Total,${totalTaxable.toFixed(2)},${totalCgst.toFixed(2)},${totalSgst.toFixed(2)},${totalTax.toFixed(2)}`])
-        .join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `GST_Report_${fromDate}_to_${toDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const rows = [
+      ...filteredRows.map((r) => [
+        r.rate,
+        r.taxable.toFixed(2),
+        r.cgst.toFixed(2),
+        r.sgst.toFixed(2),
+        r.totalTax.toFixed(2),
+      ]),
+      ['Total', totalTaxable.toFixed(2), totalCgst.toFixed(2), totalSgst.toFixed(2), totalTax.toFixed(2)],
+    ];
+    downloadCsv(`GST_Report_${fromDate}_to_${toDate}`, ['GST rate', 'Taxable', 'CGST', 'SGST', 'Total tax'], rows);
     toast.success('GST report exported to CSV');
   };
 

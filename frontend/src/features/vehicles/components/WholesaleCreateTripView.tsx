@@ -20,8 +20,11 @@ import {
   getStoredTrips,
   getStoredDieselRates,
   saveStoredTrips,
+  saveStoredVehicles,
+  loadVehiclesFromApi,
   createTripInApi,
   type VehicleTripRecord,
+  type VehicleRecord,
 } from "../data/mockVehicles";
 import { fetchCrmOrders } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
@@ -42,9 +45,22 @@ export function WholesaleCreateTripView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
   const canCreateTrip = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.CREATE_TRIP);
-  const vehicles = getStoredVehicles();
+  const [vehicles, setVehicles] = useState<VehicleRecord[]>(() => getStoredVehicles());
   const existingTrips = getStoredTrips();
   const activeDieselRate = getStoredDieselRates()[0]?.rate || 0;
+
+  React.useEffect(() => {
+    if (vehicles.length > 0) return;
+    loadVehiclesFromApi()
+      .then((list) => {
+        if (list.length > 0) {
+          setVehicles(list);
+          saveStoredVehicles(list);
+          setSelectedVehId((prev) => prev || String(list[0]!.id));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [selectedVehId, setSelectedVehId] = useState<string>(
     vehicles[0]?.id ? String(vehicles[0].id) : ""
@@ -67,14 +83,12 @@ export function WholesaleCreateTripView() {
 
   React.useEffect(() => {
     if (invoicedOrders.length > 0) return;
-    fetchCrmOrders(200)
+    fetchCrmOrders(500)
       .then((rows) => {
-        const ready = rows.filter(
-          (o) =>
-            o.status === "invoiced" ||
-            o.status === "dispatched" ||
-            o.status === "confirmed"
-        );
+        const ready = rows.filter((o) => {
+          const st = String(o.status || "").toLowerCase();
+          return st === "invoiced" || st === "dispatched" || st === "confirmed" || st === "packed";
+        });
         if (ready.length > 0) {
           setInvoicedOrders(
             ready.map((o) => ({

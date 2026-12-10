@@ -58,7 +58,7 @@ export function WholesaleBulkAddSkuView() {
     a.href = url;
     a.download = "bulk_sku_template.csv";
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {

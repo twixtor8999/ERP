@@ -1118,24 +1118,26 @@ export async function loadExpensesFromApi(dateFrom?: string, dateTo?: string): P
   }));
 }
 
-export async function addExpenseToApi(expense: Omit<ExpenseRecord, "id">): Promise<ExpenseRecord> {
+export async function addExpenseToApi(
+  expense: Omit<ExpenseRecord, "id">,
+  allowDuplicate = false
+): Promise<ExpenseRecord> {
   const newLocal: ExpenseRecord = { ...expense, id: Date.now() };
-  try {
-    const result = await _createExpense({
-      date: expense.date,
-      category: expense.cat,
-      sub_category: expense.sub,
-      amount: expense.amt,
-      payment_type: expense.paymentType,
-      paid_to: expense.paidTo,
-      vehicle_no: expense.veh,
-      bill_no: expense.billNo,
-      remarks: expense.remarks,
-    });
-    if (result?.expense_id) {
-      newLocal.id = result.expense_id as unknown as number;
-    }
-  } catch { /* fall through — save locally */ }
+  const result = await _createExpense({
+    date: expense.date,
+    category: expense.cat,
+    sub_category: expense.sub,
+    amount: expense.amt,
+    payment_type: expense.paymentType,
+    paid_to: expense.paidTo,
+    vehicle_no: expense.veh,
+    bill_no: expense.billNo,
+    remarks: expense.remarks,
+    allow_duplicate: allowDuplicate,
+  });
+  if (result?.expense_id) {
+    newLocal.id = result.expense_id as unknown as number;
+  }
   const list = getStoredExpenses();
   saveStoredExpenses([newLocal, ...list]);
   return newLocal;

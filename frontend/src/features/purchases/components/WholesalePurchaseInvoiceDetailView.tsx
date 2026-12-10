@@ -4,6 +4,7 @@ import { PurchaseRecord, PurchaseLine } from "../data/mockPurchases";
 import { apiClient } from "@/lib/api/client";
 import { openPurchaseVoucherWindow, PurchaseVoucherData } from "../utils/purchaseVoucherPrinter";
 import { toast } from "sonner";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 interface Props {
   purchase: PurchaseRecord;
@@ -209,7 +210,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
 
     const rows = computedLines.map((l) => [
       l.slNo,
-      `"${l.skuName.replace(/"/g, '""')}"`,
+      l.skuName,
       l.qty,
       l.rateExclGst.toFixed(2),
       l.taxableValue.toFixed(2),
@@ -218,22 +219,13 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
       isInterState ? "" : l.sgst.toFixed(2),
       l.netAmount.toFixed(2),
       l.grnPrice.toFixed(2),
-      `"${l.expiryDate}"`,
+      l.expiryDate,
       l.unloadingPerUnit.toFixed(2),
       l.landingCost.toFixed(2),
       l.sellPrice.toFixed(2),
     ]);
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Purchase_GRN_${purchase.invoiceNo}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`Purchase_GRN_${purchase.invoiceNo}`, headers, rows);
     toast.success("Complete GRN table exported to CSV");
   };
 

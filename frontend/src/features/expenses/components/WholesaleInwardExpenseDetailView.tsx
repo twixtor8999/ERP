@@ -1,4 +1,5 @@
 import React from "react";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 import {
   ArrowLeft,
   Printer,
@@ -34,7 +35,6 @@ export const WholesaleInwardExpenseDetailView: React.FC<Props> = ({
 
   const handleExportCsv = () => {
     const csvRows = [
-      ["INWARD PURCHASE EXPENSE VOUCHER", ""],
       ["Invoice Number", expense.invoiceNo],
       ["Invoice Date", expense.date],
       ["Supplier / Vendor", expense.vendorName],
@@ -42,17 +42,7 @@ export const WholesaleInwardExpenseDetailView: React.FC<Props> = ({
       ["Invoice Total Amount", `₹${expense.invoiceTotal}`],
       ["Approval Status", isApproved ? `Approved on ${expense.ap?.date} by ${expense.ap?.by || "Admin"}` : "Pending Approval"],
     ];
-
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      csvRows.map((e) => e.join(",")).join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Inward_Expense_${expense.invoiceNo}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`Inward_Expense_${expense.invoiceNo}`, ["INWARD PURCHASE EXPENSE VOUCHER", ""], csvRows);
     toast.success("Expense details exported to CSV");
   };
 
