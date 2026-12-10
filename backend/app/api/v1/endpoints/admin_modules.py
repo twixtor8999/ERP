@@ -1984,6 +1984,54 @@ def update_role_screens(
     }
 
 
+@router.get("/users/{user_id}/password-status", dependencies=[Depends(require_admin_user)])
+def get_user_password_status(
+    user_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    target_user = db.scalar(
+        select(User).where(
+            User.id == user_id,
+            User.organization_id == current_user.organization_id,
+        )
+    )
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found in your organization")
+
+    last_reset = db.scalar(
+        select(AuditLog)
+        .where(
+            AuditLog.organization_id == current_user.organization_id,
+            AuditLog.entity_type == "user",
+            AuditLog.entity_id == target_user.id,
+            AuditLog.action == "ADMIN_PASSWORD_RESET",
+        )
+        .order_by(AuditLog.created_at.desc())
+    )
+
+    updated_by_name = None
+    last_updated_at = None
+    if last_reset:
+        last_updated_at = last_reset.created_at.isoformat() if last_reset.created_at else None
+        if last_reset.user_id:
+            admin_user = db.get(User, last_reset.user_id)
+            if admin_user:
+                updated_by_name = admin_user.full_name or admin_user.phone or admin_user.email
+    else:
+        fallback_dt = getattr(target_user, "updated_at", None) or getattr(target_user, "created_at", None)
+        last_updated_at = fallback_dt.isoformat() if fallback_dt else None
+        updated_by_name = "Initial Account Setup"
+
+    return {
+        "user_id": target_user.id,
+        "has_password": bool(target_user.password_hash),
+        "encryption": "Argon2id (one-way encrypted; plain text cannot be viewed)",
+        "last_updated_at": last_updated_at,
+        "updated_by": updated_by_name,
+    }
+
+
 class AdminResetPasswordPayload(BaseModel):
     new_password: str = Field(..., min_length=6, max_length=128)
 
