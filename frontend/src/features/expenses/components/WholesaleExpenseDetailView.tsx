@@ -2,6 +2,7 @@ import React from "react";
 import { ArrowLeft, Printer, Download, Trash2 } from "lucide-react";
 import { ExpenseRecord } from "../data/mockExpenses";
 import { toast } from "sonner";
+import { downloadCsv } from "@/lib/utilities/exportUtils";
 
 interface Props {
   expense: ExpenseRecord;
@@ -24,25 +25,16 @@ export const WholesaleExpenseDetailView: React.FC<Props> = ({
       [
         expense.id,
         expense.date,
-        `"${expense.cat}"`,
-        `"${expense.sub || ""}"`,
+        expense.cat,
+        expense.sub || "",
         expense.amt,
         expense.paymentType,
-        `"${expense.paidTo || ""}"`,
-        `"${expense.veh || ""}"`,
-        `"${expense.billNo || ""}"`,
+        expense.paidTo || "",
+        expense.veh || "",
+        expense.billNo || "",
       ],
     ];
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Expense_Voucher_${expense.id}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`Expense_Voucher_${expense.id}`, headers, rows);
     toast.success("Expense voucher exported to CSV");
   };
 

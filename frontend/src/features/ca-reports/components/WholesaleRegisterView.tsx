@@ -7,6 +7,7 @@ import {
 import { apiClient } from '@/lib/api/client';
 import { toast } from 'sonner';
 import { getIstDateString, isDateInRange, normalizeDateToIso } from '@/lib/utilities/istTime';
+import { downloadCsv } from '@/lib/utilities/exportUtils';
 
 interface Props {
   reportId: string;
@@ -111,23 +112,15 @@ export const WholesaleRegisterView: React.FC<Props> = ({ reportId, onBack }) => 
   }, [filteredRows, currentPage, pageSize]);
 
   const handleExportCsv = () => {
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [config.columns.map((c) => `"${c}"`).join(',')]
-        .concat(
-          filteredRows.map((r) =>
-            r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')
-          )
-        )
-        .join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `${config.title.replace(/\s+/g, '_')}_${fromDate}_to_${toDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (!filteredRows.length) {
+      toast.error(`No rows to export in ${config.title}`);
+      return;
+    }
+    downloadCsv(
+      `${config.title.replace(/\s+/g, '_')}_${fromDate}_to_${toDate}`,
+      config.columns,
+      filteredRows
+    );
     toast.success(`${config.title} exported to CSV`);
   };
 

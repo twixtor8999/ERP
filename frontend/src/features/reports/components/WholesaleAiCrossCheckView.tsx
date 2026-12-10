@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Search, ChevronLeft, ChevronRight } from 'lucide-r
 import { computeAuditDiscrepancies } from '../data/mockReportsData';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { toast } from 'sonner';
+import { downloadCsv } from '@/lib/utilities/exportUtils';
 
 interface Props {
   onBack?: () => void;
@@ -57,24 +58,12 @@ export const WholesaleAiCrossCheckView: React.FC<Props> = ({ onBack }) => {
   }, [filtered, currentPage, pageSize]);
 
   const handleExportCsv = () => {
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      ['Severity,Area,Reference,Issue']
-        .concat(
-          filtered.map(
-            (r) =>
-              `"${r.sev}","${r.area}","${r.ref}","${r.msg.replace(/"/g, '""')}"`
-          )
-        )
-        .join('\n');
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `AI_Cross_Check_${fromDate}_to_${toDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    if (!filtered.length) {
+      toast.error('No audit log rows to export');
+      return;
+    }
+    const rows = filtered.map((r) => [r.sev, r.area, r.ref, r.msg]);
+    downloadCsv(`AI_Cross_Check_${fromDate}_to_${toDate}`, ['Severity', 'Area', 'Reference', 'Issue'], rows);
     toast.success('AI cross check audit log exported to CSV');
   };
 
