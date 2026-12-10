@@ -4497,13 +4497,15 @@ class CreateExpensePayload(BaseModel):
     bill_no: str | None = None
     remarks: str | None = None
     allow_duplicate: bool = False
+    approved_by: str | None = None
+    approved_at: str | None = None
 
 
 def _parse_expense_tags(raw_desc: str | None) -> dict[str, str]:
     text = raw_desc or ""
     tags: dict[str, str] = {}
     import re as _re
-    for key in ("MODE", "CAT", "SUB", "VEH", "BILL"):
+    for key in ("MODE", "CAT", "SUB", "VEH", "BILL", "APBY", "APAT"):
         m = _re.search(rf"\[{key}:([^\]]*)\]", text)
         if m:
             tags[key] = m.group(1).strip()
@@ -4570,6 +4572,8 @@ def list_admin_expenses(
             "paid_to": e.paid_to,
             "description": e.description,
             "status": e.status,
+            "approved_by": tags.get("APBY") or None,
+            "approved_at": tags.get("APAT") or None,
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
     return results
@@ -4586,35 +4590,8 @@ def create_admin_expense(
     paid_to_clean = (payload.paid_to or "General").strip() or "General"
     mode_clean = (payload.payment_type or payload.payment_mode or "Cash").strip()
 
-    # Duplicate Expense Prevention Check
-    if not payload.allow_duplicate:
-        cutoff = datetime.now(UTC) - timedelta(hours=24)
-        duplicate = db.scalar(
-            select(Expense).where(
-                Expense.organization_id == org_id,
-                Expense.paid_to.ilike(paid_to_clean),
-                Expense.amount == payload.amount,
-                Expense.created_at >= cutoff,
-            )
-        )
-        if duplicate:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate Expense Warning: An expense of ₹{payload.amount:.2f} to '{paid_to_clean}' was already logged recently ({duplicate.expense_number}). If this is a separate expense, enable 'Allow Duplicate'.",
-            )
-
-    count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
-    exp_num = f"EXP-{count + 1:04d}"
-    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
-        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
-    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
-    target_branch = eff_branch_id or current_user.active_branch_id
-    if not target_branch:
-        first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
-        target_branch = first_b.id if first_b else str(uuid.uuid4())
-
     now_utc = datetime.now(UTC)
-    exp_date = now_utc.date()
+    exp_date = now_utc.astimezone(ZoneInfo("Asia/Kolkata")).date()
     if payload.date:
         try:
             exp_date = date.fromisoformat(payload.date[:10])
@@ -4630,8 +4607,42 @@ def create_admin_expense(
         tag_parts.append(f"[VEH:{payload.vehicle_no.strip()}]")
     if payload.bill_no:
         tag_parts.append(f"[BILL:{payload.bill_no.strip()}]")
+    ap_by_clean = (payload.approved_by or "").strip()
+    ap_at_clean = (payload.approved_at or now_utc.isoformat()).strip()
+    if ap_by_clean:
+        tag_parts.append(f"[APBY:{ap_by_clean}]")
+        tag_parts.append(f"[APAT:{ap_at_clean}]")
     text_body = (payload.remarks or payload.description or payload.category or "Expense").strip()
     full_desc = f"{' '.join(tag_parts)} {text_body}".strip()
+
+    # Duplicate Expense Prevention Check (5-min window on same date/paid_to/amount/notes)
+    if not payload.allow_duplicate:
+        cutoff = now_utc - timedelta(minutes=5)
+        duplicate = db.scalar(
+            select(Expense).where(
+                Expense.organization_id == org_id,
+                Expense.paid_to.ilike(paid_to_clean),
+                Expense.amount == payload.amount,
+                Expense.expense_date == exp_date,
+                Expense.description == full_desc,
+                Expense.created_at >= cutoff,
+            )
+        )
+        if duplicate:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Duplicate Expense Warning: Identical expense of ₹{payload.amount:.2f} to '{paid_to_clean}' was just logged ({duplicate.expense_number}).",
+            )
+
+    count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
+    exp_num = f"EXP-{count + 1:04d}"
+    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
+        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
+    target_branch = eff_branch_id or current_user.active_branch_id
+    if not target_branch:
+        first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
+        target_branch = first_b.id if first_b else str(uuid.uuid4())
 
     exp = Expense(
         id=str(uuid.uuid4()),
@@ -4645,11 +4656,57 @@ def create_admin_expense(
         total_amount=payload.amount,
         paid_to=paid_to_clean,
         description=full_desc,
-        status="APPROVED",
+        status="APPROVED" if ap_by_clean else "PENDING",
     )
     db.add(exp)
     db.commit()
-    return {"message": "Expense logged", "expense_id": exp.id, "expense_number": exp_num}
+    return {
+        "message": "Expense logged",
+        "expense_id": exp.id,
+        "expense_number": exp_num,
+        "approved_by": ap_by_clean or None,
+        "approved_at": ap_at_clean if ap_by_clean else None,
+    }
+
+
+@router.post("/expenses/{expense_id}/approve", dependencies=[Depends(require_admin_user)])
+def approve_admin_expense(
+    expense_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Persist expense approval in PostgreSQL."""
+    exp = db.scalar(
+        select(Expense).where(
+            Expense.id == expense_id,
+            Expense.organization_id == current_user.organization_id,
+        )
+    )
+    if not exp:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    approver_user = db.scalar(select(User).where(User.id == current_user.user_id))
+    approver_name = (
+        f"{approver_user.full_name} ({(current_user.role or 'Admin').replace('_', ' ')})"
+        if approver_user and approver_user.full_name
+        else f"{(current_user.role or 'Admin').replace('_', ' ')}"
+    )
+    now_iso = datetime.now(UTC).isoformat()
+
+    import re as _re
+    desc = exp.description or ""
+    desc = _re.sub(r"\[APBY:[^\]]*\]", "", desc)
+    desc = _re.sub(r"\[APAT:[^\]]*\]", "", desc).strip()
+    exp.description = f"[APBY:{approver_name}] [APAT:{now_iso}] {desc}".strip()
+    exp.status = "APPROVED"
+    db.commit()
+    return {
+        "success": True,
+        "id": exp.id,
+        "approved_by": approver_name,
+        "approved_at": now_iso,
+        "status": exp.status,
+    }
 
 
 # ---------------------------------------------------------------------------

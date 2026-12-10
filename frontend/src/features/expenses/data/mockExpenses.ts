@@ -1099,7 +1099,11 @@ export function saveStoredInwardExpenses(list: InwardExpenseRecord[]) {
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────
-import { fetchExpenses as _fetchExpenses, createExpense as _createExpense } from "@/lib/api/apiService";
+import {
+  fetchExpenses as _fetchExpenses,
+  createExpense as _createExpense,
+  approveExpense as _approveExpense,
+} from "@/lib/api/apiService";
 
 export async function loadExpensesFromApi(dateFrom?: string, dateTo?: string): Promise<ExpenseRecord[]> {
   const apiData = await _fetchExpenses(dateFrom, dateTo);
@@ -1122,7 +1126,6 @@ export async function addExpenseToApi(
   expense: Omit<ExpenseRecord, "id">,
   allowDuplicate = false
 ): Promise<ExpenseRecord> {
-  const newLocal: ExpenseRecord = { ...expense, id: Date.now() };
   const result = await _createExpense({
     date: expense.date,
     category: expense.cat,
@@ -1134,11 +1137,18 @@ export async function addExpenseToApi(
     bill_no: expense.billNo,
     remarks: expense.remarks,
     allow_duplicate: allowDuplicate,
+    approved_by: expense.ap?.by,
+    approved_at: expense.ap?.at,
   });
-  if (result?.expense_id) {
-    newLocal.id = result.expense_id as unknown as number;
-  }
-  const list = getStoredExpenses();
-  saveStoredExpenses([newLocal, ...list]);
-  return newLocal;
+  return {
+    ...expense,
+    id: (result?.expense_id || Date.now()) as unknown as number,
+    ap: result?.approved_by
+      ? { by: result.approved_by, date: result.approved_at || expense.date, at: result.approved_at || expense.date }
+      : expense.ap,
+  };
+}
+
+export async function approveExpenseInApi(id: number | string) {
+  return _approveExpense(String(id));
 }

@@ -9,15 +9,12 @@ import {
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
 import {
-  getStoredInwardExpenses,
-  saveStoredInwardExpenses,
   loadExpensesFromApi,
+  addExpenseToApi,
+  approveExpenseInApi,
   type InwardExpenseRecord,
-  getStoredExpenses,
-  saveStoredExpenses,
-  type ExpenseRecord,
 } from "../data/mockExpenses";
-import { getStoredPurchases, saveStoredPurchases, loadPurchasesFromApi } from "@/features/purchases/data/mockPurchases";
+import { loadPurchasesFromApi } from "@/features/purchases/data/mockPurchases";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { WholesaleInwardExpenseDetailView } from "./WholesaleInwardExpenseDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
@@ -33,29 +30,53 @@ export function WholesaleInwardExpensesView() {
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [inwardExpenses, setInwardExpenses] = useState<InwardExpenseRecord[]>(() =>
-    getStoredInwardExpenses()
-  );
+  const [inwardExpenses, setInwardExpenses] = useState<InwardExpenseRecord[]>([]);
   const [viewExpense, setViewExpense] = useState<InwardExpenseRecord | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([loadPurchasesFromApi(), loadExpensesFromApi()]).then(([purRes]) => {
+    Promise.allSettled([loadPurchasesFromApi(), loadExpensesFromApi()]).then(([purRes, expRes]) => {
       if (cancelled) return;
-      if (purRes.status === "fulfilled" && Array.isArray(purRes.value) && purRes.value.length > 0) {
-        const mapped: InwardExpenseRecord[] = purRes.value.map((p, idx) => ({
-          id: p.id || idx + 1,
-          purchaseId: p.id || idx + 1,
-          date: p.date,
-          invoiceNo: p.invoiceNo,
-          invoiceTotal: Number(p.totalAmount) || 0,
-          vendorName: p.vendorName,
-          expenseType: "Purchase (Stock Inward)",
-          ap: p.status === "approved" ? { by: "Admin", date: p.date, at: p.createdAt || p.date } : undefined,
-        }));
-        setInwardExpenses(mapped);
-        saveStoredInwardExpenses(mapped);
+      const combined: InwardExpenseRecord[] = [];
+      if (purRes.status === "fulfilled" && Array.isArray(purRes.value)) {
+        purRes.value.forEach((p, idx) => {
+          combined.push({
+            id: p.id || idx + 1,
+            purchaseId: p.id || idx + 1,
+            date: p.date,
+            invoiceNo: p.invoiceNo,
+            invoiceTotal: Number(p.totalAmount) || 0,
+            vendorName: p.vendorName,
+            expenseType: "Purchase (Stock Inward)",
+            ap: p.status === "approved" ? { by: "Admin", date: p.date, at: p.createdAt || p.date } : undefined,
+          });
+        });
       }
+      if (expRes.status === "fulfilled" && Array.isArray(expRes.value)) {
+        expRes.value.forEach((ex, idx) => {
+          const text = `${ex.cat || ""} ${ex.sub || ""} ${ex.remarks || ""}`.toLowerCase();
+          if (
+            text.includes("loading") ||
+            text.includes("unloading") ||
+            text.includes("inward") ||
+            text.includes("hamali") ||
+            text.includes("freight")
+          ) {
+            combined.push({
+              id: ex.id || (100000 + idx),
+              purchaseId: ex.id || (100000 + idx),
+              date: ex.date,
+              invoiceNo: ex.billNo || `EXP-${idx + 1}`,
+              invoiceTotal: Number(ex.amt) || 0,
+              vendorName: ex.paidTo || "Loading & Unloading",
+              expenseType: ex.sub || ex.cat || "Loading & Unloading",
+              ap: ex.ap,
+            });
+          }
+        });
+      }
+      combined.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+      setInwardExpenses(combined);
     });
     return () => {
       cancelled = true;
@@ -92,65 +113,43 @@ export function WholesaleInwardExpensesView() {
       .reduce((sum, e) => sum + e.invoiceTotal, 0);
   }, [filteredExpenses]);
 
-  const handleApprove = (id: number) => {
-    const today = new Date().toISOString().slice(0, 10);
+  const handleApprove = async (id: number) => {
+    const today = getIstDateString();
     const currentUser = useAuthStore.getState().user;
     const approverName = currentUser?.fullName ? `${currentUser.fullName} (${currentUser.role ? currentUser.role.replace(/_/g, " ") : "Admin"})` : "Admin";
-    let approvedRecord: InwardExpenseRecord | undefined;
+    const target = inwardExpenses.find((e) => e.id === id);
+    if (!target) return;
 
-    const updated: InwardExpenseRecord[] = inwardExpenses.map((e) => {
-      if (e.id === id) {
-        approvedRecord = {
-          ...e,
-          ap: {
-            by: approverName,
-            date: today,
-            at: new Date().toISOString(),
-          },
+    try {
+      let apObj = { by: approverName, date: today, at: new Date().toISOString() };
+      if (target.expenseType !== "Purchase (Stock Inward)") {
+        const res = await approveExpenseInApi(id);
+        apObj = {
+          by: res.approved_by,
+          date: res.approved_at ? res.approved_at.slice(0, 10) : today,
+          at: res.approved_at || new Date().toISOString(),
         };
-        return approvedRecord;
-      }
-      return e;
-    });
-    setInwardExpenses(updated);
-    saveStoredInwardExpenses(updated);
-
-    // Also sync with stored purchases if present
-    const purchases = getStoredPurchases();
-    const updatedPurchases = purchases.map((p) => {
-      if (p.id === id) {
-        return { ...p, status: "approved" as const };
-      }
-      return p;
-    });
-    saveStoredPurchases(updatedPurchases);
-
-    // Log corresponding entry into main Expenses ledger
-    if (approvedRecord) {
-      const expenses = getStoredExpenses();
-      const existingExp = expenses.find((x) => x.billNo === approvedRecord!.invoiceNo);
-      if (!existingExp) {
-        const newExpense: ExpenseRecord = {
-          id: Date.now(),
-          date: today,
-          cat: "Procurement",
-          sub: "Stock Inward",
-          amt: approvedRecord.invoiceTotal,
-          paymentType: "Credit",
-          paidTo: approvedRecord.vendorName,
-          billNo: approvedRecord.invoiceNo,
-          remarks: `Purchase invoice ${approvedRecord.invoiceNo} · ${approvedRecord.vendorName}`,
-          ap: {
-            by: "Vijaykumar Shantagiri (Admin)",
-            date: today,
-            at: new Date().toISOString(),
+      } else {
+        await addExpenseToApi(
+          {
+            date: target.date || today,
+            cat: "Procurement",
+            sub: "Stock Inward",
+            amt: target.invoiceTotal,
+            paymentType: "Credit",
+            paidTo: target.vendorName,
+            billNo: target.invoiceNo,
+            remarks: `Purchase invoice ${target.invoiceNo} · ${target.vendorName}`,
+            ap: apObj,
           },
-        };
-        saveStoredExpenses([newExpense, ...expenses]);
+          true
+        );
       }
+      setInwardExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ap: apObj } : e)));
+      toast.success("Inward expense approved and saved to database!");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to approve inward expense on server");
     }
-
-    toast.success("Inward purchase expense approved! Synced to Purchases and Expenses.");
   };
 
   const handleExport = () => {

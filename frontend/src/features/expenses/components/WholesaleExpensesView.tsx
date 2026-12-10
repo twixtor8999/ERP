@@ -13,10 +13,9 @@ import { toast } from "sonner";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { useAuthStore } from "@/stores/auth.store";
 import {
-  getStoredExpenses,
-  saveStoredExpenses,
   loadExpensesFromApi,
   addExpenseToApi,
+  approveExpenseInApi,
   type ExpenseRecord,
 } from "../data/mockExpenses";
 import { WholesaleExpenseDetailView } from "./WholesaleExpenseDetailView";
@@ -36,23 +35,24 @@ export function WholesaleExpensesView() {
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>(() => getStoredExpenses());
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [viewExpense, setViewExpense] = useState<ExpenseRecord | null>(null);
 
-  // Load from Railway backend on mount
+  // Load strictly from Railway PostgreSQL on mount (no localStorage)
   useEffect(() => {
     loadExpensesFromApi().then((data) => {
-      if (data && data.length > 0) {
-        setExpenses(data);
-        saveStoredExpenses(data);
-        const dates = data.map((e) => normalizeDateToIso(e.date)).filter(Boolean).sort();
-        const firstDate = dates[0];
-        if (firstDate) {
-          setFromDate((prev) => (firstDate < prev ? firstDate : prev));
-        }
+      const list = Array.isArray(data) ? data : [];
+      setExpenses(list);
+      const dates = list.map((e) => normalizeDateToIso(e.date)).filter(Boolean).sort();
+      const firstDate = dates[0];
+      if (firstDate) {
+        setFromDate((prev) => (firstDate < prev ? firstDate : prev));
       }
-    }).catch(() => { /* keep memory */ });
+    }).catch(() => {
+      toast.error("Failed to load expenses from server");
+    });
     loadVehiclesFromApi().catch(() => []);
   }, []);
 
@@ -182,33 +182,40 @@ export function WholesaleExpensesView() {
   const totalCreditExp = openingCredit + creditExpensesToday;
   const grandTotalExp = totalOpening + totalToday;
 
-  const closingCash = openingCash;
-  const closingCredit = openingCredit;
-  const grandClosing = totalOpening;
+  const approvedCashExp = useMemo(() => {
+    return filteredExpenses
+      .filter((e) => e.paymentType === "Cash" && Boolean(e.ap))
+      .reduce((sum, e) => sum + e.amt, 0);
+  }, [filteredExpenses]);
 
-  const handleApprove = (id: number) => {
-    const currentUser = useAuthStore.getState().user;
-    const approverName = currentUser?.fullName ? `${currentUser.fullName} (${currentUser.role ? currentUser.role.replace(/_/g, " ") : "Admin"})` : "Admin";
-    const updated = expenses.map((e) => {
-      if (e.id === id) {
-        return {
-          ...e,
-          ap: {
-            by: approverName,
-            date: new Date().toISOString().split("T")[0] || "2026-11-24",
-            at: new Date().toISOString(),
-          },
-        };
-      }
-      return e;
-    });
-    setExpenses(updated);
-    saveStoredExpenses(updated);
-    toast.success("Expense approved successfully!");
+  const approvedCreditExp = useMemo(() => {
+    return filteredExpenses
+      .filter((e) => e.paymentType === "Credit" && Boolean(e.ap))
+      .reduce((sum, e) => sum + e.amt, 0);
+  }, [filteredExpenses]);
+
+  const closingCash = Math.max(0, totalCashExp - approvedCashExp);
+  const closingCredit = Math.max(0, totalCreditExp - approvedCreditExp);
+  const grandClosing = closingCash + closingCredit;
+
+  const handleApprove = async (id: number) => {
+    try {
+      const res = await approveExpenseInApi(id);
+      const apObj = {
+        by: res.approved_by,
+        date: res.approved_at ? res.approved_at.slice(0, 10) : getIstDateString(),
+        at: res.approved_at || new Date().toISOString(),
+      };
+      setExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ap: apObj } : e)));
+      toast.success("Expense approved and saved to database!");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to approve expense on server");
+    }
   };
 
   const handleAddExpenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     const amountVal = parseFloat(amt);
     if (!amountVal || amountVal <= 0) {
       toast.error("Please enter a valid expense amount.");
@@ -236,6 +243,7 @@ export function WholesaleExpensesView() {
     };
 
     let saved: ExpenseRecord;
+    setIsSubmitting(true);
     try {
       saved = await addExpenseToApi(payload, false);
     } catch (err: any) {
@@ -244,14 +252,17 @@ export function WholesaleExpensesView() {
         try {
           saved = await addExpenseToApi(payload, true);
         } catch (retryErr: any) {
+          setIsSubmitting(false);
           toast.error(retryErr?.response?.data?.detail || "Failed to save expense to server");
           return;
         }
       } else {
+        setIsSubmitting(false);
         toast.error(detail || "Failed to save expense to server");
         return;
       }
     }
+    setIsSubmitting(false);
 
     setExpenses((prev) => [saved, ...prev]);
     toast.success(`Expense ₹${amountVal.toLocaleString()} logged and approved!`);
@@ -315,7 +326,6 @@ export function WholesaleExpensesView() {
     try {
       const data = await loadExpensesFromApi(fromDate, toDate);
       setExpenses(data);
-      saveStoredExpenses(data);
       toast.success(`Expenses loaded for ${fromDate} to ${toDate}`);
     } catch {
       toast.error("Failed to load expenses for selected date range");
@@ -331,7 +341,6 @@ export function WholesaleExpensesView() {
         onDelete={canDeleteExpense ? (id) => {
           const next = expenses.filter((e) => e.id !== id);
           setExpenses(next);
-          saveStoredExpenses(next);
           setViewExpense(null);
           toast.success("Expense voucher deleted");
         } : undefined}
