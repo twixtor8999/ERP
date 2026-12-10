@@ -3399,7 +3399,12 @@ def list_admin_employees(
     user_roles: dict[str, str] = {}
     if user_ids:
         assignments = db.scalars(
-            select(UserRoleAssignment).where(UserRoleAssignment.user_id.in_(user_ids))
+            select(UserRoleAssignment)
+            .where(
+                UserRoleAssignment.user_id.in_(user_ids),
+                UserRoleAssignment.is_active == True,  # noqa: E712
+            )
+            .order_by(UserRoleAssignment.is_primary.desc(), UserRoleAssignment.created_at.desc())
         ).all()
         roles_map = {r.id: r.slug for r in db.scalars(select(Role)).all()}
         for a in assignments:
@@ -3540,6 +3545,8 @@ class UpdateEmployeePayload(BaseModel):
     email: str | None = None
     base_salary: Decimal | None = None
     is_active: bool | None = None
+    role: str | None = None
+    initial_password: str | None = None
 
 
 @router.put("/employees/{employee_id}", dependencies=[Depends(require_admin_user)])
@@ -3549,8 +3556,9 @@ def update_admin_employee(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    org_id = current_user.organization_id
     emp = db.scalar(
-        select(Employee).where(Employee.id == employee_id, Employee.organization_id == current_user.organization_id)
+        select(Employee).where(Employee.id == employee_id, Employee.organization_id == org_id)
     )
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -3559,15 +3567,117 @@ def update_admin_employee(
     if payload.last_name is not None:
         emp.last_name = payload.last_name.strip()
     if payload.phone is not None:
-        emp.phone = payload.phone.strip().replace(" ", "").replace("+91", "")
+        emp.phone = payload.phone.strip().replace(" ", "").replace("+91", "")[-10:]
     if payload.email is not None:
         emp.email = payload.email.strip() or None
     if payload.base_salary is not None:
         emp.base_salary = payload.base_salary
     if payload.is_active is not None:
         emp.is_active = payload.is_active
+
+    updated_role_slug: str | None = None
+    if payload.role is not None:
+        raw_role = payload.role.strip()
+        if raw_role.lower() == "no login access":
+            if emp.user_id:
+                active_assigns = db.scalars(
+                    select(UserRoleAssignment).where(
+                        UserRoleAssignment.user_id == emp.user_id,
+                        UserRoleAssignment.is_active == True,  # noqa: E712
+                    )
+                ).all()
+                for a in active_assigns:
+                    a.is_active = False
+                    a.is_primary = False
+                    a.status = "INACTIVE"
+            updated_role_slug = "No login access"
+        else:
+            role_obj = db.scalar(
+                select(Role).where(or_(Role.slug == raw_role, Role.name == raw_role))
+            )
+            if not role_obj:
+                raise HTTPException(status_code=400, detail=f"Role '{raw_role}' not found")
+            updated_role_slug = role_obj.slug
+
+            user_obj = (
+                db.scalar(select(User).where(User.id == emp.user_id, User.organization_id == org_id))
+                if emp.user_id
+                else None
+            )
+            if not user_obj:
+                clean_phone = (emp.phone or "").strip().replace(" ", "").replace("+91", "")[-10:]
+                user_obj = db.scalar(
+                    select(User).where(
+                        User.organization_id == org_id,
+                        or_(
+                            User.phone == clean_phone,
+                            User.email == (emp.email or f"staff_{clean_phone}@siddeshwar.com"),
+                        ),
+                    )
+                )
+                if not user_obj:
+                    user_obj = User(
+                        id=str(uuid.uuid4()),
+                        organization_id=org_id,
+                        email=emp.email or f"staff_{clean_phone}@siddeshwar.com",
+                        phone=clean_phone,
+                        full_name=f"{emp.first_name} {emp.last_name or ''}".strip(),
+                        password_hash=hash_password(payload.initial_password or "123456"),
+                        is_active=True,
+                        is_verified=True,
+                        approval_status="APPROVED",
+                    )
+                    db.add(user_obj)
+                    db.flush()
+                    if emp.branch_id:
+                        db.add(
+                            UserBranchAccess(
+                                id=str(uuid.uuid4()),
+                                user_id=user_obj.id,
+                                branch_id=emp.branch_id,
+                                is_default=True,
+                            )
+                        )
+                emp.user_id = user_obj.id
+
+            user_obj.full_name = f"{emp.first_name} {emp.last_name or ''}".strip()
+            if emp.phone:
+                user_obj.phone = emp.phone
+            if payload.initial_password and payload.initial_password.strip():
+                user_obj.password_hash = hash_password(payload.initial_password.strip())
+
+            existing_assigns = db.scalars(
+                select(UserRoleAssignment).where(UserRoleAssignment.user_id == user_obj.id)
+            ).all()
+            matched_assign: UserRoleAssignment | None = None
+            for a in existing_assigns:
+                if a.role_id == role_obj.id and matched_assign is None:
+                    a.is_active = True
+                    a.is_primary = True
+                    a.status = "ACTIVE"
+                    a.assigned_by = current_user.user_id
+                    matched_assign = a
+                else:
+                    a.is_active = False
+                    a.is_primary = False
+                    a.status = "INACTIVE"
+            if not matched_assign:
+                db.add(
+                    UserRoleAssignment(
+                        id=str(uuid.uuid4()),
+                        user_id=user_obj.id,
+                        role_id=role_obj.id,
+                        organization_id=org_id,
+                        branch_id=emp.branch_id or None,
+                        assigned_by=current_user.user_id,
+                        is_active=True,
+                        is_primary=True,
+                        status="ACTIVE",
+                    )
+                )
+
     db.commit()
-    return {"id": emp.id, "message": "Employee updated"}
+    return {"id": emp.id, "role": updated_role_slug, "message": "Employee updated"}
 
 
 @router.delete("/employees/{employee_id}", dependencies=[Depends(require_admin_user)])
