@@ -10,7 +10,7 @@ import {
   Banknote,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
+import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { useAuthStore } from "@/stores/auth.store";
 import {
   getStoredExpenses,
@@ -46,7 +46,7 @@ export function WholesaleExpensesView() {
       if (data && data.length > 0) {
         setExpenses(data);
         saveStoredExpenses(data);
-        const dates = data.map((e) => e.date).filter(Boolean).sort();
+        const dates = data.map((e) => normalizeDateToIso(e.date)).filter(Boolean).sort();
         const firstDate = dates[0];
         if (firstDate) {
           setFromDate((prev) => (firstDate < prev ? firstDate : prev));
@@ -149,11 +149,11 @@ export function WholesaleExpensesView() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const match =
-          e.cat.toLowerCase().includes(q) ||
+          (e.cat || "").toLowerCase().includes(q) ||
           (e.sub && e.sub.toLowerCase().includes(q)) ||
           (e.paidTo && e.paidTo.toLowerCase().includes(q)) ||
           (e.remarks && e.remarks.toLowerCase().includes(q)) ||
-          e.paymentType.toLowerCase().includes(q);
+          (e.paymentType || "").toLowerCase().includes(q);
         if (!match) return false;
       }
       return true;
@@ -274,41 +274,52 @@ export function WholesaleExpensesView() {
       toast.error("No expenses found to export in this date range");
       return;
     }
-    const headers = [
-      "Sl No",
-      "Date",
-      "Category",
-      "Sub Category",
-      "Amount",
-      "Payment Mode",
-      "Paid To",
-      "Vehicle No",
-      "Bill / Invoice No",
-      "Status",
-      "Approved By",
-      "Remarks",
-    ];
-    const rows = filteredExpenses.map((e, idx) => [
-      idx + 1,
-      e.date,
-      e.cat,
-      e.sub || "-",
-      e.amt,
-      e.paymentType,
-      e.paidTo || "-",
-      e.veh || "-",
-      e.billNo || "-",
-      e.ap ? "Approved" : "Pending",
-      e.ap?.by || "-",
-      e.remarks || "-",
-    ]);
-    downloadCsv(`Expenses_${fromDate}_to_${toDate}`, headers, rows);
-    toast.success(`Exported ${filteredExpenses.length} Expenses to CSV!`);
+    try {
+      const headers = [
+        "Sl No",
+        "Date",
+        "Category",
+        "Sub Category",
+        "Amount",
+        "Payment Mode",
+        "Paid To",
+        "Vehicle No",
+        "Bill / Invoice No",
+        "Status",
+        "Approved By",
+        "Remarks",
+      ];
+      const rows = filteredExpenses.map((e, idx) => [
+        idx + 1,
+        e.date || "-",
+        e.cat || "-",
+        e.sub || "-",
+        Number(e.amt || 0),
+        e.paymentType || "Cash",
+        e.paidTo || "-",
+        e.veh || "-",
+        e.billNo || "-",
+        e.ap ? "Approved" : "Pending",
+        e.ap?.by || "-",
+        e.remarks || "-",
+      ]);
+      downloadCsv(`Expenses_${fromDate}_to_${toDate}`, headers, rows);
+      toast.success(`Exported ${filteredExpenses.length} Expenses to CSV!`);
+    } catch {
+      toast.error("Failed to export expenses. Please try again.");
+    }
   };
 
-  const handleSubmitDate = (e: React.FormEvent) => {
+  const handleSubmitDate = async (e: React.FormEvent) => {
     e.preventDefault();
-    toast.success(`Expenses loaded for ${fromDate} to ${toDate}`);
+    try {
+      const data = await loadExpensesFromApi(fromDate, toDate);
+      setExpenses(data);
+      saveStoredExpenses(data);
+      toast.success(`Expenses loaded for ${fromDate} to ${toDate}`);
+    } catch {
+      toast.error("Failed to load expenses for selected date range");
+    }
   };
 
   // Dedicated 2nd Page: When an expense voucher is clicked for View

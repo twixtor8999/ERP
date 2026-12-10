@@ -22,11 +22,13 @@ export function downloadCsv(filename: string, headers: string[], rows: (string |
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);
-  const cleanFilename = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  const safeBase = filename.replace(/[<>:"/\\|?*]+/g, '_');
+  const cleanFilename = safeBase.endsWith('.csv') ? safeBase : `${safeBase}.csv`;
   link.setAttribute('download', cleanFilename);
   link.style.visibility = 'hidden';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Defer revocation so the browser download manager can finish reading the blob
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
