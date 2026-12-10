@@ -4170,6 +4170,19 @@ def list_admin_vehicles(
     vehicles = db.scalars(stmt.order_by(Vehicle.vehicle_number)).all()
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
+    meta_setting = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.setting_key == "vehicle_metadata_json",
+        )
+    )
+    meta_map: dict[str, dict[str, Any]] = {}
+    if meta_setting and meta_setting.setting_value:
+        try:
+            meta_map = json.loads(meta_setting.setting_value) or {}
+        except Exception:
+            meta_map = {}
+
     return [
         {
             "id": v.id,
@@ -4183,6 +4196,13 @@ def list_admin_vehicles(
             "status": v.status or "AVAILABLE",
             "branch_name": branches.get(v.branch_id, "Central HQ"),
             "is_active": v.is_active,
+            "owner_name": (meta_map.get(v.id) or {}).get("owner_name", ""),
+            "owner_address": (meta_map.get(v.id) or {}).get("owner_address", ""),
+            "owner_phone": (meta_map.get(v.id) or {}).get("owner_phone", ""),
+            "policy_number": (meta_map.get(v.id) or {}).get("policy_number", ""),
+            "insurance_expiry": (meta_map.get(v.id) or {}).get("insurance_expiry", ""),
+            "driver_name": (meta_map.get(v.id) or {}).get("driver_name", ""),
+            "driver_phone": (meta_map.get(v.id) or {}).get("driver_phone", ""),
         }
         for v in vehicles
     ]
@@ -4196,6 +4216,56 @@ class UpsertVehiclePayload(BaseModel):
     capacity: int | None = None
     status: str = "AVAILABLE"
     branch_id: str | None = None
+    owner_name: str | None = None
+    owner_address: str | None = None
+    owner_phone: str | None = None
+    policy_number: str | None = None
+    insurance_expiry: str | None = None
+    driver_name: str | None = None
+    driver_phone: str | None = None
+
+
+def _save_vehicle_metadata(db: Session, org_id: str, vehicle_id: str, payload: UpsertVehiclePayload) -> None:
+    meta_fields = {
+        "owner_name": (payload.owner_name or "").strip(),
+        "owner_address": (payload.owner_address or "").strip(),
+        "owner_phone": (payload.owner_phone or "").strip(),
+        "policy_number": (payload.policy_number or "").strip(),
+        "insurance_expiry": (payload.insurance_expiry or "").strip(),
+        "driver_name": (payload.driver_name or "").strip(),
+        "driver_phone": (payload.driver_phone or "").strip(),
+    }
+    if not any(meta_fields.values()):
+        return
+    row = db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == "vehicle_metadata_json",
+        )
+    )
+    existing_map: dict[str, Any] = {}
+    if row and row.setting_value:
+        try:
+            existing_map = json.loads(row.setting_value) or {}
+        except Exception:
+            existing_map = {}
+    cur = existing_map.get(vehicle_id) or {}
+    for k, val in meta_fields.items():
+        if val:
+            cur[k] = val
+    existing_map[vehicle_id] = cur
+    serialized = json.dumps(existing_map)
+    if row:
+        row.setting_value = serialized
+    else:
+        db.add(
+            OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                setting_key="vehicle_metadata_json",
+                setting_value=serialized,
+            )
+        )
 
 
 @router.post("/vehicles", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -4219,6 +4289,7 @@ def create_admin_vehicle(
         existing.capacity = str(payload.capacity) if payload.capacity is not None else None
         existing.status = payload.status.strip()
         existing.is_active = True
+        _save_vehicle_metadata(db, org_id, existing.id, payload)
         db.commit()
         return {"id": existing.id, "vehicle_number": existing.vehicle_number, "message": "Vehicle updated"}
 
@@ -4241,6 +4312,8 @@ def create_admin_vehicle(
         is_active=True,
     )
     db.add(v)
+    db.flush()
+    _save_vehicle_metadata(db, org_id, v.id, payload)
     db.commit()
     return {"id": v.id, "vehicle_number": v.vehicle_number, "message": "Vehicle created"}
 
@@ -4263,6 +4336,7 @@ def update_admin_vehicle(
     v.vehicle_type = payload.vehicle_type.strip()
     v.capacity = str(payload.capacity) if payload.capacity is not None else None
     v.status = payload.status.strip()
+    _save_vehicle_metadata(db, current_user.organization_id, v.id, payload)
     db.commit()
     return {"id": v.id, "vehicle_number": v.vehicle_number, "message": "Vehicle updated"}
 
@@ -6185,6 +6259,30 @@ def create_admin_trip(
             notes=s.notes,
         )
         db.add(stop)
+
+    # Link orders on this trip to the vehicle so Vehicle Trip Details & Orders stay synced
+    veh_obj = db.scalar(select(Vehicle).where(Vehicle.id == payload.vehicle_id, Vehicle.organization_id == org_id))
+    if veh_obj and payload.stops:
+        stop_refs = [s.invoice_number.strip() for s in payload.stops if s.invoice_number and s.invoice_number.strip()]
+        if stop_refs:
+            inv_order_ids = [
+                inv.order_id
+                for inv in db.scalars(
+                    select(Invoice).where(Invoice.organization_id == org_id, Invoice.invoice_number.in_(stop_refs))
+                ).all()
+                if inv.order_id
+            ]
+            matched_orders = db.scalars(
+                select(Order).where(
+                    Order.organization_id == org_id,
+                    or_(Order.order_number.in_(stop_refs), Order.id.in_(inv_order_ids) if inv_order_ids else False),
+                )
+            ).all()
+            for ord_obj in matched_orders:
+                if not _extract_delivery_note_tag(ord_obj.delivery_notes, "VEH"):
+                    ord_obj.delivery_notes = _upsert_delivery_note_tag(
+                        ord_obj.delivery_notes, "VEH", veh_obj.vehicle_number
+                    )
 
     db.commit()
     return {"message": "Delivery trip created", "trip_id": trip.id, "trip_number": trip_num}

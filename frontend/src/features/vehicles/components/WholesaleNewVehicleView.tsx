@@ -134,6 +134,13 @@ export function WholesaleNewVehicleView() {
         model: model.trim() || `${brand} ${vehicleType}`,
         vehicle_type: vehicleType,
         status: "AVAILABLE",
+        owner_name: ownerName.trim(),
+        owner_address: ownerAddress.trim(),
+        owner_phone: cleanPhone,
+        policy_number: policyNo.trim() || undefined,
+        insurance_expiry: insuranceTill || "2027-12-31",
+        driver_name: driverName.trim() || undefined,
+        driver_phone: driverPhone.trim() || undefined,
       });
       const newVeh: VehicleRecord = {
         id: res.data?.id || Date.now(),

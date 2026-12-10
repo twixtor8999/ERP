@@ -59,6 +59,13 @@ export function WholesaleVehiclesListView() {
         model: updated.model || "Pickup",
         vehicle_type: updated.type || "MINI_TRUCK",
         status: "AVAILABLE",
+        owner_name: updated.own || "",
+        owner_address: updated.addr || "",
+        owner_phone: updated.oph || "",
+        policy_number: updated.pol || undefined,
+        insurance_expiry: updated.insx || undefined,
+        driver_name: updated.dr || undefined,
+        driver_phone: updated.ph || undefined,
       });
       const next = vehicles.map((v) => (v.id === updated.id ? updated : v));
       setVehicles(next);
