@@ -163,6 +163,16 @@ export async function createExpense(payload: {
   return res.data;
 }
 
+export async function approveExpense(expenseId: string): Promise<{
+  success: boolean;
+  id: string;
+  approved_by: string;
+  approved_at: string;
+}> {
+  const res = await apiClient.post(`/api/v1/admin/expenses/${expenseId}/approve`);
+  return res.data;
+}
+
 // ─── PURCHASES / SUPPLIERS ───────────────────────────────────────────────────
 export interface ApiSupplier {
   id: string;

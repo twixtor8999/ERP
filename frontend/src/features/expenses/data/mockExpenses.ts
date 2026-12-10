@@ -1099,7 +1099,7 @@ export function saveStoredInwardExpenses(list: InwardExpenseRecord[]) {
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────
-import { fetchExpenses as _fetchExpenses, createExpense as _createExpense } from "@/lib/api/apiService";
+import { fetchExpenses as _fetchExpenses, createExpense as _createExpense, approveExpense as _approveExpense } from "@/lib/api/apiService";
 
 export async function loadExpensesFromApi(dateFrom?: string, dateTo?: string): Promise<ExpenseRecord[]> {
   const apiData = await _fetchExpenses(dateFrom, dateTo);
@@ -1141,4 +1141,8 @@ export async function addExpenseToApi(
   const list = getStoredExpenses();
   saveStoredExpenses([newLocal, ...list]);
   return newLocal;
+}
+
+export async function approveExpenseInApi(id: number | string) {
+  return _approveExpense(String(id));
 }
