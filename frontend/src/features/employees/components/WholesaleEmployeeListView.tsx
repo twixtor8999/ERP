@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import {
   Employee,
+  getStoredEmployees,
+  saveStoredEmployees,
   loadEmployeesFromApi,
 } from '../data/mockEmployees';
 import { toast } from 'sonner';
@@ -51,7 +53,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
   const canSaveEmployee = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.SAVE_EMPLOYEE);
   const canDeleteEmployee = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.DELETE_EMPLOYEE);
   const canExportEmployees = hasActionPermission(currentUser, EMPLOYEE_ACTION_CODES.LIST_EXPORT);
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>(() => getStoredEmployees());
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -59,16 +61,11 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
   // Docs Viewer Modal State
   const [viewDocsEmp, setViewDocsEmp] = useState<Employee | null>(null);
 
-  const refreshEmployees = async () => {
-    const data = await loadEmployeesFromApi();
-    setEmployees(Array.isArray(data) ? data : []);
-  };
-
-  // Load strictly from Railway PostgreSQL on mount (no localStorage)
+  // Load from Railway backend on mount
   useEffect(() => {
-    refreshEmployees().catch(() => {
-      toast.error('Failed to load employees from server');
-    });
+    loadEmployeesFromApi().then((data) => {
+      if (data && data.length > 0) setEmployees(data);
+    }).catch(() => { /* keep localStorage data */ });
   }, []);
 
   // Filtered employees
@@ -115,6 +112,7 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
       }
       const updated = employees.filter((e) => e.id !== id);
       setEmployees(updated);
+      saveStoredEmployees(updated);
       toast.success(`Deleted ${name}`);
     }
   };
@@ -175,29 +173,41 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
         onSave={async (savedEmp, loginPassword) => {
           if (editingId) {
             const parts = savedEmp.name.trim().split(/\s+/);
-            const roleSlug = ROLE_SLUG_MAP[savedEmp.role] || savedEmp.role;
             try {
               await apiClient.put(`/api/v1/admin/employees/${editingId}`, {
                 first_name: parts[0] || savedEmp.name,
                 last_name: parts.slice(1).join(' '),
                 phone: savedEmp.ph,
                 base_salary: savedEmp.sal,
-                role: roleSlug,
-                ...(loginPassword ? { initial_password: loginPassword } : {}),
+                ...(loginPassword && loginPassword.trim().length >= 6
+                  ? { new_password: loginPassword.trim() }
+                  : {}),
               });
-              await refreshEmployees();
-              toast.success('Employee & role updated successfully');
             } catch (err: any) {
-              toast.error(err?.response?.data?.detail || 'Failed to update employee on server');
-              return;
+              if (err?.response?.status && err.response.status !== 404) {
+                toast.error(err?.response?.data?.detail || 'Failed to update employee on server');
+                return;
+              }
             }
+            const updated = employees.map((emp) => (emp.id === editingId ? savedEmp : emp));
+            setEmployees(updated);
+            saveStoredEmployees(updated);
+            toast.success('Employee updated successfully');
           } else {
+            const nextCodeNum =
+              employees.reduce((max, e) => {
+                const match = /^EMP-(\d+)$/.exec(e.code);
+                return match && match[1] ? Math.max(max, parseInt(match[1], 10)) : max;
+              }, 0) + 1;
+            const nextCode = `EMP-${String(nextCodeNum).padStart(4, '0')}`;
+
             const nameParts = savedEmp.name.trim().split(/\s+/);
             const firstName = nameParts[0] || savedEmp.name.trim();
             const lastName = nameParts.slice(1).join(' ');
             const hasLoginAccess = savedEmp.role !== 'No login access';
             const roleSlug = ROLE_SLUG_MAP[savedEmp.role] || savedEmp.role || 'employee';
 
+            let resolvedCode = nextCode;
             try {
               const res = await apiClient.post('/api/v1/admin/employees', {
                 first_name: firstName,
@@ -210,17 +220,27 @@ export const WholesaleEmployeeListView: React.FC<Props> = ({ onBack }) => {
                 create_login_account: hasLoginAccess,
                 initial_password: loginPassword || '123456',
               });
-              const resolvedCode = res.data?.employee_code || savedEmp.code;
-              await refreshEmployees();
+              if (res.data?.employee_code) {
+                resolvedCode = res.data.employee_code;
+              }
               toast.success(
                 hasLoginAccess
                   ? `${savedEmp.name} created (${resolvedCode}) — Login enabled on ${savedEmp.ph} (${savedEmp.role})`
                   : `Employee ${savedEmp.name} created (${resolvedCode})`
               );
             } catch (err: any) {
-              toast.error(err?.response?.data?.detail || 'Failed to create employee on server');
-              return;
+              const detail = err?.response?.data?.detail;
+              toast.warning(
+                detail
+                  ? `Saved locally, backend login notice: ${detail}`
+                  : `Employee ${savedEmp.name} saved locally (${resolvedCode})`
+              );
             }
+
+            const newEmp = { ...savedEmp, code: resolvedCode };
+            const updated = [...employees, newEmp];
+            setEmployees(updated);
+            saveStoredEmployees(updated);
           }
           setShowModal(false);
         }}
