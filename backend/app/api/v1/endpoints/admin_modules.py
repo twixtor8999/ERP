@@ -4495,6 +4495,8 @@ def create_admin_expense(
 
     count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
     exp_num = f"EXP-{count + 1:04d}"
+    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
+        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
     eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
     target_branch = eff_branch_id or current_user.active_branch_id
     if not target_branch:

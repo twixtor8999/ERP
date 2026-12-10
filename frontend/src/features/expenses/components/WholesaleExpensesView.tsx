@@ -45,13 +45,15 @@ export function WholesaleExpensesView() {
     loadExpensesFromApi().then((data) => {
       if (data && data.length > 0) {
         setExpenses(data);
+        saveStoredExpenses(data);
         const dates = data.map((e) => e.date).filter(Boolean).sort();
         const firstDate = dates[0];
         if (firstDate) {
           setFromDate((prev) => (firstDate < prev ? firstDate : prev));
         }
       }
-    }).catch(() => { /* keep localStorage */ });
+    }).catch(() => { /* keep memory */ });
+    loadVehiclesFromApi().catch(() => []);
   }, []);
 
   // Form State matching client Cash Ledger form
@@ -205,7 +207,7 @@ export function WholesaleExpensesView() {
     toast.success("Expense approved successfully!");
   };
 
-  const handleAddExpenseSubmit = (e: React.FormEvent) => {
+  const handleAddExpenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const amountVal = parseFloat(amt);
     if (!amountVal || amountVal <= 0) {
@@ -216,8 +218,7 @@ export function WholesaleExpensesView() {
     const currentUser = useAuthStore.getState().user;
     const approverName = currentUser?.fullName ? `${currentUser.fullName} (${currentUser.role ? currentUser.role.replace(/_/g, " ") : "Admin"})` : "Admin";
 
-    const newExpense: ExpenseRecord = {
-      id: Date.now(),
+    const payload: Omit<ExpenseRecord, "id"> = {
       date: spentDate,
       cat,
       sub: sub.trim() || undefined,
@@ -234,24 +235,25 @@ export function WholesaleExpensesView() {
       },
     };
 
-    const updated = [newExpense, ...expenses];
-    setExpenses(updated);
-    saveStoredExpenses(updated);
-    void addExpenseToApi({
-      date: newExpense.date,
-      cat: newExpense.cat,
-      sub: newExpense.sub,
-      amt: newExpense.amt,
-      paymentType: newExpense.paymentType,
-      paidTo: newExpense.paidTo,
-      veh: newExpense.veh,
-      billNo: newExpense.billNo,
-      remarks: newExpense.remarks,
-      ap: newExpense.ap,
-    }).then((saved) => {
-      setExpenses((prev) => prev.map((item) => (item.id === newExpense.id ? saved : item)));
-    });
+    let saved: ExpenseRecord;
+    try {
+      saved = await addExpenseToApi(payload, false);
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail;
+      if (err?.response?.status === 409 && confirm(`${detail}\n\nDo you still want to log this as a separate expense?`)) {
+        try {
+          saved = await addExpenseToApi(payload, true);
+        } catch (retryErr: any) {
+          toast.error(retryErr?.response?.data?.detail || "Failed to save expense to server");
+          return;
+        }
+      } else {
+        toast.error(detail || "Failed to save expense to server");
+        return;
+      }
+    }
 
+    setExpenses((prev) => [saved, ...prev]);
     toast.success(`Expense ₹${amountVal.toLocaleString()} logged and approved!`);
 
     // Reset Form
