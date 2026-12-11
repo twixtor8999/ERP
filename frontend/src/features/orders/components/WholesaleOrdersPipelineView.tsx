@@ -47,7 +47,6 @@ export interface PipelineOrder {
   source: string;
   orderDate: string;
   invoiceDate?: string;
-  dispatchedAt?: string;
   orderTime: string;
   vehicleNo?: string;
   total: number;
@@ -436,7 +435,6 @@ export function WholesaleOrdersPipelineView() {
                   : bo.source || existing?.source || "CRM",
               orderDate: bo.order_date || existing?.orderDate || "24-11-2026",
               invoiceDate: bo.invoice_date || existing?.invoiceDate,
-              dispatchedAt: bo.dispatched && bo.dispatched !== "—" ? bo.dispatched.split(" ")[0] : existing?.dispatchedAt,
               orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
               vehicleNo:
                 (bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
@@ -2968,7 +2966,7 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
                         <td className="py-3 px-3 text-slate-700">{o.village}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                          <div>{o.dispatchedAt || o.invoiceDate || o.orderDate}</div>
+                          <div>{(o.dispatchedAt ? o.dispatchedAt.split(" ")[0] : "") || o.invoiceDate || o.orderDate}</div>
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">
@@ -3094,7 +3092,7 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-700">{o.village}</td>
                         <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                          <div>{o.dispatchedAt || o.invoiceDate || o.orderDate}</div>
+                          <div>{(o.dispatchedAt ? o.dispatchedAt.split(" ")[0] : "") || o.invoiceDate || o.orderDate}</div>
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">

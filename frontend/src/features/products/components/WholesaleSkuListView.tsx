@@ -36,8 +36,8 @@ export function WholesaleSkuListView() {
           if (p.id) backendIdByNumRef.current.set(numId, String(p.id));
           const rawDisplay = String(p.display_name || p.name || "");
           const knMatch = rawDisplay.match(/^(.*?)\s*\(([^()]*[\u0C80-\u0CFF][^()]*)\)\s*$/);
-          const cleanName = knMatch ? knMatch[1].trim() : rawDisplay;
-          const extractedKn = p.kannada_name || p.name_kn || (knMatch ? knMatch[2].trim() : undefined);
+          const cleanName = knMatch ? (knMatch[1] ?? "").trim() : rawDisplay;
+          const extractedKn = p.kannada_name || p.name_kn || (knMatch ? (knMatch[2] ?? "").trim() : undefined);
           mapped.push({
             id: numId,
             name: cleanName,
