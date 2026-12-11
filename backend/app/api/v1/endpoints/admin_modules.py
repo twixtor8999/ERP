@@ -1701,7 +1701,9 @@ def create_admin_branch(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    code = payload.branch_code.strip().upper()
+    code = re.sub(r"\s+", "-", payload.branch_code.strip().upper())[:45]
+    if not code:
+        raise HTTPException(status_code=400, detail="Branch code is required")
     existing = db.scalar(
         select(Branch).where(
             Branch.organization_id == current_user.organization_id,
@@ -1711,17 +1713,21 @@ def create_admin_branch(
     if existing:
         raise HTTPException(status_code=400, detail=f"Branch code '{code}' already exists")
 
+    clean_phone = (payload.phone or "").strip() or "0000000000"
+    email_slug = re.sub(r"[^a-z0-9]+", "-", code.lower()).strip("-") or "branch"
+    clean_email = (payload.email or "").strip() or f"{email_slug}@siddeshwar.in"
+
     branch = Branch(
         id=str(uuid.uuid4()),
         organization_id=current_user.organization_id,
         branch_code=code,
         branch_name=payload.branch_name.strip(),
         branch_type=payload.branch_type.upper(),
-        phone=payload.phone,
-        email=payload.email,
+        phone=clean_phone[:50],
+        email=clean_email[:255],
         address=payload.address.strip(),
         state=payload.state,
-        gstin=payload.gstin or "27AABCS1429B1ZB",
+        gstin=payload.gstin or "29FMEPK5524A1Z8",
         is_active=True,
     )
     db.add(branch)
@@ -1731,8 +1737,8 @@ def create_admin_branch(
         id=str(uuid.uuid4()),
         organization_id=current_user.organization_id,
         branch_id=branch.id,
-        code=f"WH-{code}",
-        name=f"{branch.branch_name} Warehouse",
+        code=f"WH-{code}"[:50],
+        name=f"{branch.branch_name} Warehouse"[:150],
         address=branch.address,
         is_active=True,
     )
