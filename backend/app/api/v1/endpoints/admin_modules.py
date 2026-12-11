@@ -7306,7 +7306,7 @@ def get_crm_callings_sheet(
         customers_out.append(
             {
                 "id": c.id,
-                "name": c.first_name or c.display_name,
+                "name": f"{c.first_name or ''} {c.last_name or ''}".strip() or c.display_name,
                 "shop_name": c.company_name or c.display_name,
                 "display_name": c.display_name,
                 "phone": c.phone,
