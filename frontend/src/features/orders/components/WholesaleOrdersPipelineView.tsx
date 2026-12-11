@@ -664,12 +664,12 @@ export function WholesaleOrdersPipelineView() {
         (o.phone && o.phone.toLowerCase().includes(q)) ||
         (o.invoiceNo && o.invoiceNo.toLowerCase().includes(q));
 
-      // If user is searching explicitly for an order number or customer, prioritize search:
+      if (!matchesStage) return false;
+
+      // If user is searching explicitly for an order number or customer within this stage, prioritize search:
       if (q && matchSearch) {
         return true;
       }
-
-      if (!matchesStage) return false;
 
       // 3. Date Range Filter (strictly reject undated/out-of-range rows when a date bound is active)
       const orderIso = extractIsoDate(getStageEffectiveDate(o, activeTab) || o.orderTime);
