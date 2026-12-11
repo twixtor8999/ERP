@@ -9130,6 +9130,19 @@ def _extract_delivery_note_tag(notes: str | None, tag: str) -> str | None:
     return None
 
 
+def _remove_delivery_note_tag(notes: str | None, tag: str) -> str | None:
+    """Remove `[TAG:value]` token from Order.delivery_notes if present."""
+    if not notes:
+        return notes
+    marker = f"[{tag}:"
+    if marker not in notes:
+        return notes
+    prefix, rest = notes.split(marker, 1)
+    suffix = rest.split("]", 1)[1] if "]" in rest else ""
+    cleaned = f"{prefix.strip()} {suffix.strip()}".strip()
+    return cleaned or None
+
+
 def _upsert_delivery_note_tag(notes: str | None, tag: str, value: str) -> str:
     """Insert or replace a `[TAG:value]` token in Order.delivery_notes without dropping other notes."""
     existing = notes or ""
@@ -9398,6 +9411,29 @@ def update_crm_order_stage(
             for inv in db.scalars(select(Invoice).where(Invoice.order_id == order.id)).all():
                 inv.invoice_date = today_ist_date
         elif stage == "dispatch":
+            prev_status = (order.status or "").strip().upper()
+            is_rollback_to_dispatch = prev_status in ("OUT_FOR_DELIVERY", "DELIVERED", "COMPLETED")
+
+            if prev_status in ("DELIVERED", "COMPLETED"):
+                has_return = db.scalar(
+                    select(SalesReturn.id).where(
+                        SalesReturn.organization_id == org_id,
+                        SalesReturn.order_id == order.id,
+                    )
+                )
+                if has_return:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Cannot move back to Dispatch: items from this delivery were already returned/restocked.",
+                    )
+                order.delivered_at = None
+                order.delivery_started_at = None
+                order.payment_status = "UNPAID"
+                order.payment_method = None
+                order.payment_transaction_id = None
+                order.delivery_notes = _remove_delivery_note_tag(order.delivery_notes, "PAY")
+                order.delivery_notes = _remove_delivery_note_tag(order.delivery_notes, "SLIP")
+
             # Mandatory vehicle assignment check
             v_no = (payload.vehicle_no or "").strip()
             if not v_no:
@@ -9410,9 +9446,9 @@ def update_crm_order_stage(
                     detail="Cannot dispatch order without selecting a delivery vehicle."
                 )
 
-            # Check if this vehicle has an unclosed trip from a previous day (Trip in Progress rule)
+            # Check if this vehicle has an unclosed trip from a previous day (skip when rolling back to Dispatch)
             today_ist_date = (now_utc + timedelta(hours=5, minutes=30)).date()
-            veh_obj = db.scalar(
+            veh_obj = None if is_rollback_to_dispatch else db.scalar(
                 select(Vehicle).where(
                     Vehicle.organization_id == org_id,
                     Vehicle.vehicle_number == v_no,
@@ -9437,7 +9473,7 @@ def update_crm_order_stage(
                     )
 
             order.status = "DISPATCHED"
-            order.dispatched_at = now_utc
+            order.dispatched_at = order.dispatched_at or now_utc
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
         elif stage == "delivery":
             order.status = "OUT_FOR_DELIVERY"

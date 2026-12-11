@@ -952,6 +952,12 @@ export function WholesaleOrdersPipelineView() {
             stage: "dispatch" as const,
             status: "dispatched",
             deliveredAt: undefined,
+            paymentMode: undefined,
+            cashPaid: undefined,
+            qrPaid: undefined,
+            returnAmount: undefined,
+            totalReturnAmount: undefined,
+            balance: o.total,
             history: [...(o.history || []), historyEntry],
           };
         }
@@ -2336,6 +2342,15 @@ export function WholesaleOrdersPipelineView() {
                 </button>
               )}
             </>
+          )}
+
+          {viewingOrder.stage === 'completed' && canDeliveryBackToDispatch && (
+            <button
+              onClick={() => handleBackToDispatch(viewingOrder.id)}
+              className="px-3.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-md text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+            >
+              Back to Dispatch
+            </button>
           )}
         </div>
 
