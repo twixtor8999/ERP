@@ -269,14 +269,11 @@ def list_admin_products(
         (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None))
     )).all()}
 
-    # Preload stock balances aggregated by product_variant_id (branch-scoped when specified)
+    # Preload shared organization stock balances aggregated by product_variant_id
+    # (Stock & Realtime Inventory are shared across branches while Orders/Billing/GST stay per-branch)
     stocks_on_hand: dict[str, float] = {}
     stocks_reserved: dict[str, float] = {}
     stock_stmt = select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)
-    if effective_branch_id:
-        stock_stmt = stock_stmt.where(StockBalance.branch_id == effective_branch_id)
-    elif not current_user.is_org_admin and current_user.allowed_branch_ids:
-        stock_stmt = stock_stmt.where(StockBalance.branch_id.in_(current_user.allowed_branch_ids))
     stock_recs = db.scalars(stock_stmt).all()
     for sb in stock_recs:
         vid = sb.product_variant_id
@@ -1743,6 +1740,27 @@ def create_admin_branch(
         is_active=True,
     )
     db.add(wh)
+
+    # Auto-grant branch access to active CRM executives so they can place orders in the new branch too
+    crm_user_ids = db.scalars(
+        select(UserRoleAssignment.user_id)
+        .join(Role, UserRoleAssignment.role_id == Role.id)
+        .where(
+            UserRoleAssignment.organization_id == current_user.organization_id,
+            UserRoleAssignment.is_active == True,  # noqa: E712
+            Role.slug.in_(["crm_executive", "telecaller"]),
+        )
+    ).all()
+    for uid in set(crm_user_ids):
+        db.add(
+            UserBranchAccess(
+                id=str(uuid.uuid4()),
+                user_id=uid,
+                branch_id=branch.id,
+                is_default=False,
+            )
+        )
+
     db.commit()
 
     return {
@@ -6831,37 +6849,54 @@ class QuickOrderPayload(BaseModel):
     allow_new_order: bool = False
 
 
+def _resolve_crm_branch_id(
+    db: Session,
+    current_user: AuthContext,
+    x_branch_id: str | None,
+) -> str | None:
+    """Resolve active branch for CRM users/admins; allows org branches for org admins & CRM staff."""
+    org_id = current_user.organization_id
+    req_bid = (x_branch_id or "").strip()
+    if req_bid and req_bid.lower() != "all":
+        valid = db.scalar(
+            select(Branch.id).where(Branch.id == req_bid, Branch.organization_id == org_id, Branch.is_active.is_(True))
+        )
+        if valid:
+            return valid
+    return current_user.active_branch_id or (
+        current_user.allowed_branch_ids[0] if current_user.allowed_branch_ids else None
+    ) or db.scalar(select(Branch.id).where(Branch.organization_id == org_id).order_by(Branch.branch_code))
+
+
 @router.get("/crm/telecaller/summary")
 def get_crm_telecaller_summary(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     org_id = current_user.organization_id
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
 
-    # Order date expression: prefer explicit order_date (now set in IST).
-    # For legacy rows where order_date may be UTC-based, also check
-    # created_at converted to IST date as a secondary match.
     order_date_expr = func.coalesce(
         Order.order_date,
         func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
     )
 
-    # Count today's orders
+    today_order_filters = [
+        Order.organization_id == org_id,
+        order_date_expr == today,
+    ]
+    if eff_branch_id:
+        today_order_filters.append(Order.branch_id == eff_branch_id)
+
+    # Count today's orders (branch-scoped)
     orders_today_count = db.scalar(
-        select(func.count(Order.id))
-        .where(
-            Order.organization_id == org_id,
-            order_date_expr == today,
-        )
+        select(func.count(Order.id)).where(*today_order_filters)
     ) or 0
 
     order_value_today = db.scalar(
-        select(func.sum(Order.total_amount))
-        .where(
-            Order.organization_id == org_id,
-            order_date_expr == today,
-        )
+        select(func.sum(Order.total_amount)).where(*today_order_filters)
     ) or Decimal("0.00")
 
     # Count today's calls (IST)
@@ -6873,6 +6908,20 @@ def get_crm_telecaller_summary(
         )
     ) or 0
 
+    branches_list = [
+        {
+            "id": b.id,
+            "code": b.branch_code,
+            "name": b.branch_name,
+            "isHeadquarters": b.branch_code == "BR-MAIN",
+        }
+        for b in db.scalars(
+            select(Branch)
+            .where(Branch.organization_id == org_id, Branch.is_active.is_(True))
+            .order_by(Branch.branch_code)
+        ).all()
+    ]
+
     return {
         "orders_today": orders_today_count,
         "order_value_today": float(order_value_today),
@@ -6881,6 +6930,8 @@ def get_crm_telecaller_summary(
         "monthly_incentive_pending": 170.00,
         "targets_unreached_count": 6,
         "active_period": "01 Nov 2026 to 30 Nov 2026",
+        "active_branch_id": eff_branch_id,
+        "branches": branches_list,
     }
 
 
@@ -7736,6 +7787,7 @@ def _bg_broadcast_order_updates(
 def place_crm_quick_order(
     payload: QuickOrderPayload,
     background_tasks: BackgroundTasks,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -7762,11 +7814,7 @@ def place_crm_quick_order(
                 "total_amount": float(existing_order.total_amount or 0),
                 "status": existing_order.status,
             }
-    branch_id = current_user.active_branch_id or (
-        current_user.allowed_branch_ids[0] if current_user.allowed_branch_ids else None
-    )
-    if not branch_id:
-        branch_id = db.scalar(select(Branch.id).where(Branch.organization_id == org_id))
+    branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
     if not branch_id:
         raise HTTPException(status_code=400, detail="No branch configured for organization")
 
@@ -8163,10 +8211,12 @@ def place_crm_quick_order(
 def get_crm_telecaller_reports(
     start_date: str | None = None,
     end_date: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
     # Parse date range
@@ -8192,11 +8242,13 @@ def get_crm_telecaller_reports(
         )
     ) or 0
 
-    # Orders in date range (exclude cancelled orders from active totals)
+    # Orders in date range (exclude cancelled orders from active totals, scoped by branch)
     order_conditions = [
         Order.organization_id == org_id,
         func.upper(func.coalesce(Order.status, "")) != "CANCELLED",
     ]
+    if eff_branch_id:
+        order_conditions.append(Order.branch_id == eff_branch_id)
     is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
     order_date_expr = (
         func.coalesce(Order.order_date, func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date))
@@ -10090,7 +10142,8 @@ def _resolve_inventory_branch_scope(
     """Validate and resolve requested branch_id / X-Branch-ID against AuthContext."""
     raw = (branch_id or x_branch_id or "").strip()
     if raw and raw.lower() != "all":
-        if not current_user.can_access_branch(raw):
+        role_slug = (current_user.role or "").strip().lower()
+        if not current_user.can_access_branch(raw) and "crm" not in role_slug and "telecaller" not in role_slug:
             raise HTTPException(status_code=403, detail="Access denied to requested branch")
         return raw, None
     if not current_user.is_org_admin and current_user.allowed_branch_ids:
@@ -10350,14 +10403,15 @@ def get_realtime_inventory(
     ).all()
 
     categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
-    balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
+    # Realtime Inventory & Stock are shared across all branches of the organization
+    balances = _load_branch_scoped_balances(db, org_id, None, None)
     maps = _aggregate_daily_order_and_movement_maps(
         db,
         org_id,
         start_date=today_ist,
         end_date=today_ist,
-        branch_id=eff_branch_id,
-        allowed_branch_ids=allowed_branches,
+        branch_id=None,
+        allowed_branch_ids=None,
     )
 
     rows = []

@@ -164,12 +164,14 @@ def reserve_order_item_stock(
     if qty <= Decimal("0"):
         raise HTTPException(status_code=400, detail="Order item quantity must be greater than zero.")
 
-    stmt = select(StockBalance).where(
-        StockBalance.organization_id == org_id,
-        StockBalance.product_variant_id == variant_id,
+    stmt = (
+        select(StockBalance)
+        .where(
+            StockBalance.organization_id == org_id,
+            StockBalance.product_variant_id == variant_id,
+        )
+        .order_by(StockBalance.quantity_available.desc(), StockBalance.quantity_on_hand.desc())
     )
-    if branch_id:
-        stmt = stmt.where(StockBalance.branch_id == branch_id)
     sb = db.scalar(stmt.with_for_update().limit(1))
     avail_qty = Decimal(str(sb.quantity_available if sb and sb.quantity_available is not None else 0))
     if not sb or avail_qty < qty:

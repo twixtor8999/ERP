@@ -60,6 +60,7 @@ import {
   getStoredEmployees,
 } from "@/features/employees/data/mockEmployees";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -600,6 +601,7 @@ export function CrmTelecallerPortalPage() {
   const viewParam = searchParams.get("view");
 
   const { user, logout } = useAuthStore();
+  const { activeBranch, availableBranches, setActiveBranch } = useBranchStore();
 
   const [activeView, setActiveView] = useState<CrmSubView>(
     viewParam === "callings"
@@ -1163,9 +1165,19 @@ export function CrmTelecallerPortalPage() {
     const shouldFetchCallings = refreshCallings || !callingsFetchedRef.current;
 
     apiClient
-      .get<TelecallerSummary>("/api/v1/admin/crm/telecaller/summary")
+      .get<TelecallerSummary & { branches?: Array<{ id: string; code: string; name: string; isHeadquarters?: boolean }> }>("/api/v1/admin/crm/telecaller/summary")
       .then((res) => {
-        if (res.data) setSummary(res.data);
+        if (res.data) {
+          setSummary(res.data);
+          if (Array.isArray(res.data.branches) && res.data.branches.length > 0) {
+            const bList = res.data.branches;
+            const cur = useBranchStore.getState().activeBranch;
+            useBranchStore.setState({
+              availableBranches: bList,
+              activeBranch: cur && bList.some((b) => b.id === cur.id) ? cur : bList[0] || null,
+            });
+          }
+        }
       })
       .catch(() => { });
 
@@ -2759,6 +2771,30 @@ export function CrmTelecallerPortalPage() {
               </div>
 
               <div className="flex items-center gap-2">
+                {availableBranches.length > 1 && (
+                  <select
+                    aria-label="Select Branch"
+                    value={activeBranch?.id || ""}
+                    onChange={(e) => {
+                      const nextB = availableBranches.find((b) => b.id === e.target.value);
+                      if (nextB) {
+                        setActiveBranch(nextB);
+                        clearApiRamCache();
+                        void loadDashboardData(false);
+                        void loadReportsAndOrders(reportStartDate, reportEndDate);
+                        void loadOrderStatus(orderStatusStartDate, orderStatusEndDate);
+                        toast.success(`Switched to ${nextB.name}`);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-900/90 border border-blue-400/50 text-white text-xs font-bold focus:outline-none cursor-pointer max-w-[165px] truncate"
+                  >
+                    {availableBranches.map((b) => (
+                      <option key={b.id} value={b.id} className="bg-slate-900 text-white">
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {activeView === "targets" && (
                   <button
                     type="button"
