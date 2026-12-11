@@ -9073,6 +9073,7 @@ def _restock_order_items_on_return_or_cancel(
 def update_crm_order_stage(
     order_id: str,
     payload: UpdateCrmOrderStagePayload,
+    background_tasks: BackgroundTasks,
     idempotency_key_header: str | None = Header(default=None, alias="Idempotency-Key"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -9301,26 +9302,27 @@ def update_crm_order_stage(
             )
         
         db.commit()
+        invalidate_crm_orders_cache(org_id)
         order_variant_ids = [
             oi.product_variant_id
             for oi in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
             if oi.product_variant_id
         ]
-        broadcast_inventory_updates_sync(
-            db=db,
+        background_tasks.add_task(
+            _bg_broadcast_order_updates,
             org_id=org_id,
-            branch_id=order.branch_id,
-            event_type="INVENTORY_UPDATED",
+            branch_id=order.branch_id or "",
             variant_ids=order_variant_ids,
-            summary=f"Order {order.order_number} moved to {stage}",
+            inv_summary=f"Order {order.order_number} moved to {stage}",
+            order_id=order.id,
+            order_number=order.order_number,
+            order_status=order.status,
+            order_total=float(order.total_amount or 0),
+            customer_id=order.customer_id or "",
+            order_event_type="ORDER_CANCELLED" if stage == "cancelled" else "ORDER_STAGE_CHANGED",
+            order_summary=f"Order {order.order_number} moved to {stage}",
             actor_id=current_user.user_id,
-            extra_data={"order_id": order.id, "order_number": order.order_number, "stage": stage},
-        )
-        _broadcast_order_event_sync(
-            order=order,
-            event_type="ORDER_CANCELLED" if stage == "cancelled" else "ORDER_STAGE_CHANGED",
-            summary=f"Order {order.order_number} moved to {stage}",
-            actor_id=current_user.user_id,
+            extra_inv_data={"order_id": order.id, "order_number": order.order_number, "stage": stage},
         )
         return {"status": "success", "order_id": order.id, "stage": stage, "db_status": order.status, "restocked_qty": restocked_qty}
 

@@ -456,10 +456,11 @@ export function generateTaxInvoiceDocument(
     .inv .wm { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; z-index: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .inv .wm img { max-height: 80%; object-fit: contain; }
 
+    @page { size: 80mm auto; margin: 2mm; }
     @media print {
       .nxtb461 { display: none !important; }
-      html, body { background: #ffffff !important; }
-      #pr { margin: 0 !important; box-shadow: none !important; padding: 0 !important; width: auto; }
+      html, body { background: #ffffff !important; height: auto !important; min-height: 0 !important; }
+      #pr { margin: 0 !important; box-shadow: none !important; padding: 0 !important; width: auto; height: auto !important; }
       .inv { width: auto; max-width: 76mm; padding: 0; }
       .inv th { background: #cfe2f3 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
@@ -514,14 +515,7 @@ ${autoPrint ? `    var printed = false;
       try { window.focus(); } catch(e) {}
       try { window.print(); } catch(e) {}
     }
-    if (document.readyState === 'complete') {
-      setTimeout(triggerAutoPrint, 40);
-    } else {
-      window.addEventListener('load', function() {
-        setTimeout(triggerAutoPrint, 40);
-      });
-      setTimeout(triggerAutoPrint, 250);
-    }` : `    setTimeout(function() {
+    setTimeout(triggerAutoPrint, 60);` : `    setTimeout(function() {
       try { window.focus(); } catch(e) {}
     }, 50);`}
   </script>
@@ -591,8 +585,8 @@ export function openTaxInvoiceWindow(
     } else if (effectiveFormat === "a5") {
       // Generate A5 style by modifying page style in the standard invoice document
       doc = generateTaxInvoiceDocument(order, isDuplicate, effectiveConfig, autoPrint).replace(
-        "@page { size: A4 portrait;",
-        "@page { size: A5 landscape;"
+        "@page { size: 80mm auto; margin: 2mm; }",
+        "@page { size: A5 landscape; margin: 8mm; }"
       );
     } else {
       doc = generateTaxInvoiceDocument(order, isDuplicate, effectiveConfig, autoPrint);
