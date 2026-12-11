@@ -34,9 +34,14 @@ export function WholesaleSkuListView() {
           const gst = rawGst > 100 ? rawGst / 100 : rawGst;
           const numId = Number(String(p.id).replace(/\D/g, "").slice(0, 12)) || idx + 1;
           if (p.id) backendIdByNumRef.current.set(numId, String(p.id));
+          const rawDisplay = String(p.display_name || p.name || "");
+          const knMatch = rawDisplay.match(/^(.*?)\s*\(([^()]*[\u0C80-\u0CFF][^()]*)\)\s*$/);
+          const cleanName = knMatch ? knMatch[1].trim() : rawDisplay;
+          const extractedKn = p.kannada_name || p.name_kn || (knMatch ? knMatch[2].trim() : undefined);
           mapped.push({
             id: numId,
-            name: p.display_name || p.name,
+            name: cleanName,
+            kannadaName: extractedKn || undefined,
             code: v?.sku || p.code || `SKU-${idx + 1}`,
             category: p.category || "General",
             hsn: p.hsn_code || "",
@@ -74,6 +79,7 @@ export function WholesaleSkuListView() {
   // Edit Modal State
   const [editingSku, setEditingSku] = useState<SkuProduct | null>(null);
   const [editName, setEditName] = useState("");
+  const [editKannadaName, setEditKannadaName] = useState("");
   const [editHsn, setEditHsn] = useState("");
   const [editGst, setEditGst] = useState("5");
   const [editPrice, setEditPrice] = useState("");
@@ -136,8 +142,9 @@ export function WholesaleSkuListView() {
   const handleOpenEdit = (sku: SkuProduct) => {
     setEditingSku(sku);
     setEditName(sku.name);
+    setEditKannadaName(sku.kannadaName || "");
     setEditHsn(sku.hsn || "");
-    setEditGst(String(sku.gst || 5));
+    setEditGst(String(sku.gst ?? 5));
     setEditPrice(String(sku.price));
     setEditCost(String(sku.cost));
     setEditMin(String(sku.min || 0));
@@ -150,12 +157,15 @@ export function WholesaleSkuListView() {
     const p = parseFloat(editPrice) || 0;
     const c = parseFloat(editCost) || 0;
     const m = parseInt(editMin) || 0;
-    const g = parseInt(editGst) || 0;
+    const g = Number.isFinite(parseInt(editGst, 10)) ? parseInt(editGst, 10) : 0;
+    const trimmedName = editName.trim();
+    const trimmedKn = editKannadaName.trim();
 
     const apiId = backendIdByNumRef.current.get(editingSku.id) || String(editingSku.id);
     try {
       await apiClient.put(`/api/v1/admin/products/${apiId}`, {
-        name: editName,
+        name: trimmedName,
+        kannada_name: trimmedKn,
         hsn_code: editHsn,
         tax_rate: g,
         selling_price: p,
@@ -164,12 +174,21 @@ export function WholesaleSkuListView() {
       });
       const updated = skus.map((s) =>
         s.id === editingSku.id
-          ? { ...s, name: editName, hsn: editHsn, gst: g, price: p, cost: c, min: m }
+          ? {
+              ...s,
+              name: trimmedName,
+              kannadaName: trimmedKn || undefined,
+              hsn: editHsn,
+              gst: g,
+              price: p,
+              cost: c,
+              min: m,
+            }
           : s
       );
       setSkus(updated);
       saveStoredSkuProducts(updated);
-      toast.success(`SKU ${editName} updated successfully`);
+      toast.success(`SKU ${trimmedName} updated successfully`);
       setEditingSku(null);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to update SKU on server");
@@ -255,17 +274,31 @@ export function WholesaleSkuListView() {
           </div>
 
           <form onSubmit={handleSaveEdit} className="p-6 space-y-5">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                SKU Name <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  SKU Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                  Kannada Name (ಕನ್ನಡ ಹೆಸರು)
+                </label>
+                <input
+                  type="text"
+                  value={editKannadaName}
+                  onChange={(e) => setEditKannadaName(e.target.value)}
+                  placeholder="Optional Kannada name"
+                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

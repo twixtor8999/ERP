@@ -184,10 +184,13 @@ class CreateProductPayload(BaseModel):
 class UpdateProductPayload(BaseModel):
     name: str | None = None
     display_name: str | None = None
+    kannada_name: str | None = None
     image_url: str | None = None
     category_id: str | None = None
     uom_id: str | None = None
     tax_config_id: str | None = None
+    hsn_code: str | None = None
+    tax_rate: Decimal | None = None
     description: str | None = None
     is_saleable: bool | None = None
     is_purchasable: bool | None = None
@@ -454,6 +457,55 @@ def sanitize_csv_cell(val: Any) -> str:
     return s
 
 
+def _resolve_tax_config_id(
+    db: Session,
+    org_id: str,
+    tax_config_id: str | None,
+    tax_rate: Decimal | None,
+    hsn_code: str | None,
+) -> str | None:
+    if tax_config_id or tax_rate is None:
+        return tax_config_id
+    rate_dec = Decimal(str(tax_rate))
+    if rate_dec > 1:
+        rate_dec = rate_dec / Decimal("100")
+    hsn_val = (hsn_code or "").strip()
+    tcfg = None
+    if hsn_val:
+        tcfg = db.scalar(
+            select(ProductTaxConfiguration).where(
+                ProductTaxConfiguration.organization_id == org_id,
+                ProductTaxConfiguration.hsn_sac_code == hsn_val,
+                ProductTaxConfiguration.tax_rate == rate_dec,
+            )
+        )
+    else:
+        tcfg = db.scalar(
+            select(ProductTaxConfiguration).where(
+                (ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None)),
+                ProductTaxConfiguration.tax_rate == rate_dec,
+            )
+        )
+    if tcfg:
+        return tcfg.id
+    pct = int(rate_dec * 100)
+    fallback_hsn = hsn_val or f"GST-{pct}"
+    half_rate = (rate_dec / Decimal("2")).quantize(Decimal("0.0001"))
+    tcfg = ProductTaxConfiguration(
+        id=str(uuid.uuid4()),
+        organization_id=org_id,
+        tax_rate=rate_dec,
+        cgst_rate=half_rate,
+        sgst_rate=half_rate,
+        igst_rate=rate_dec,
+        hsn_sac_code=fallback_hsn,
+        description=f"Standard GST {pct}%",
+    )
+    db.add(tcfg)
+    db.flush()
+    return tcfg.id
+
+
 @router.post("/products", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_product(
     payload: CreateProductPayload,
@@ -549,46 +601,13 @@ def create_admin_product(
             category_id = cat.id
 
     # Resolve tax_config_id if tax_rate passed but tax_config_id omitted
-    tax_config_id = payload.tax_config_id
-    if not tax_config_id and payload.tax_rate is not None:
-        rate_dec = Decimal(str(payload.tax_rate))
-        if rate_dec > 1:
-            rate_dec = rate_dec / Decimal("100")
-        hsn_val = (payload.hsn_code or "").strip()
-        tcfg = None
-        if hsn_val:
-            tcfg = db.scalar(
-                select(ProductTaxConfiguration).where(
-                    ProductTaxConfiguration.organization_id == current_user.organization_id,
-                    ProductTaxConfiguration.hsn_sac_code == hsn_val,
-                )
-            )
-        if not tcfg:
-            tcfg = db.scalar(
-                select(ProductTaxConfiguration).where(
-                    (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None)),
-                    ProductTaxConfiguration.tax_rate == rate_dec,
-                )
-            )
-        if tcfg:
-            tax_config_id = tcfg.id
-        else:
-            pct = int(rate_dec * 100)
-            fallback_hsn = hsn_val or f"GST-{pct}"
-            half_rate = (rate_dec / Decimal("2")).quantize(Decimal("0.0001"))
-            tcfg = ProductTaxConfiguration(
-                id=str(uuid.uuid4()),
-                organization_id=current_user.organization_id,
-                tax_rate=rate_dec,
-                cgst_rate=half_rate,
-                sgst_rate=half_rate,
-                igst_rate=rate_dec,
-                hsn_sac_code=fallback_hsn,
-                description=f"Standard GST {pct}%",
-            )
-            db.add(tcfg)
-            db.flush()
-            tax_config_id = tcfg.id
+    tax_config_id = _resolve_tax_config_id(
+        db,
+        current_user.organization_id,
+        payload.tax_config_id,
+        payload.tax_rate,
+        payload.hsn_code,
+    )
 
     # Resolve default UOM if not passed
     uom_id = payload.uom_id
@@ -728,12 +747,32 @@ def update_admin_product(
         product.name = payload.name.strip()
     if payload.display_name is not None:
         product.display_name = payload.display_name.strip()
+    elif payload.kannada_name is not None or payload.name is not None:
+        base_name = (payload.name if payload.name is not None else product.name).strip()
+        if payload.kannada_name is not None:
+            kn = payload.kannada_name.strip()
+            product.display_name = f"{base_name} ({kn})" if kn else base_name
+        else:
+            product.display_name = base_name
     if payload.category_id is not None:
         product.category_id = payload.category_id
     if payload.uom_id is not None:
         product.uom_id = payload.uom_id
     if payload.tax_config_id is not None:
         product.tax_config_id = payload.tax_config_id
+    elif payload.tax_rate is not None or payload.hsn_code is not None:
+        eff_rate = payload.tax_rate
+        if eff_rate is None and product.tax_config_id:
+            cur_tcfg = db.get(ProductTaxConfiguration, product.tax_config_id)
+            eff_rate = cur_tcfg.tax_rate if cur_tcfg else Decimal("0")
+        if eff_rate is not None:
+            product.tax_config_id = _resolve_tax_config_id(
+                db,
+                current_user.organization_id,
+                None,
+                eff_rate,
+                payload.hsn_code,
+            )
     if payload.description is not None:
         product.description = payload.description
     if payload.is_saleable is not None:
