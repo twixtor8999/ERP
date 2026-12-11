@@ -46,6 +46,8 @@ export interface PipelineOrder {
   createdBy: string;
   source: string;
   orderDate: string;
+  invoiceDate?: string;
+  dispatchedAt?: string;
   orderTime: string;
   vehicleNo?: string;
   total: number;
@@ -156,6 +158,15 @@ function extractNumericOrderNo(orderNo?: string): number {
 }
 
 /** Sort orders strictly newest business date & time first, tie-breaking by order number descending. */
+function getStageEffectiveDate(o: Pick<PipelineOrder, "orderDate" | "invoiceDate" | "dispatchedAt" | "deliveredAt">, tab: string): string {
+  if (tab === "packing" || tab === "placed") return o.orderDate;
+  if (tab === "invoice") return o.invoiceDate || o.orderDate;
+  if (tab === "dispatch" || tab === "delivery" || tab === "completed") {
+    return o.deliveredAt || o.dispatchedAt || o.invoiceDate || o.orderDate;
+  }
+  return o.invoiceDate || o.orderDate;
+}
+
 export function compareOrdersNewestFirst(a: Pick<PipelineOrder, "orderDate" | "orderTime" | "orderNo">, b: Pick<PipelineOrder, "orderDate" | "orderTime" | "orderNo">): number {
   const aIso = extractIsoDate(a.orderDate || a.orderTime);
   const bIso = extractIsoDate(b.orderDate || b.orderTime);
@@ -424,6 +435,8 @@ export function WholesaleOrdersPipelineView() {
                   ? "Store"
                   : bo.source || existing?.source || "CRM",
               orderDate: bo.order_date || existing?.orderDate || "24-11-2026",
+              invoiceDate: bo.invoice_date || existing?.invoiceDate,
+              dispatchedAt: bo.dispatched && bo.dispatched !== "—" ? bo.dispatched.split(" ")[0] : existing?.dispatchedAt,
               orderTime: bo.order_placed ? bo.order_placed.split(" ")[1] || "10:00 am" : existing?.orderTime || "10:00 am",
               vehicleNo:
                 (bo.vehicle_no && !/^\d{10,}$/.test(String(bo.vehicle_no))
@@ -541,7 +554,7 @@ export function WholesaleOrdersPipelineView() {
             ? o.stage === "packing" || o.stage === "placed"
             : o.stage === targetStage;
       if (!matchesStage) return;
-      const orderIso = extractIsoDate(o.orderDate || o.orderTime);
+      const orderIso = extractIsoDate(getStageEffectiveDate(o, activeTab) || o.orderTime);
       if (!isDateInRange(orderIso, appliedFromDate, appliedToDate)) return;
       if (isAllRoutes || (o.route || "").toLowerCase() === routeFilter.toLowerCase()) {
         if (o.village) vSet.add(o.village.trim());
@@ -659,7 +672,7 @@ export function WholesaleOrdersPipelineView() {
       if (!matchesStage) return false;
 
       // 3. Date Range Filter (strictly reject undated/out-of-range rows when a date bound is active)
-      const orderIso = extractIsoDate(o.orderDate || o.orderTime);
+      const orderIso = extractIsoDate(getStageEffectiveDate(o, activeTab) || o.orderTime);
       const matchDate = isDateInRange(orderIso, appliedFromDate, appliedToDate);
 
       // 4. Route & Village & Vehicle filters
@@ -744,6 +757,7 @@ export function WholesaleOrdersPipelineView() {
             ...o,
             stage: "invoice" as const,
             invoiceNo: invNum,
+            invoiceDate: new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
             vehicleNo: o.vehicleNo || "",
             status: "invoiced",
             packedConfirmedAt: timestampStr,
@@ -801,7 +815,7 @@ export function WholesaleOrdersPipelineView() {
     const taxOrder: TaxInvoiceOrder = {
       orderNo: order.orderNo,
       invoiceNo: order.invoiceNo || "INV-469",
-      orderDate: order.orderDate,
+      orderDate: order.invoiceDate || order.orderDate,
       orderTime: order.orderTime || "10:00 AM",
       customerName: order.customerName,
       customerNameKn: order.customerName === "B M" ? "ಬಿ ಎಮ್" : undefined,
@@ -2837,7 +2851,7 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
                         <td className="py-3 px-3 text-slate-500 font-mono text-[11px]">{o.source}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                          <div>{o.orderDate}</div>
+                          <div>{o.invoiceDate || o.orderDate}</div>
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">
@@ -2939,7 +2953,7 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
                         <td className="py-3 px-3 text-slate-700">{o.village}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                          <div>{o.orderDate}</div>
+                          <div>{o.dispatchedAt || o.invoiceDate || o.orderDate}</div>
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">
@@ -3065,7 +3079,7 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-700">{o.village}</td>
                         <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                          <div>{o.orderDate}</div>
+                          <div>{o.dispatchedAt || o.invoiceDate || o.orderDate}</div>
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">
@@ -3185,7 +3199,7 @@ export function WholesaleOrdersPipelineView() {
                           <td className="py-3 px-3 font-mono font-bold text-slate-900">{o.orderNo}</td>
                           <td className="py-3 px-3 font-mono text-blue-700 font-semibold">{o.invoiceNo || "—"}</td>
                           <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                            <div>{o.orderDate}</div>
+                            <div>{o.invoiceDate || o.orderDate}</div>
                             {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                           </td>
                           <td className="py-3 px-4 font-bold text-slate-900">{o.customerName}</td>

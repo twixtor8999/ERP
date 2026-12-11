@@ -8733,13 +8733,37 @@ def get_crm_orders_status(
     if start_date:
         try:
             s_d = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
-            conditions.append(filter_date_expr >= s_d)
+            if stage_clean == "settled":
+                conditions.append(filter_date_expr >= s_d)
+            else:
+                disp_date_expr = (
+                    func.cast(func.timezone("Asia/Kolkata", Order.dispatched_at), Date)
+                    if is_pg
+                    else func.date(Order.dispatched_at)
+                )
+                inv_start_exists = select(Invoice.id).where(
+                    Invoice.order_id == Order.id,
+                    Invoice.invoice_date >= s_d,
+                ).exists()
+                conditions.append(or_(filter_date_expr >= s_d, disp_date_expr >= s_d, inv_start_exists))
         except ValueError:
             pass
     if end_date:
         try:
             e_d = datetime.strptime(end_date.strip(), "%Y-%m-%d").date()
-            conditions.append(filter_date_expr <= e_d)
+            if stage_clean == "settled":
+                conditions.append(filter_date_expr <= e_d)
+            else:
+                disp_date_expr = (
+                    func.cast(func.timezone("Asia/Kolkata", Order.dispatched_at), Date)
+                    if is_pg
+                    else func.date(Order.dispatched_at)
+                )
+                inv_end_exists = select(Invoice.id).where(
+                    Invoice.order_id == Order.id,
+                    Invoice.invoice_date <= e_d,
+                ).exists()
+                conditions.append(or_(filter_date_expr <= e_d, disp_date_expr <= e_d, inv_end_exists))
         except ValueError:
             pass
 
@@ -8816,11 +8840,14 @@ def get_crm_orders_status(
 
     order_ids = [o.id for o in orders]
     inv_by_order: dict[str, str] = {}
-    for oid, inv_no in db.execute(
-        select(Invoice.order_id, Invoice.invoice_number).where(Invoice.order_id.in_(order_ids))
+    inv_date_by_order: dict[str, str] = {}
+    for oid, inv_no, inv_dt in db.execute(
+        select(Invoice.order_id, Invoice.invoice_number, Invoice.invoice_date).where(Invoice.order_id.in_(order_ids))
     ).all():
         if oid and inv_no:
             inv_by_order[oid] = inv_no
+        if oid and inv_dt:
+            inv_date_by_order[oid] = inv_dt.isoformat()
 
     pt_cash_by_order: dict[str, float] = {}
     pt_qr_by_order: dict[str, float] = {}
@@ -9049,6 +9076,7 @@ def get_crm_orders_status(
             "branch_id": o.branch_id,
             "order_number": disp_order_no,
             "invoice_number": inv_by_order.get(o.id),
+            "invoice_date": inv_date_by_order.get(o.id) or o_date_iso,
             "order_date": o_date_iso,
             "created_at": o.created_at.isoformat() if o.created_at else None,
             "updated_at": o.updated_at.isoformat() if o.updated_at else None,
@@ -9366,6 +9394,9 @@ def update_crm_order_stage(
         elif stage == "invoice":
             order.status = "PACKED"
             order.packed_at = now_utc
+            today_ist_date = (now_utc + timedelta(hours=5, minutes=30)).date()
+            for inv in db.scalars(select(Invoice).where(Invoice.order_id == order.id)).all():
+                inv.invoice_date = today_ist_date
         elif stage == "dispatch":
             # Mandatory vehicle assignment check
             v_no = (payload.vehicle_no or "").strip()
