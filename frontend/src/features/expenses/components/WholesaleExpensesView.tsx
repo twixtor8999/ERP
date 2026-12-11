@@ -218,6 +218,14 @@ export function WholesaleExpensesView() {
     const currentUser = useAuthStore.getState().user;
     const approverName = currentUser?.fullName ? `${currentUser.fullName} (${currentUser.role ? currentUser.role.replace(/_/g, " ") : "Admin"})` : "Admin";
 
+    const bankParts = [
+      bankName.trim() ? `Bank: ${bankName.trim()}` : "",
+      accountNo.trim() ? `A/C: ${accountNo.trim()}` : "",
+      ifsc.trim() ? `IFSC: ${ifsc.trim().toUpperCase()}` : "",
+      phone.trim() ? `Ph: ${phone.trim()}` : "",
+    ].filter(Boolean);
+    const combinedRemarks = [remarks.trim(), ...bankParts].filter(Boolean).join(" | ");
+
     const payload: Omit<ExpenseRecord, "id"> = {
       date: spentDate,
       cat,
@@ -227,7 +235,7 @@ export function WholesaleExpensesView() {
       paidTo: paidTo.trim() || undefined,
       veh: vehicleNo && vehicleNo !== "None" ? vehicleNo : undefined,
       billNo: billNo.trim() || undefined,
-      remarks: remarks.trim() || undefined,
+      remarks: combinedRemarks || undefined,
       ap: {
         by: approverName,
         date: spentDate,
@@ -254,6 +262,10 @@ export function WholesaleExpensesView() {
     }
 
     setExpenses((prev) => [saved, ...prev]);
+    if (spentDate) {
+      setFromDate((prev) => (spentDate < prev ? spentDate : prev));
+      setToDate((prev) => (spentDate > prev ? spentDate : prev));
+    }
     toast.success(`Expense ₹${amountVal.toLocaleString()} logged and approved!`);
 
     // Reset Form
