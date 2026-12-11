@@ -181,13 +181,24 @@ def _normalize_login_candidates(identifier: str) -> list[str]:
     digits = "".join(ch for ch in cleaned if ch.isdigit())
     if len(digits) == 10:
         candidates.add(digits)
+        candidates.add(f"0{digits}")
         candidates.add(f"+91{digits}")
         candidates.add(f"+91 {digits}")
+        candidates.add(f"91{digits}")
+    elif len(digits) == 11 and digits.startswith("0"):
+        core10 = digits[1:]
+        candidates.add(core10)
+        candidates.add(f"0{core10}")
+        candidates.add(f"+91{core10}")
+        candidates.add(f"+91 {core10}")
+        candidates.add(f"91{core10}")
     elif len(digits) == 12 and digits.startswith("91"):
         core10 = digits[2:]
         candidates.add(core10)
+        candidates.add(f"0{core10}")
         candidates.add(f"+91{core10}")
         candidates.add(f"+91 {core10}")
+        candidates.add(f"91{core10}")
     return list(candidates)
 
 
@@ -206,17 +217,34 @@ def login(
     login_id = (credentials.phone or credentials.email or credentials.identifier or "").strip()
     candidates = _normalize_login_candidates(login_id)
 
-    # Attempt database authentication
+    # Attempt database authentication (prefer active user or password match if duplicates exist)
     user = None
     if candidates:
-        user = db.scalar(
-            select(User).where(
+        matched_users = db.scalars(
+            select(User)
+            .where(
                 or_(
                     User.email.in_(candidates),
                     User.phone.in_(candidates),
                 )
             )
-        )
+            .order_by(User.is_active.desc(), User.created_at.desc())
+        ).all()
+        if matched_users:
+            user = next(
+                (u for u in matched_users if u.is_active and verify_password(credentials.password, u.password_hash)),
+                None,
+            ) or next((u for u in matched_users if u.is_active), matched_users[0])
+
+        # Fallback: if an employee's phone was updated without syncing User.phone, resolve via Employee.user_id
+        if not user:
+            emp_match = db.scalar(
+                select(Employee)
+                .where(Employee.phone.in_(candidates), Employee.user_id.is_not(None))
+                .order_by(Employee.is_active.desc(), Employee.created_at.desc())
+            )
+            if emp_match and emp_match.user_id:
+                user = db.get(User, emp_match.user_id)
 
     if not user:
         # Auto-provision primary demo telecaller Pushpa Patil if requested

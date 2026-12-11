@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
+import { ArrowLeft, Check, Clock, Eye, EyeOff, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import type { AssignedUserSummary, RoleItem } from "../constants";
 import { toast } from "sonner";
@@ -16,6 +16,45 @@ export function RoleResetPasswordPage() {
   const [showPassword, setShowPassword] = useState(true);
   const [loading, setLoading] = useState(!stateUser);
   const [saving, setSaving] = useState(false);
+  const [passwordStatus, setPasswordStatus] = useState<{
+    has_password: boolean;
+    last_updated_at: string | null;
+    updated_by: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    apiClient
+      .get(`/api/v1/admin/users/${userId}/password-status`)
+      .then((res) => {
+        if (!cancelled && res.data) {
+          setPasswordStatus(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const formatIstTimestamp = (iso: string | null) => {
+    if (!iso) return "Unknown";
+    try {
+      const normalized = iso.endsWith("Z") || iso.includes("+") ? iso : `${iso}Z`;
+      return new Date(normalized).toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
+    } catch {
+      return iso;
+    }
+  };
 
   useEffect(() => {
     if (stateUser || !userId) return;
@@ -97,6 +136,29 @@ export function RoleResetPasswordPage() {
           onSubmit={handleSubmit}
           className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5"
         >
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                Current Password
+              </span>
+              <span className="font-mono text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                {passwordStatus?.has_password === false ? "Not set" : "Encrypted (cannot be viewed)"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-slate-500">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Clock className="w-3.5 h-3.5 text-slate-400" />
+                Last Updated
+              </span>
+              <span className="text-right font-semibold text-slate-700">
+                {passwordStatus
+                  ? `${formatIstTimestamp(passwordStatus.last_updated_at)}${passwordStatus.updated_by ? ` · by ${passwordStatus.updated_by}` : ""}`
+                  : "Loading..."}
+              </span>
+            </div>
+          </div>
+
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-bold text-slate-700">

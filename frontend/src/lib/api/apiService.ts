@@ -158,9 +158,7 @@ export async function createExpense(payload: {
   bill_no?: string;
   remarks?: string;
   allow_duplicate?: boolean;
-  approved_by?: string;
-  approved_at?: string;
-}): Promise<{ expense_id: string; approved_by?: string | null; approved_at?: string | null } | null> {
+}): Promise<{ expense_id: string } | null> {
   const res = await apiClient.post("/api/v1/admin/expenses", payload);
   return res.data;
 }

@@ -100,7 +100,7 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
       cancelled = true;
     };
   }, []);
-  const [formPassword, setFormPassword] = useState('123456');
+  const [formPassword, setFormPassword] = useState(isEditing ? '' : '123456');
   const [showPassword, setShowPassword] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formDocs, setFormDocs] = useState<{ ph?: boolean; adh?: boolean; pan?: boolean; pb?: boolean }>(
@@ -117,9 +117,15 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
       toast.error('Contact no must be a valid 10-digit mobile');
       return;
     }
-    if (!isEditing && formRole !== 'No login access' && formPassword.trim().length < 6) {
-      toast.error('Login password must be at least 6 characters');
-      return;
+    if (formRole !== 'No login access') {
+      if (!isEditing && formPassword.trim().length < 6) {
+        toast.error('Login password must be at least 6 characters');
+        return;
+      }
+      if (isEditing && formPassword.trim().length > 0 && formPassword.trim().length < 6) {
+        toast.error('New login password must be at least 6 characters');
+        return;
+      }
     }
     if (!formSal || Number(formSal) <= 0) {
       toast.error('Enter a valid monthly salary');
@@ -318,19 +324,19 @@ export const WholesaleEmployeeFormView: React.FC<Props> = ({
                 </select>
               </div>
 
-              {formRole !== 'No login access' && !isEditing && (
+              {formRole !== 'No login access' && (
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                    Login Password (min 6 chars) *
+                    {isEditing ? 'Reset Login Password (optional)' : 'Login Password (min 6 chars) *'}
                   </label>
                   <div className="relative">
                     <input
                       type={showPassword ? 'text' : 'password'}
-                      minLength={6}
-                      required
+                      minLength={isEditing ? undefined : 6}
+                      required={!isEditing}
                       value={formPassword}
                       onChange={(e) => setFormPassword(e.target.value)}
-                      placeholder="Set login password (default: 123456)"
+                      placeholder={isEditing ? 'Leave blank to keep existing password' : 'Set login password (default: 123456)'}
                       className="w-full pl-3 pr-10 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                     />
                     <button
