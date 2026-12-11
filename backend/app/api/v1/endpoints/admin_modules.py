@@ -1753,6 +1753,69 @@ def create_admin_branch(
     }
 
 
+class UpdateBranchPayload(BaseModel):
+    branch_name: str | None = None
+    branch_type: str | None = None
+    phone: str | None = None
+    address: str | None = None
+    state: str | None = None
+    gstin: str | None = None
+    is_active: bool | None = None
+
+
+@router.put("/branches/{branch_id}", dependencies=[Depends(require_admin_user)])
+def update_admin_branch(
+    branch_id: str,
+    payload: UpdateBranchPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    branch = db.scalar(
+        select(Branch).where(
+            Branch.id == branch_id,
+            Branch.organization_id == current_user.organization_id,
+        )
+    )
+    if not branch:
+        raise HTTPException(status_code=404, detail="Branch not found")
+
+    if payload.branch_name is not None:
+        clean_name = payload.branch_name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Branch name cannot be empty")
+        branch.branch_name = clean_name[:255]
+        wh = db.scalar(
+            select(Warehouse).where(
+                Warehouse.organization_id == current_user.organization_id,
+                Warehouse.branch_id == branch.id,
+            )
+        )
+        if wh:
+            wh.name = f"{clean_name} Warehouse"[:150]
+    if payload.branch_type is not None and payload.branch_type.strip():
+        branch.branch_type = payload.branch_type.strip().upper()[:50]
+    if payload.phone is not None:
+        clean_phone = payload.phone.strip()
+        if clean_phone:
+            branch.phone = clean_phone[:50]
+    if payload.address is not None:
+        branch.address = payload.address.strip()
+    if payload.state is not None and payload.state.strip():
+        branch.state = payload.state.strip()[:100]
+    if payload.gstin is not None:
+        branch.gstin = payload.gstin.strip().upper()[:20] or None
+    if payload.is_active is not None:
+        branch.is_active = payload.is_active
+
+    db.commit()
+    return {
+        "message": "Branch updated successfully",
+        "id": branch.id,
+        "branch_name": branch.branch_name,
+        "branch_code": branch.branch_code,
+    }
+
+
 # ---------------------------------------------------------------------------
 # 3. Roles & Permissions Matrix
 # ---------------------------------------------------------------------------

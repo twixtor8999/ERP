@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { GitBranch, Plus, MapPin, Phone, Building2, CheckCircle2, Loader2 } from "lucide-react";
+import { GitBranch, Plus, MapPin, Phone, Building2, CheckCircle2, Loader2, Pencil } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,7 @@ export function BranchesPage() {
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingBranch, setEditingBranch] = useState<BranchItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Form state
@@ -32,7 +33,8 @@ export function BranchesPage() {
   const [branchType, setBranchType] = useState("STORE");
   const [address, setAddress] = useState("");
   const [phone, setPhone] = useState("");
-  const [state] = useState("Maharashtra");
+  const [state, setState] = useState("Karnataka");
+  const [gstin, setGstin] = useState("");
 
   const loadBranches = async () => {
     try {
@@ -65,35 +67,69 @@ export function BranchesPage() {
     loadBranches();
   }, []);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingBranch(null);
+    setBranchName("");
+    setBranchCode("");
+    setBranchType("STORE");
+    setAddress("");
+    setPhone("");
+    setState("Karnataka");
+    setGstin("");
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (b: BranchItem) => {
+    setEditingBranch(b);
+    setBranchName(b.branch_name || "");
+    setBranchCode(b.branch_code || "");
+    setBranchType(b.branch_type || "STORE");
+    setAddress(b.address || "");
+    setPhone(b.phone || "");
+    setState(b.state || "Karnataka");
+    setGstin(b.gstin || "");
+    setIsModalOpen(true);
+  };
+
+  const handleSaveBranch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!branchName || !branchCode || !address) {
+    if (!branchName.trim() || (!editingBranch && !branchCode.trim()) || !address.trim()) {
       toast.error("Validation Error", { description: "Branch Name, Code, and Address are required." });
       return;
     }
 
     setSubmitting(true);
     try {
-      await apiClient.post("/api/v1/admin/branches", {
-        branch_name: branchName,
-        branch_code: branchCode,
-        branch_type: branchType,
-        address,
-        phone: phone || null,
-        state,
-      });
-      toast.success("Branch Added", { description: `${branchName} established.` });
+      if (editingBranch) {
+        await apiClient.put(`/api/v1/admin/branches/${editingBranch.id}`, {
+          branch_name: branchName.trim(),
+          branch_type: branchType,
+          address: address.trim(),
+          phone: phone.trim() || undefined,
+          state: state.trim() || "Karnataka",
+          gstin: gstin.trim() || undefined,
+        });
+        toast.success("Branch Updated", { description: `${branchName.trim()} updated.` });
+      } else {
+        await apiClient.post("/api/v1/admin/branches", {
+          branch_name: branchName.trim(),
+          branch_code: branchCode.trim(),
+          branch_type: branchType,
+          address: address.trim(),
+          phone: phone.trim() || null,
+          state: state.trim() || "Karnataka",
+          gstin: gstin.trim() || null,
+        });
+        toast.success("Branch Added", { description: `${branchName.trim()} established.` });
+      }
       setIsModalOpen(false);
-      setBranchName("");
-      setBranchCode("");
-      setAddress("");
-      setPhone("");
+      setEditingBranch(null);
       loadBranches();
     } catch (err: unknown) {
       const msg = err && typeof err === "object" && "response" in err
         // @ts-expect-error axios response
-        ? err.response?.data?.detail || "Creation failed"
-        : "Failed to establish branch";
+        ? err.response?.data?.detail || "Save failed"
+        : "Failed to save branch";
       toast.error("Error", { description: msg });
     } finally {
       setSubmitting(false);
@@ -113,7 +149,7 @@ export function BranchesPage() {
           </p>
         </div>
         <Button
-          onClick={() => setIsModalOpen(true)}
+          onClick={openCreateModal}
           className="bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5"
         >
           <Plus className="w-4 h-4" /> Add Branch Location
@@ -146,8 +182,18 @@ export function BranchesPage() {
                   </div>
                   <h3 className="font-bold text-slate-900 mt-2 text-base">{b.branch_name}</h3>
                 </div>
-                <div className="flex items-center gap-1 text-emerald-600 text-xs font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Active
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(b)}
+                    className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50 transition-colors cursor-pointer"
+                    title="Edit Branch"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="flex items-center gap-1 text-emerald-600 text-xs font-semibold">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Active
+                  </div>
                 </div>
               </div>
 
@@ -177,18 +223,27 @@ export function BranchesPage() {
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
-              <h2 className="text-lg font-bold text-slate-900">Add New Branch</h2>
+              <h2 className="text-lg font-bold text-slate-900">
+                {editingBranch ? `Edit Branch (${editingBranch.branch_code})` : "Add New Branch"}
+              </h2>
               <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
             </div>
-            <form onSubmit={handleCreate} className="space-y-3 text-sm">
+            <form onSubmit={handleSaveBranch} className="space-y-3 text-sm">
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Branch Name *</label>
-                <Input required placeholder="e.g. Siddeshwar Mart Hadapsar" value={branchName} onChange={(e) => setBranchName(e.target.value)} />
+                <Input required placeholder="e.g. Siddeshwar Mart Vijayapur" value={branchName} onChange={(e) => setBranchName(e.target.value)} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-700">Branch Code *</label>
-                  <Input required placeholder="e.g. BR-02" value={branchCode} onChange={(e) => setBranchCode(e.target.value)} className="font-mono" />
+                  <Input
+                    required
+                    disabled={!!editingBranch}
+                    placeholder="e.g. BR-02"
+                    value={branchCode}
+                    onChange={(e) => setBranchCode(e.target.value)}
+                    className="font-mono disabled:bg-slate-100"
+                  />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-700">Type</label>
@@ -201,16 +256,26 @@ export function BranchesPage() {
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">Full Address *</label>
-                <Input required placeholder="e.g. Shop 4-5, Magarpatta Road, Pune" value={address} onChange={(e) => setAddress(e.target.value)} />
+                <Input required placeholder="e.g. Akashwani Road, Vijayapura" value={address} onChange={(e) => setAddress(e.target.value)} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">State</label>
+                  <Input placeholder="e.g. Karnataka" value={state} onChange={(e) => setState(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Phone</label>
+                  <Input placeholder="e.g. 9880801735" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                </div>
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">Phone</label>
-                <Input placeholder="e.g. +91 20 25550002" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <label className="text-xs font-semibold text-slate-700">GSTIN</label>
+                <Input placeholder="e.g. 29FMEPK5524A1Z8" value={gstin} onChange={(e) => setGstin(e.target.value)} className="font-mono uppercase" />
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t">
                 <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
                 <Button type="submit" className="bg-blue-600 text-white" disabled={submitting}>
-                  {submitting ? "Establishing..." : "Establish Branch"}
+                  {submitting ? "Saving..." : editingBranch ? "Save Changes" : "Establish Branch"}
                 </Button>
               </div>
             </form>
