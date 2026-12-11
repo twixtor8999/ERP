@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { useBranchStore } from "@/stores/branch.store";
 
 interface BranchItem {
   id: string;
@@ -36,8 +37,23 @@ export function BranchesPage() {
   const loadBranches = async () => {
     try {
       setLoading(true);
-      const res = await apiClient.get("/admin/branches");
-      setBranches(res.data);
+      const res = await apiClient.get("/api/v1/admin/branches");
+      const list: BranchItem[] = Array.isArray(res.data) ? res.data : [];
+      setBranches(list);
+      const mapped = list.map((b) => ({
+        id: b.id,
+        code: b.branch_code,
+        name: b.branch_name,
+        isHeadquarters: b.branch_code === "BR-MAIN",
+      }));
+      const prevActive = useBranchStore.getState().activeBranch;
+      useBranchStore.setState({
+        availableBranches: mapped,
+        activeBranch:
+          prevActive && mapped.some((b) => b.id === prevActive.id)
+            ? prevActive
+            : mapped[0] || null,
+      });
     } catch {
       toast.error("Failed to load branches");
     } finally {
@@ -58,7 +74,7 @@ export function BranchesPage() {
 
     setSubmitting(true);
     try {
-      await apiClient.post("/admin/branches", {
+      await apiClient.post("/api/v1/admin/branches", {
         branch_name: branchName,
         branch_code: branchCode,
         branch_type: branchType,

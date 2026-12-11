@@ -75,7 +75,7 @@ export function UsersManagementPage() {
       const [usersRes, rolesRes, branchesRes, accessReqList] = await Promise.all([
         apiClient.get("/users"),
         apiClient.get("/admin/roles"),
-        apiClient.get("/admin/branches"),
+        apiClient.get("/api/v1/admin/branches"),
         fetchAccessRequests().catch(() => []),
       ]);
       const existingIds = new Set((usersRes.data || []).map((u: UserItem) => u.id));
