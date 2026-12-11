@@ -57,6 +57,7 @@ from app.models import (
     DeliveryTripStop,
     Employee,
     Expense,
+    ExpenseCategory,
     FollowUp,
     IncentiveRule,
     IncentiveScheme,
@@ -4732,12 +4733,32 @@ def create_admin_expense(
         target_branch = first_b.id if first_b else str(uuid.uuid4())
 
     now_utc = datetime.now(UTC)
-    exp_date = now_utc.date()
+    exp_date = (now_utc + timedelta(hours=5, minutes=30)).date()
     if payload.date:
         try:
             exp_date = date.fromisoformat(payload.date[:10])
         except ValueError:
             pass
+
+    cat_name = (payload.category or "Office Expenses").strip()[:100] or "Office Expenses"
+    exp_cat = db.scalar(
+        select(ExpenseCategory).where(
+            ExpenseCategory.organization_id == org_id,
+            ExpenseCategory.name.ilike(cat_name),
+        )
+    )
+    if not exp_cat:
+        cat_code = re.sub(r"[^A-Z0-9]+", "_", cat_name.upper()).strip("_")[:40] or "EXP"
+        if db.scalar(select(ExpenseCategory.id).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.code == cat_code)):
+            cat_code = f"{cat_code[:35]}_{uuid.uuid4().hex[:4].upper()}"
+        exp_cat = ExpenseCategory(
+            id=str(uuid.uuid4()),
+            organization_id=org_id,
+            name=cat_name,
+            code=cat_code,
+        )
+        db.add(exp_cat)
+        db.flush()
 
     tag_parts = [f"[MODE:{mode_clean}]"]
     if payload.category:
@@ -4755,7 +4776,7 @@ def create_admin_expense(
         id=str(uuid.uuid4()),
         organization_id=org_id,
         branch_id=target_branch,
-        category_id=None,
+        category_id=exp_cat.id,
         expense_number=exp_num,
         expense_date=exp_date,
         amount=payload.amount,
