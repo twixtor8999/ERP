@@ -23,6 +23,7 @@ import { tokenStorage } from "@/lib/auth/token-storage";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { getSafeLandingRoute } from "@/lib/permissions/screenAccess";
 
 function resolveSmartRoute(role?: string, fallbackRoute?: string | null): string {
   if (!role) return fallbackRoute || "/home";
@@ -92,10 +93,17 @@ export function LoginPage() {
     try {
       const response = await authService.login(data);
       const role = response.user.role?.toLowerCase().replace(/[-\s]/g, "_") || "";
+      const perms = response.user.permissions || [];
       const isCrmRole = role.includes("crm") || role.includes("telecaller");
+      const hasCrmScreenAccess = isCrmRole || perms.includes("screen:/crm");
+      const hasOtherAdminScreens =
+        perms.includes("*") ||
+        perms.some((p) => p.startsWith("screen:") && p !== "screen:/crm");
+      const isCrmOnlyAccount =
+        isCrmRole || (perms.includes("screen:/crm") && !hasOtherAdminScreens);
 
-      // If a CRM/Telecaller user logs in on the admin page → show wrong-portal modal and do NOT log them into admin
-      if (!isCrm && isCrmRole) {
+      // If a CRM-only user (role or screen:/crm only) logs in on the admin page → show wrong-portal modal and do NOT log them into admin
+      if (!isCrm && isCrmOnlyAccount) {
         tokenStorage.clear();
         setCrmModal({
           visible: true,
@@ -107,7 +115,7 @@ export function LoginPage() {
       }
 
       // If an Admin/Owner logs in on the CRM page → show admin wrong-portal modal and do NOT log them in
-      if (isCrm && !isCrmRole) {
+      if (isCrm && !hasCrmScreenAccess) {
         tokenStorage.clear();
         setAdminModal({
           visible: true,
@@ -133,7 +141,8 @@ export function LoginPage() {
       if (isCrm) {
         navigate("/crm", { replace: true });
       } else {
-        navigate(resolveSmartRoute(response.user.role, response.user.dashboardRoute), { replace: true });
+        const safeRoute = getSafeLandingRoute(response.user);
+        navigate(safeRoute || resolveSmartRoute(response.user.role, response.user.dashboardRoute), { replace: true });
       }
     } catch (err: unknown) {
       let errorMsg = "Could not connect to authentication service";

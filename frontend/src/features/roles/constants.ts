@@ -372,25 +372,32 @@ export interface AssignableScreen {
   children?: AssignableScreenChild[];
 }
 
-export const ASSIGNABLE_SCREENS: AssignableScreen[] = navigationItems.map((item) => {
-  const base: AssignableScreen = {
-    code: `screen:${item.href}`,
-    title: item.title,
-    href: item.href,
-  };
-  if (item.children?.length) {
-    const validChildren = item.children.filter((c) => c.href && !c.href.startsWith("#"));
-    if (validChildren.length > 0) {
-      base.children = validChildren.map((child) => ({
-        code: `screen:${child.href}`,
-        title: child.title,
-        href: child.href,
-        actions: CHILD_ACTIONS_BY_HREF[child.href],
-      }));
+export const ASSIGNABLE_SCREENS: AssignableScreen[] = [
+  ...navigationItems.map((item) => {
+    const base: AssignableScreen = {
+      code: `screen:${item.href}`,
+      title: item.title,
+      href: item.href,
+    };
+    if (item.children?.length) {
+      const validChildren = item.children.filter((c) => c.href && !c.href.startsWith("#"));
+      if (validChildren.length > 0) {
+        base.children = validChildren.map((child) => ({
+          code: `screen:${child.href}`,
+          title: child.title,
+          href: child.href,
+          actions: CHILD_ACTIONS_BY_HREF[child.href],
+        }));
+      }
     }
-  }
-  return base;
-});
+    return base;
+  }),
+  {
+    code: "screen:/crm",
+    title: "CRM Telecaller Portal",
+    href: "/crm",
+  },
+];
 
 let _rolesMemCache: { orgId: string; roles: RoleItem[]; ts: number } | null = null;
 
