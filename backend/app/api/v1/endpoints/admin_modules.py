@@ -346,7 +346,7 @@ def list_admin_products(
             "tax": f"{tax_obj.description} ({float(tax_obj.tax_rate * 100):.1f}%)" if tax_obj else "Standard GST (5.0%)",
             "tax_config_id": p.tax_config_id,
             "tax_rate": float(tax_obj.tax_rate * 100) if tax_obj else 5.0,
-            "hsn_code": tax_obj.hsn_sac_code if tax_obj else None,
+            "hsn_code": (tax_obj.hsn_sac_code.split("#", 1)[0] if tax_obj.hsn_sac_code else None) if tax_obj else None,
             "is_saleable": p.is_saleable,
             "is_purchasable": p.is_purchasable,
             "is_inventory_tracked": p.is_inventory_tracked,
@@ -476,7 +476,7 @@ def _resolve_tax_config_id(
         tcfg = db.scalar(
             select(ProductTaxConfiguration).where(
                 ProductTaxConfiguration.organization_id == org_id,
-                ProductTaxConfiguration.hsn_sac_code == hsn_val,
+                ProductTaxConfiguration.hsn_sac_code.in_([hsn_val, f"{hsn_val}#{int(rate_dec * 100)}"]),
                 ProductTaxConfiguration.tax_rate == rate_dec,
             )
         )
@@ -491,6 +491,10 @@ def _resolve_tax_config_id(
         return tcfg.id
     pct = int(rate_dec * 100)
     fallback_hsn = hsn_val or f"GST-{pct}"
+    if db.scalar(select(ProductTaxConfiguration.id).where(ProductTaxConfiguration.organization_id == org_id, ProductTaxConfiguration.hsn_sac_code == fallback_hsn)):
+        fallback_hsn = f"{fallback_hsn}#{pct}"[:50]
+    if db.scalar(select(ProductTaxConfiguration.id).where(ProductTaxConfiguration.organization_id == org_id, ProductTaxConfiguration.hsn_sac_code == fallback_hsn)):
+        fallback_hsn = f"{fallback_hsn}#{uuid.uuid4().hex[:4]}"[:50]
     half_rate = (rate_dec / Decimal("2")).quantize(Decimal("0.0001"))
     tcfg = ProductTaxConfiguration(
         id=str(uuid.uuid4()),
@@ -590,11 +594,14 @@ def create_admin_product(
         if cat:
             category_id = cat.id
         else:
+            cat_code = re.sub(r"[^A-Z0-9]+", "_", c_name.upper()).strip("_")[:20] or "CAT"
+            if db.scalar(select(ProductCategory.id).where(ProductCategory.organization_id == current_user.organization_id, ProductCategory.code == cat_code)):
+                cat_code = f"{cat_code[:15]}_{uuid.uuid4().hex[:4].upper()}"
             cat = ProductCategory(
                 id=str(uuid.uuid4()),
                 organization_id=current_user.organization_id,
                 name=c_name,
-                code=c_name.upper().replace(" ", "_")[:20],
+                code=cat_code,
                 is_active=True,
             )
             db.add(cat)
@@ -1770,18 +1777,21 @@ def create_admin_branch(
     db.add(branch)
     db.flush()
 
+    wh_code = f"WH-{code}"[:50]
+    if db.scalar(select(Warehouse.id).where(Warehouse.organization_id == current_user.organization_id, Warehouse.code == wh_code)):
+        wh_code = f"WH-{code[:38]}-{uuid.uuid4().hex[:4].upper()}"[:50]
     wh = Warehouse(
         id=str(uuid.uuid4()),
         organization_id=current_user.organization_id,
         branch_id=branch.id,
-        code=f"WH-{code}"[:50],
+        code=wh_code,
         name=f"{branch.branch_name} Warehouse"[:150],
         address=branch.address,
         is_active=True,
     )
     db.add(wh)
 
-    # Auto-grant branch access to active CRM executives so they can place orders in the new branch too
+    # Auto-grant branch access to active CRM executives + creator so they can switch/place orders immediately
     crm_user_ids = db.scalars(
         select(UserRoleAssignment.user_id)
         .join(Role, UserRoleAssignment.role_id == Role.id)
@@ -1791,15 +1801,26 @@ def create_admin_branch(
             Role.slug.in_(["crm_executive", "telecaller"]),
         )
     ).all()
-    for uid in set(crm_user_ids):
-        db.add(
-            UserBranchAccess(
-                id=str(uuid.uuid4()),
-                user_id=uid,
-                branch_id=branch.id,
-                is_default=False,
+    grant_uids = set(crm_user_ids)
+    if current_user.user_id:
+        grant_uids.add(current_user.user_id)
+    for uid in grant_uids:
+        existing_uba = db.scalar(
+            select(UserBranchAccess.id).where(
+                UserBranchAccess.user_id == uid,
+                UserBranchAccess.branch_id == branch.id,
             )
         )
+        if not existing_uba:
+            db.add(
+                UserBranchAccess(
+                    id=str(uuid.uuid4()),
+                    user_id=uid,
+                    branch_id=branch.id,
+                    is_default=False,
+                    is_active=True,
+                )
+            )
 
     db.commit()
 
@@ -9496,6 +9517,72 @@ def update_crm_order_stage(
             order.status = "DISPATCHED"
             order.dispatched_at = order.dispatched_at or now_utc
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
+
+            # Auto-create or update today's DeliveryTrip + DeliveryTripStop for the assigned vehicle
+            trip_veh = veh_obj or db.scalar(
+                select(Vehicle).where(
+                    Vehicle.organization_id == org_id,
+                    Vehicle.vehicle_number == v_no,
+                )
+            )
+            if trip_veh and not is_rollback_to_dispatch:
+                trip = db.scalar(
+                    select(DeliveryTrip).where(
+                        DeliveryTrip.organization_id == org_id,
+                        DeliveryTrip.vehicle_id == trip_veh.id,
+                        DeliveryTrip.trip_date == today_ist_date,
+                        DeliveryTrip.status != "COMPLETED",
+                    )
+                )
+                if not trip:
+                    trip_num = f"TRIP-{today_ist_date.strftime('%y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
+                    trip = DeliveryTrip(
+                        id=str(uuid.uuid4()),
+                        organization_id=org_id,
+                        branch_id=order.branch_id,
+                        trip_number=trip_num,
+                        vehicle_id=trip_veh.id,
+                        driver_id=None,
+                        trip_date=today_ist_date,
+                        route_name=(order.shipping_city or "Bijapur")[:100],
+                        status="IN_TRANSIT",
+                        total_stops=0,
+                        total_invoice_amount=Decimal("0.00"),
+                        cod_to_collect=Decimal("0.00"),
+                        cod_collected=Decimal("0.00"),
+                        fuel_expense=Decimal("0.00"),
+                        toll_expense=Decimal("0.00"),
+                        driver_allowance=Decimal("0.00"),
+                    )
+                    db.add(trip)
+                    db.flush()
+
+                inv_ref = db.scalar(select(Invoice.invoice_number).where(Invoice.order_id == order.id)) or order.order_number
+                existing_stop = db.scalar(
+                    select(DeliveryTripStop.id).where(
+                        DeliveryTripStop.trip_id == trip.id,
+                        DeliveryTripStop.invoice_number == inv_ref,
+                    )
+                )
+                if not existing_stop:
+                    ord_amt = order.total_amount or Decimal("0.00")
+                    db.add(
+                        DeliveryTripStop(
+                            id=str(uuid.uuid4()),
+                            trip_id=trip.id,
+                            customer_id=order.customer_id,
+                            customer_name=(order.shipping_recipient_name or "Customer")[:200],
+                            customer_phone=(order.shipping_phone or "0000000000")[:50],
+                            delivery_address=(order.shipping_address_line1 or order.shipping_city or "Bijapur"),
+                            invoice_number=inv_ref,
+                            amount_to_collect=ord_amt,
+                            amount_collected=Decimal("0.00"),
+                            status="PENDING",
+                        )
+                    )
+                    trip.total_stops = int(trip.total_stops or 0) + 1
+                    trip.total_invoice_amount = (trip.total_invoice_amount or Decimal("0.00")) + ord_amt
+                    trip.cod_to_collect = (trip.cod_to_collect or Decimal("0.00")) + ord_amt
         elif stage == "delivery":
             order.status = "OUT_FOR_DELIVERY"
             order.dispatched_at = order.dispatched_at or now_utc

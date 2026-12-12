@@ -1019,6 +1019,12 @@ export function WholesaleOrdersPipelineView() {
     const pendingWin = orderToPrint
       ? openPendingInvoiceWindow(orderToPrint.invoiceNo || orderToPrint.orderNo)
       : null;
+    if (orderToPrint) {
+      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false, pendingWin);
+    } else if (pendingWin && !pendingWin.closed) {
+      try { pendingWin.close(); } catch { }
+    }
+
     try {
       await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
         stage: "dispatch",
@@ -1026,19 +1032,11 @@ export function WholesaleOrdersPipelineView() {
         vehicle_no: assignedVehicle,
       });
     } catch (err: any) {
-      if (pendingWin && !pendingWin.closed) {
-        try { pendingWin.close(); } catch { }
-      }
       const detail = err?.response?.data?.detail || "Failed to dispatch order";
       setDispatchError(detail);
       toast.error(detail);
+      window.dispatchEvent(new Event("crm_order_placed"));
       return;
-    }
-
-    if (orderToPrint) {
-      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false, pendingWin);
-    } else if (pendingWin && !pendingWin.closed) {
-      try { pendingWin.close(); } catch { }
     }
     const nowD = new Date();
     const dStr = `${nowD.getDate().toString().padStart(2, "0")}-${(nowD.getMonth() + 1).toString().padStart(2, "0")}-${nowD.getFullYear()}`;
