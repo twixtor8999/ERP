@@ -232,6 +232,23 @@ export function WholesaleRoutePlannerView() {
     toast.success(`Key updated for village ${villageName} → ${newKey || "Nil"}`);
   };
 
+  // Move an entire village (and all its customers) to another route
+  const handleMoveVillageRoute = async (oldRoute: string, villageName: string) => {
+    const newRoute = window.prompt(`Move village "${villageName}" from "${oldRoute}" to route:`, oldRoute)?.trim();
+    if (!newRoute || newRoute.toLowerCase() === oldRoute.toLowerCase()) return;
+    try {
+      const res = await apiClient.post("/api/v1/admin/customers/routes/move-village", {
+        old_route: oldRoute,
+        village: villageName,
+        new_route: newRoute,
+      });
+      await reloadRoutesFromServer();
+      toast.success(`Moved ${villageName} to ${newRoute} (${res.data?.customers_updated ?? 0} customers updated)`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Could not move village route");
+    }
+  };
+
   // Correct a wrong route name on all existing customers of that route
   const handleRenameRoute = async (oldName: string) => {
     const newName = window.prompt(`Rename route "${oldName}" to:`, oldName)?.trim();
@@ -718,7 +735,17 @@ export function WholesaleRoutePlannerView() {
 
                       {/* Village Name */}
                       <td className="py-2.5 px-4 border-r border-slate-100 font-medium text-slate-800">
-                        {v.name}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span>{v.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => void handleMoveVillageRoute(r.name, v.name)}
+                            title={`Change route for village ${v.name}`}
+                            className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        </div>
                       </td>
 
                       {/* Village Key Dropdown */}

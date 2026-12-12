@@ -3569,9 +3569,30 @@ class RenameRoutePayload(BaseModel):
     new_name: str = Field(min_length=1, max_length=255)
 
 
+class MoveVillageRoutePayload(BaseModel):
+    old_route: str = Field(min_length=1, max_length=255)
+    village: str = Field(min_length=1, max_length=100)
+    new_route: str = Field(min_length=1, max_length=255)
+
+
 class CustomerRoutePayload(BaseModel):
     route: str = Field(min_length=1, max_length=255)
     village: str | None = Field(default=None, max_length=100)
+
+
+def _effective_route_filter(route_name: str):
+    """Match CustomerAddress rows whose effective route (address_line2 or fallback city) equals route_name."""
+    r_low = route_name.strip().lower()
+    return or_(
+        func.lower(func.trim(CustomerAddress.address_line2)) == r_low,
+        and_(
+            or_(
+                CustomerAddress.address_line2.is_(None),
+                func.lower(func.trim(CustomerAddress.address_line2)).in_(["", "main"]),
+            ),
+            func.lower(func.trim(CustomerAddress.city)) == r_low,
+        ),
+    )
 
 
 def _route_villages(db: Session, current_user: AuthContext, x_branch_id: str | None, route: str) -> set[str]:
@@ -3643,7 +3664,7 @@ def rename_customer_route(
     in_scope = _customer_ids_in_scope(db, current_user, x_branch_id)
     updated = db.execute(
         update(CustomerAddress)
-        .where(CustomerAddress.customer_id.in_(in_scope), func.lower(func.trim(CustomerAddress.address_line2)) == old.lower())
+        .where(CustomerAddress.customer_id.in_(in_scope), _effective_route_filter(old))
         .values(address_line2=new, landmark=new)
         .execution_options(synchronize_session=False)
     ).rowcount or 0
@@ -3658,6 +3679,48 @@ def rename_customer_route(
         _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
     db.commit()
     return {"old_name": old, "new_name": new, "customers_updated": updated}
+
+
+@router.post("/customers/routes/move-village", dependencies=[Depends(require_admin_user)])
+def move_village_to_route(
+    payload: MoveVillageRoutePayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Move all customers of a village from old_route to new_route in one grouped SQL UPDATE."""
+    org_id = current_user.organization_id
+    old_r = payload.old_route.strip()
+    vil = payload.village.strip()
+    new_r = payload.new_route.strip()
+    if old_r.lower() == new_r.lower():
+        raise HTTPException(status_code=400, detail="New route name is the same as the current route")
+
+    in_scope = _customer_ids_in_scope(db, current_user, x_branch_id)
+    updated = db.execute(
+        update(CustomerAddress)
+        .where(
+            CustomerAddress.customer_id.in_(in_scope),
+            _effective_route_filter(old_r),
+            func.lower(func.trim(CustomerAddress.city)) == vil.lower(),
+        )
+        .values(address_line2=new_r, landmark=new_r)
+        .execution_options(synchronize_session=False)
+    ).rowcount or 0
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"No customers found in village '{vil}' on route '{old_r}'")
+
+    row = _org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING)
+    all_keys = _load_json_setting(row)
+    old_r_key = next((k for k in all_keys if str(k).strip().lower() == old_r.lower()), None)
+    if old_r_key and isinstance(all_keys.get(old_r_key), dict):
+        v_map = all_keys[old_r_key]
+        v_key = next((vk for vk in v_map if str(vk).strip().lower() == vil.lower()), None)
+        if v_key:
+            v_map.pop(v_key, None)
+            _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
+    db.commit()
+    return {"old_route": old_r, "village": vil, "new_route": new_r, "customers_updated": updated}
 
 
 @router.put("/customers/{customer_id}/route", dependencies=[Depends(require_admin_user)])
@@ -3677,17 +3740,18 @@ def update_customer_route(
         raise HTTPException(status_code=404, detail="Customer not found")
     route = payload.route.strip()
     village = (payload.village or "").strip()
-    addr = c.addresses[0] if c.addresses else None
-    if addr is None:
+    if not c.addresses:
         addr = CustomerAddress(
             id=str(uuid.uuid4()), customer_id=c.id, address_type="shipping", address_line1=village or route,
-            city=village or route, state="Karnataka", postal_code="", country="India", is_default=True,
+            address_line2=route, landmark=route, city=village or route, state="Karnataka", postal_code="", country="India", is_default=True,
         )
         db.add(addr)
-    addr.address_line2 = route
-    addr.landmark = route
-    if village:
-        addr.city = village
+    else:
+        for addr in c.addresses:
+            addr.address_line2 = route
+            addr.landmark = route
+            if village:
+                addr.city = village
     db.commit()
     _, new_village, new_route = _customer_village_route(c)
     return {"id": c.id, "route": new_route, "village": new_village}
