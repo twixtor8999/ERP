@@ -1,18 +1,47 @@
-import React from "react";
-import { ArrowLeft, Phone, Trash2, MapPin, Building, Calendar } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowLeft, Phone, Trash2, MapPin, Building, Calendar, Pencil } from "lucide-react";
+import { toast } from "sonner";
+import { apiClient } from "@/lib/api/client";
 import { CustomerRecord } from "../data/mockCustomers";
 
 interface Props {
   customer: CustomerRecord;
   onBack: () => void;
   onDelete: (id: number, name: string) => void;
+  onUpdated?: (updated: CustomerRecord) => void;
+  routeOptions?: string[];
 }
 
 export const CustomerDetailView: React.FC<Props> = ({
   customer,
   onBack,
   onDelete,
+  onUpdated,
+  routeOptions = [],
 }) => {
+  const [editingRoute, setEditingRoute] = useState(false);
+  const [routeDraft, setRouteDraft] = useState(customer.route);
+  const [savingRoute, setSavingRoute] = useState(false);
+
+  const handleSaveRoute = async () => {
+    const route = routeDraft.trim();
+    if (!route) {
+      toast.error("Enter a route name");
+      return;
+    }
+    setSavingRoute(true);
+    try {
+      const res = await apiClient.put(`/api/v1/admin/customers/${customer.id}/route`, { route });
+      onUpdated?.({ ...customer, route: res.data?.route || route });
+      setEditingRoute(false);
+      toast.success(`Route changed to ${res.data?.route || route}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Could not change the route");
+    } finally {
+      setSavingRoute(false);
+    }
+  };
+
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-[1600px] mx-auto text-[#0f172a]">
       {/* Top Navigation & Action Bar */}
@@ -67,8 +96,38 @@ export const CustomerDetailView: React.FC<Props> = ({
                 Active Customer
               </span>
             </div>
-            <p className="text-xs text-slate-600 font-medium">
-              {customer.shop} · {customer.village} · Route: {customer.route} · Beat: {customer.beat}
+            <p className="text-xs text-slate-600 font-medium flex flex-wrap items-center gap-1">
+              {customer.shop} · {customer.village} · Route:{" "}
+              {editingRoute ? (
+                <span className="inline-flex items-center gap-1">
+                  <input
+                    list="customer-route-options"
+                    value={routeDraft}
+                    onChange={(e) => setRouteDraft(e.target.value)}
+                    autoFocus
+                    className="px-2 py-0.5 text-xs bg-white border border-slate-300 rounded text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  <datalist id="customer-route-options">
+                    {routeOptions.map((r) => (
+                      <option key={r} value={r} />
+                    ))}
+                  </datalist>
+                  <button type="button" disabled={savingRoute} onClick={handleSaveRoute} className="px-2 py-0.5 text-[11px] font-bold text-white bg-blue-600 rounded disabled:opacity-60">
+                    {savingRoute ? "Saving..." : "Save"}
+                  </button>
+                  <button type="button" onClick={() => { setEditingRoute(false); setRouteDraft(customer.route); }} className="px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                    Cancel
+                  </button>
+                </span>
+              ) : (
+                <>
+                  <b className="text-slate-800">{customer.route}</b>
+                  <button type="button" onClick={() => setEditingRoute(true)} title="Change route" className="p-0.5 text-slate-400 hover:text-blue-700">
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                </>
+              )}
+              {" "}· Beat: {customer.beat}
             </p>
           </div>
         </div>

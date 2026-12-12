@@ -201,6 +201,13 @@ export function WholesaleCustomersListView() {
         customer={selectedCustomer}
         onBack={() => setSelectedCustomer(null)}
         onDelete={handleDelete}
+        routeOptions={Array.from(new Set(customers.map((c) => c.route).filter(Boolean))).sort()}
+        onUpdated={(updated) => {
+          const next = customers.map((c) => (c.id === updated.id ? updated : c));
+          setCustomers(next);
+          saveStoredCustomers(next);
+          setSelectedCustomer(updated);
+        }}
       />
     );
   }

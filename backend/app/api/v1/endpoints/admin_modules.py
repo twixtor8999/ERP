@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, and_, case, func, or_, select, text
+from sqlalchemy import Date, and_, case, func, or_, select, text, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
@@ -3201,21 +3201,26 @@ def _scoped_customers_stmt(db: Session, current_user: AuthContext, x_branch_id: 
     return stmt
 
 
-def _route_village_key_lookup(db: Session, org_id: str) -> tuple[dict[tuple[str, str], str], dict[str, str]]:
+ROUTE_VILLAGE_KEYS_SETTING = "route_village_keys"
+_VILLAGE_KEY_RE = re.compile(r"^V([1-9]\d*)$")
+
+
+def _route_village_key_lookup(db: Session, org_id: str) -> dict[tuple[str, str], str]:
+    """(route, village) -> key. Keys are scoped to their own route only (a village never borrows another
+    route's key), and a key used twice inside one route is kept only for the first village by name."""
     vkey_lookup: dict[tuple[str, str], str] = {}
-    vkey_by_village: dict[str, str] = {}
-    raw_vkey = _load_json_setting(_org_setting_row(db, org_id, "route_village_keys"))
+    raw_vkey = _load_json_setting(_org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING))
     for r_name, v_map in raw_vkey.items():
         if not isinstance(v_map, dict):
             continue
         r_low = str(r_name).strip().lower()
-        for v_name, v_code in v_map.items():
-            v_low = str(v_name).strip().lower()
-            code_str = str(v_code).strip()
-            if code_str:
-                vkey_lookup[(r_low, v_low)] = code_str
-                vkey_by_village.setdefault(v_low, code_str)
-    return vkey_lookup, vkey_by_village
+        used: set[str] = set()
+        for v_name, v_code in sorted(v_map.items(), key=lambda kv: str(kv[0]).strip().lower()):
+            code_str = str(v_code).strip().upper()
+            if code_str and code_str not in used:
+                used.add(code_str)
+                vkey_lookup[(r_low, str(v_name).strip().lower())] = code_str
+    return vkey_lookup
 
 
 def _customer_village_route(c: Customer) -> tuple[Any, str, str]:
@@ -3335,7 +3340,7 @@ def list_admin_customers(
     stmt = stmt.order_by(Customer.created_at.desc()).limit(limit)
     customers = db.scalars(stmt).unique().all()
 
-    vkey_lookup, vkey_by_village = _route_village_key_lookup(db, current_user.organization_id)
+    vkey_lookup = _route_village_key_lookup(db, current_user.organization_id)
 
     kname_by_phone: dict[str, str] = {}
     kname_setting = db.scalar(
@@ -3360,7 +3365,7 @@ def list_admin_customers(
             continue
         company = c.company_name or disp_name
         addr, village, route = _customer_village_route(c)
-        village_key = vkey_lookup.get((route.lower(), village.lower())) or vkey_by_village.get(village.lower()) or "Nil"
+        village_key = vkey_lookup.get((route.lower(), village.lower())) or "Nil"
         phone_key = (c.phone or "").strip().replace(" ", "")
 
         res.append({
@@ -3383,6 +3388,140 @@ def list_admin_customers(
             "created_at": c.created_at.isoformat() if c.created_at else None,
         })
     return res
+
+
+class RouteVillageKeysPayload(BaseModel):
+    route: str = Field(min_length=1, max_length=255)
+    keys: dict[str, str] = Field(default_factory=dict)  # village name -> "V1".."VN" or "" (Nil)
+
+
+class RenameRoutePayload(BaseModel):
+    old_name: str = Field(min_length=1, max_length=255)
+    new_name: str = Field(min_length=1, max_length=255)
+
+
+class CustomerRoutePayload(BaseModel):
+    route: str = Field(min_length=1, max_length=255)
+    village: str | None = Field(default=None, max_length=100)
+
+
+def _route_villages(db: Session, current_user: AuthContext, x_branch_id: str | None, route: str) -> set[str]:
+    """Lower-cased village names that currently have customers on ``route`` (same mapping as the customer list)."""
+    r_low = route.strip().lower()
+    villages: set[str] = set()
+    for c in db.scalars(_scoped_customers_stmt(db, current_user, x_branch_id)).unique().all():
+        _, village, c_route = _customer_village_route(c)
+        if c_route.lower() == r_low:
+            villages.add(village.lower())
+    return villages
+
+
+@router.put("/customers/routes/village-keys", dependencies=[Depends(require_admin_user)])
+def save_route_village_keys(
+    payload: RouteVillageKeysPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Replace one route's village keys. Keys are V1..VN (N = villages on the route) and unique per route."""
+    org_id = current_user.organization_id
+    route = payload.route.strip()
+    villages = _route_villages(db, current_user, x_branch_id, route)
+    clean: dict[str, str] = {}
+    used: dict[str, str] = {}
+    for v_name, raw in payload.keys.items():
+        v_clean = v_name.strip()
+        code = (raw or "").strip().upper()
+        if not code or code == "NIL":
+            continue
+        if v_clean.lower() not in villages:
+            raise HTTPException(status_code=400, detail=f"Village '{v_clean}' has no customers on route '{route}'")
+        m = _VILLAGE_KEY_RE.match(code)
+        if not m or int(m.group(1)) > len(villages):
+            raise HTTPException(status_code=400, detail=f"Key for '{v_clean}' must be V1 to V{len(villages)} ({len(villages)} villages on this route)")
+        if code in used:
+            raise HTTPException(status_code=400, detail=f"{code} is already given to '{used[code]}' on this route")
+        used[code] = v_clean
+        clean[v_clean] = code
+
+    row = _org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING)
+    all_keys = _load_json_setting(row)
+    for existing in [k for k in all_keys if str(k).strip().lower() == route.lower()]:
+        all_keys.pop(existing)
+    if clean:
+        all_keys[route] = clean
+    _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
+    db.commit()
+    return {"route": route, "keys": clean}
+
+
+def _customer_ids_in_scope(db: Session, current_user: AuthContext, x_branch_id: str | None):
+    return _scoped_customers_stmt(db, current_user, x_branch_id).with_only_columns(Customer.id).scalar_subquery()
+
+
+@router.post("/customers/routes/rename", dependencies=[Depends(require_admin_user)])
+def rename_customer_route(
+    payload: RenameRoutePayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Correct a route name on every customer of that route (one UPDATE) and carry its village keys over."""
+    org_id = current_user.organization_id
+    old, new = payload.old_name.strip(), payload.new_name.strip()
+    if old.lower() == new.lower() and old == new:
+        raise HTTPException(status_code=400, detail="New route name is the same as the old one")
+    in_scope = _customer_ids_in_scope(db, current_user, x_branch_id)
+    updated = db.execute(
+        update(CustomerAddress)
+        .where(CustomerAddress.customer_id.in_(in_scope), func.lower(func.trim(CustomerAddress.address_line2)) == old.lower())
+        .values(address_line2=new, landmark=new)
+        .execution_options(synchronize_session=False)
+    ).rowcount or 0
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"No customers found on route '{old}'")
+
+    row = _org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING)
+    all_keys = _load_json_setting(row)
+    old_key = next((k for k in all_keys if str(k).strip().lower() == old.lower()), None)
+    if old_key is not None and not any(str(k).strip().lower() == new.lower() for k in all_keys):
+        all_keys[new] = all_keys.pop(old_key)
+        _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
+    db.commit()
+    return {"old_name": old, "new_name": new, "customers_updated": updated}
+
+
+@router.put("/customers/{customer_id}/route", dependencies=[Depends(require_admin_user)])
+def update_customer_route(
+    customer_id: str,
+    payload: CustomerRoutePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Fix the route (and optionally the village) on an existing customer."""
+    c = db.scalar(
+        select(Customer)
+        .options(joinedload(Customer.addresses))
+        .where(Customer.id == customer_id, Customer.organization_id == current_user.organization_id)
+    )
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    route = payload.route.strip()
+    village = (payload.village or "").strip()
+    addr = c.addresses[0] if c.addresses else None
+    if addr is None:
+        addr = CustomerAddress(
+            id=str(uuid.uuid4()), customer_id=c.id, address_type="shipping", address_line1=village or route,
+            city=village or route, state="Karnataka", postal_code="", country="India", is_default=True,
+        )
+        db.add(addr)
+    addr.address_line2 = route
+    addr.landmark = route
+    if village:
+        addr.city = village
+    db.commit()
+    _, new_village, new_route = _customer_village_route(c)
+    return {"id": c.id, "route": new_route, "village": new_village}
 
 
 @router.delete("/customers/{customer_id}", dependencies=[Depends(require_admin_user)])
