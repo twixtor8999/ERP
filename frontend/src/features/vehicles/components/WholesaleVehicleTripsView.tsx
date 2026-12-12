@@ -15,7 +15,6 @@ import {
   getStoredTrips,
   saveStoredTrips,
   loadTripsFromApi,
-  tripRunningCost,
   type VehicleTripRecord,
 } from "../data/mockVehicles";
 import { WholesaleVehicleTripDetailEditView } from "./WholesaleVehicleTripDetailEditView";
@@ -96,7 +95,9 @@ export function WholesaleVehicleTripsView() {
         acc.netSales += t.netSales;
         acc.totalKm += t.totalKm;
         acc.fixedRent += t.fixedRent;
-        acc.otherCost += tripRunningCost(t);
+        acc.dieselCost += t.dieselCost || 0;
+        acc.tollCost += t.tollCost || 0;
+        acc.otherCost += t.otherCost || 0;
         acc.totalRent += t.totalRent;
         return acc;
       },
@@ -108,6 +109,8 @@ export function WholesaleVehicleTripsView() {
         netSales: 0,
         totalKm: 0,
         fixedRent: 0,
+        dieselCost: 0,
+        tollCost: 0,
         otherCost: 0,
         totalRent: 0,
       }
@@ -302,7 +305,9 @@ export function WholesaleVehicleTripsView() {
                 <th className="py-2.5 px-3 border-r border-blue-400/40 text-center">End Km</th>
                 <th className="py-2.5 px-3 border-r border-blue-400/40 text-center">Total Km</th>
                 <th className="py-2.5 px-3 border-r border-blue-400/40 text-right">Fixed Rent</th>
-                <th className="py-2.5 px-3 border-r border-blue-400/40 text-right">Diesel + Toll + Other</th>
+                <th className="py-2.5 px-3 border-r border-blue-400/40 text-right">Diesel</th>
+                <th className="py-2.5 px-3 border-r border-blue-400/40 text-right">Toll</th>
+                <th className="py-2.5 px-3 border-r border-blue-400/40 text-right">Other</th>
                 <th className="py-2.5 px-3 border-r border-blue-400/40 text-right">Total Rent</th>
                 <th className="py-2.5 px-3 border-r border-blue-400/40 text-center">Km photos</th>
                 <th className="py-2.5 px-3 border-r border-blue-400/40 text-center">Status</th>
@@ -312,7 +317,7 @@ export function WholesaleVehicleTripsView() {
             <tbody className="divide-y divide-slate-100 font-medium text-slate-700 whitespace-nowrap">
               {filteredTrips.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="py-12 text-center text-slate-400 italic">
+                  <td colSpan={18} className="py-12 text-center text-slate-400 italic">
                     No trips recorded in this date range.
                   </td>
                 </tr>
@@ -352,7 +357,13 @@ export function WholesaleVehicleTripsView() {
                       ₹{t.fixedRent.toLocaleString()}
                     </td>
                     <td className="py-2 px-3 border-r border-slate-100 text-right text-slate-600">
-                      ₹{tripRunningCost(t).toLocaleString()}
+                      ₹{(t.dieselCost || 0).toLocaleString()}
+                    </td>
+                    <td className="py-2 px-3 border-r border-slate-100 text-right text-slate-600">
+                      ₹{(t.tollCost || 0).toLocaleString()}
+                    </td>
+                    <td className="py-2 px-3 border-r border-slate-100 text-right text-slate-600">
+                      ₹{(t.otherCost || 0).toLocaleString()}
                     </td>
                     <td className="py-2 px-3 border-r border-slate-100 text-right font-bold text-blue-700">
                       ₹{t.totalRent.toLocaleString()}
@@ -432,6 +443,8 @@ export function WholesaleVehicleTripsView() {
                 <td colSpan={2} className="py-3 px-3"></td>
                 <td className="py-3 px-3 text-center font-black">{totals.totalKm}</td>
                 <td className="py-3 px-3 text-right">₹{totals.fixedRent.toLocaleString()}</td>
+                <td className="py-3 px-3 text-right">₹{totals.dieselCost.toLocaleString()}</td>
+                <td className="py-3 px-3 text-right">₹{totals.tollCost.toLocaleString()}</td>
                 <td className="py-3 px-3 text-right">₹{totals.otherCost.toLocaleString()}</td>
                 <td className="py-3 px-3 text-right text-blue-700 font-black">
                   ₹{totals.totalRent.toLocaleString()}
