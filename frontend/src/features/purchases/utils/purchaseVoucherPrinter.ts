@@ -1,3 +1,4 @@
+import { apiClient } from "@/lib/api/client";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 
 export interface PurchaseVoucherVendor {
@@ -380,4 +381,23 @@ export function openPurchaseVoucherWindow(data: PurchaseVoucherData): boolean {
     }
   }, 350);
   return true;
+}
+
+/**
+ * Print a purchase invoice / GRN voucher: full server data (vendor, HSN, units) when the purchase
+ * exists on the server, else the supplied local fallback. Returns false if the pop-up was blocked.
+ */
+export async function printPurchaseVoucher(purchaseKey: string, fallback: PurchaseVoucherData): Promise<boolean> {
+  let data: PurchaseVoucherData = fallback;
+  try {
+    const res = await apiClient.get<PurchaseVoucherData>(
+      `/api/v1/admin/purchases/${encodeURIComponent(purchaseKey)}/voucher`
+    );
+    if (res.data && Array.isArray(res.data.items)) {
+      data = { ...res.data, is_inter_state: res.data.is_inter_state ?? fallback.is_inter_state };
+    }
+  } catch {
+    // unsaved / offline purchase: print from local data
+  }
+  return openPurchaseVoucherWindow(data);
 }

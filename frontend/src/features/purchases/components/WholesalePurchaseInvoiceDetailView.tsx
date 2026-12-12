@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { ArrowLeft, Printer, Download, CheckCircle2, Trash2, FileText, Building2, Calendar, Package, Receipt, IndianRupee, Truck, ShieldCheck } from "lucide-react";
-import { PurchaseRecord, PurchaseLine } from "../data/mockPurchases";
-import { apiClient } from "@/lib/api/client";
-import { openPurchaseVoucherWindow, PurchaseVoucherData } from "../utils/purchaseVoucherPrinter";
+import { PurchaseRecord, PurchaseLine, purchaseServerKey } from "../data/mockPurchases";
+import { printPurchaseVoucher } from "../utils/purchaseVoucherPrinter";
+import { PurchaseAttachmentsPanel } from "./PurchaseAttachmentsPanel";
 import { toast } from "sonner";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 
@@ -150,41 +150,24 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
     if (isPrinting) return;
     setIsPrinting(true);
     try {
-      let voucherData: PurchaseVoucherData | null = null;
-      try {
-        const res = await apiClient.get<PurchaseVoucherData>(
-          `/api/v1/admin/purchases/${encodeURIComponent(String(purchase.id))}/voucher`
-        );
-        if (res.data && Array.isArray(res.data.items)) {
-          voucherData = { ...res.data, is_inter_state: res.data.is_inter_state ?? isInterState };
-        }
-      } catch {
-        // Fall back to local purchase props if record is unsaved/offline
-      }
-
-      if (!voucherData) {
-        voucherData = {
-          id: purchase.id,
-          po_number: purchase.invoiceNo,
-          po_date: purchase.date,
-          received_date: purchase.createdAt,
-          status: purchase.status,
-          is_inter_state: isInterState,
-          vendor: { name: purchase.vendorName },
-          items: computedLines.map((l) => ({
-            product_name: l.skuName,
-            quantity: l.qty,
-            unit_price: l.rateExclGst,
-            tax_rate: l.gstPercent,
-            tax_amount: l.cgst + l.sgst + l.igst,
-            total_amount: l.netAmount,
-          })),
-        };
-      }
-
-      if (!openPurchaseVoucherWindow(voucherData)) {
-        toast.error("Please allow pop-ups to print the purchase voucher.");
-      }
+      const ok = await printPurchaseVoucher(purchaseServerKey(purchase), {
+        id: purchase.id,
+        po_number: purchase.invoiceNo,
+        po_date: purchase.date,
+        received_date: purchase.createdAt,
+        status: purchase.status,
+        is_inter_state: isInterState,
+        vendor: { name: purchase.vendorName },
+        items: computedLines.map((l) => ({
+          product_name: l.skuName,
+          quantity: l.qty,
+          unit_price: l.rateExclGst,
+          tax_rate: l.gstPercent,
+          tax_amount: l.cgst + l.sgst + l.igst,
+          total_amount: l.netAmount,
+        })),
+      });
+      if (!ok) toast.error("Please allow pop-ups to print the purchase invoice.");
     } finally {
       setIsPrinting(false);
     }
@@ -260,7 +243,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors shadow-2xs cursor-pointer disabled:opacity-60"
           >
             <Printer className="w-3.5 h-3.5 text-slate-500" />
-            {isPrinting ? "Preparing..." : "Print Voucher"}
+            {isPrinting ? "Preparing..." : "Print Invoice"}
           </button>
           <button
             type="button"
@@ -307,9 +290,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
           </div>
           <p className="text-xs text-slate-600 font-medium">
             Vendor: <span className="font-bold text-slate-900">{purchase.vendorName}</span> · Date: <span className="font-mono">{purchase.date}</span>
-            {purchase.att && (
-              <span className="ml-2 text-slate-500">· Attachment: <span className="underline">{purchase.att}</span></span>
-            )}
+
           </p>
         </div>
 
@@ -320,6 +301,8 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
           </span>
         </div>
       </div>
+
+      <PurchaseAttachmentsPanel purchaseKey={purchaseServerKey(purchase)} legacyFileName={purchase.att} />
 
       {/* 8 Complete Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">

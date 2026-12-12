@@ -41,3 +41,20 @@ export async function fileToCompressedDataUrl(
   if (out.length > maxBytes) throw new Error("Image is too large even after compression. Please use a smaller photo.");
   return out;
 }
+
+/**
+ * Read a document upload (image or PDF) as a data URI within the backend's ~1 MB document limit.
+ * Images are compressed; PDFs are kept as-is and must be under 1 MB.
+ */
+export async function fileToDocumentDataUrl(file: File): Promise<string> {
+  if (file.type === "application/pdf") {
+    if (file.size > 1_000_000) throw new Error(`${file.name}: PDF must be under 1 MB`);
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+  }
+  return fileToCompressedDataUrl(file, 1600, 0.8, 1_400_000);
+}

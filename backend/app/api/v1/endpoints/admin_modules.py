@@ -4703,13 +4703,26 @@ def _get_org_vehicle(db: Session, vehicle_id: str, org_id: str) -> Vehicle:
     return v
 
 
-def _vehicle_docs_row(db: Session, org_id: str, vehicle_id: str) -> OrganizationSetting | None:
+def _org_setting_row(db: Session, org_id: str, key: str) -> OrganizationSetting | None:
     return db.scalar(
-        select(OrganizationSetting).where(
-            OrganizationSetting.organization_id == org_id,
-            OrganizationSetting.setting_key == f"vehicle_docs:{vehicle_id}",
-        )
+        select(OrganizationSetting).where(OrganizationSetting.organization_id == org_id, OrganizationSetting.setting_key == key)
     )
+
+
+def _upsert_org_setting(db: Session, org_id: str, key: str, row: OrganizationSetting | None, value: Any) -> None:
+    serialized = json.dumps(value)
+    if row:
+        row.setting_value = serialized
+    else:
+        db.add(OrganizationSetting(id=str(uuid.uuid4()), organization_id=org_id, setting_key=key, setting_value=serialized))
+
+
+def _validate_data_uri_file(label: str, val: str) -> None:
+    """Shared guard for uploaded documents stored as data URIs (images or PDF, size-capped)."""
+    if not val.startswith(_VEHICLE_DOC_MIMES):
+        raise HTTPException(status_code=400, detail=f"{label}: only JPG, PNG, WEBP or PDF allowed")
+    if len(val) > _VEHICLE_DOC_MAX_CHARS:
+        raise HTTPException(status_code=400, detail=f"{label} is too large (max ~1 MB)")
 
 
 def _load_json_setting(row: OrganizationSetting | None) -> dict[str, Any]:
@@ -4731,7 +4744,7 @@ def get_vehicle_documents(
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
     _get_org_vehicle(db, vehicle_id, current_user.organization_id)
-    stored = _load_json_setting(_vehicle_docs_row(db, current_user.organization_id, vehicle_id))
+    stored = _load_json_setting(_org_setting_row(db, current_user.organization_id, f"vehicle_docs:{vehicle_id}"))
     return {k: stored.get(k, "") for k in VEHICLE_DOCUMENT_KEYS}
 
 
@@ -4745,25 +4758,20 @@ def save_vehicle_documents(
     """Vehicle photo, RC, driving licence and ID proof (image or PDF), stored per vehicle."""
     org_id = current_user.organization_id
     _get_org_vehicle(db, vehicle_id, org_id)
-    row = _vehicle_docs_row(db, org_id, vehicle_id)
+    key_name = f"vehicle_docs:{vehicle_id}"
+    row = _org_setting_row(db, org_id, key_name)
     docs = _load_json_setting(row)
     for key in VEHICLE_DOCUMENT_KEYS:
         val = getattr(payload, key)
         if val is None:
             continue
         val = val.strip()
-        if val and not val.startswith(_VEHICLE_DOC_MIMES):
-            raise HTTPException(status_code=400, detail=f"{key.replace('_', ' ').title()}: only JPG, PNG, WEBP or PDF allowed")
-        if len(val) > _VEHICLE_DOC_MAX_CHARS:
-            raise HTTPException(status_code=400, detail=f"{key.replace('_', ' ').title()} is too large (max ~1 MB)")
         if val:
+            _validate_data_uri_file(key.replace("_", " ").title(), val)
             docs[key] = val
         else:
             docs.pop(key, None)
-    if row:
-        row.setting_value = json.dumps(docs)
-    else:
-        db.add(OrganizationSetting(id=str(uuid.uuid4()), organization_id=org_id, setting_key=f"vehicle_docs:{vehicle_id}", setting_value=json.dumps(docs)))
+    _upsert_org_setting(db, org_id, key_name, row, docs)
     db.commit()
     return {"message": "Vehicle documents saved", "documents": sorted(docs)}
 
@@ -5202,6 +5210,67 @@ def list_admin_purchases(
         }
         for p in pos
     ]
+
+
+MAX_PURCHASE_ATTACHMENTS = 5
+
+
+class PurchaseAttachmentFile(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    data: str
+
+
+class PurchaseAttachmentsPayload(BaseModel):
+    files: list[PurchaseAttachmentFile] = Field(default_factory=list, max_length=MAX_PURCHASE_ATTACHMENTS)
+
+
+def _get_org_purchase(db: Session, org_id: str, purchase_id: str) -> PurchaseOrder:
+    """Find a purchase by id or invoice (po) number, newest first."""
+    po = db.scalar(
+        select(PurchaseOrder)
+        .where(
+            PurchaseOrder.organization_id == org_id,
+            PurchaseOrder.status != "DELETED",
+            or_(PurchaseOrder.id == purchase_id, func.lower(PurchaseOrder.po_number) == purchase_id.strip().lower()),
+        )
+        .order_by(PurchaseOrder.created_at.desc())
+        .limit(1)
+    )
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase invoice not found")
+    return po
+
+
+@router.get("/purchases/{purchase_id}/attachments", dependencies=[Depends(require_admin_user)])
+def get_purchase_attachments(
+    purchase_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    po = _get_org_purchase(db, current_user.organization_id, purchase_id)
+    stored = _load_json_setting(_org_setting_row(db, current_user.organization_id, f"purchase_attachments:{po.id}"))
+    return {"purchase_id": po.id, "files": stored.get("files", [])}
+
+
+@router.put("/purchases/{purchase_id}/attachments", dependencies=[Depends(require_admin_user)])
+def save_purchase_attachments(
+    purchase_id: str,
+    payload: PurchaseAttachmentsPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Replace the vendor invoice files (image / PDF) attached to a purchase."""
+    org_id = current_user.organization_id
+    po = _get_org_purchase(db, org_id, purchase_id)
+    files = []
+    for f in payload.files:
+        data = f.data.strip()
+        _validate_data_uri_file(f.name, data)
+        files.append({"name": f.name.strip(), "data": data})
+    key = f"purchase_attachments:{po.id}"
+    _upsert_org_setting(db, org_id, key, _org_setting_row(db, org_id, key), {"files": files})
+    db.commit()
+    return {"purchase_id": po.id, "count": len(files)}
 
 
 @router.get("/purchases/{purchase_id}/voucher", dependencies=[Depends(require_admin_user)])

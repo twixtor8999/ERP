@@ -1,6 +1,6 @@
 import { Upload, X, FileText } from "lucide-react";
 import { toast } from "sonner";
-import { fileToCompressedDataUrl } from "@/lib/utilities/imageUpload";
+import { fileToDocumentDataUrl } from "@/lib/utilities/imageUpload";
 import {
   VEHICLE_DOCUMENT_FIELDS,
   type VehicleDocumentKey,
@@ -10,21 +10,6 @@ import {
 } from "../data/mockVehicles";
 
 export type VehicleExtras = Pick<VehicleRecord, "ownership" | "accHolder" | "bankName" | "accNo" | "ifsc" | "upi">;
-
-const MAX_PDF_BYTES = 1_000_000;
-
-async function documentToDataUrl(file: File): Promise<string> {
-  if (file.type === "application/pdf") {
-    if (file.size > MAX_PDF_BYTES) throw new Error("PDF must be under 1 MB");
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("Could not read the file"));
-      reader.readAsDataURL(file);
-    });
-  }
-  return fileToCompressedDataUrl(file, 1400, 0.8, 1_400_000);
-}
 
 interface Props {
   extras: VehicleExtras;
@@ -47,7 +32,7 @@ export function VehicleOwnershipDocsFields({ extras, onExtrasChange, docs, onDoc
     e.target.value = "";
     if (!file) return;
     try {
-      onDocChange(key, await documentToDataUrl(file));
+      onDocChange(key, await fileToDocumentDataUrl(file));
     } catch (err: any) {
       toast.error(err?.message || "Could not use this file");
     }

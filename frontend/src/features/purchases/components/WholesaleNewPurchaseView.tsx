@@ -13,11 +13,14 @@ import {
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { getIstDateString } from "@/lib/utilities/istTime";
+import { fileToDocumentDataUrl } from "@/lib/utilities/imageUpload";
 import { fetchRealtimeInventory, fetchSuppliers } from "@/lib/api/apiService";
 import { getStoredSkus } from "@/features/inventory/data/mockInventory";
 import {
   getStoredPurchases,
   saveStoredPurchases,
+  savePurchaseAttachments,
+  type PurchaseAttachment,
   type PurchaseRecord,
   type PurchaseLine,
 } from "../data/mockPurchases";
@@ -396,6 +399,7 @@ export function WholesaleNewPurchaseView() {
   const [invoiceNo, setInvoiceNo] = useState<string>("");
   const [invoiceDate, setInvoiceDate] = useState<string>(todayIso);
   const [attachedFileName, setAttachedFileName] = useState<string>("");
+  const [attachedFiles, setAttachedFiles] = useState<PurchaseAttachment[]>([]);
   const [autoSaveAi, setAutoSaveAi] = useState<boolean>(false);
   const [isAiScanning, setIsAiScanning] = useState<boolean>(false);
   const [aiScanReport, setAiScanReport] = useState<string>("");
@@ -489,12 +493,18 @@ export function WholesaleNewPurchaseView() {
     setLines((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files && files.length > 0) {
-      const names = Array.from(files).map((f) => f.name).join(", ");
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, 5);
+    e.target.value = "";
+    if (files.length === 0) return;
+    try {
+      const read = await Promise.all(files.map(async (f) => ({ name: f.name, data: await fileToDocumentDataUrl(f) })));
+      setAttachedFiles(read);
+      const names = read.map((f) => f.name).join(", ");
       setAttachedFileName(names);
       toast.success(`Attached invoice: ${names}`);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not attach this file");
     }
   };
 
@@ -649,6 +659,13 @@ export function WholesaleNewPurchaseView() {
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to save purchase to server");
       return;
+    }
+    if (attachedFiles.length > 0) {
+      try {
+        await savePurchaseAttachments(newPurchase.invoiceNo, attachedFiles);
+      } catch (err: any) {
+        toast.error(err?.response?.data?.detail || "Purchase saved, but the invoice file failed to upload. Attach it again from View.");
+      }
     }
 
     const currentList = getStoredPurchases();

@@ -8,6 +8,7 @@ import {
   Bot,
   FileText,
   Eye,
+  Printer,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
@@ -20,10 +21,12 @@ import {
   loadPurchasesFromApi,
   getStoredVendors,
   loadVendorsFromApi,
+  purchaseServerKey,
   type PurchaseRecord,
   type VendorRecord,
 } from "../data/mockPurchases";
 import { WholesalePurchaseInvoiceDetailView } from "./WholesalePurchaseInvoiceDetailView";
+import { printPurchaseVoucher } from "../utils/purchaseVoucherPrinter";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 
@@ -157,26 +160,73 @@ export function WholesalePurchaseListView() {
       toast.error("No purchases found to export in this date range");
       return;
     }
+    // Item-wise: one row per purchase line with tax split (invoice columns repeated on each line)
     const headers = [
       "Sl No",
       "Date",
       "Vendor Name",
       "Invoice No",
-      "Total Items",
-      "Total Amount",
       "Status",
+      "Item Name",
+      "Qty",
+      "Rate (Excl. Tax)",
+      "GST Rate %",
+      "Excluding Tax",
+      "CGST",
+      "SGST",
+      "IGST",
+      "Including Tax",
+      "Invoice Total",
     ];
-    const rows = filteredPurchases.map((p, idx) => [
-      idx + 1,
-      p.date,
-      p.vendorName,
-      p.invoiceNo,
-      p.totalItems,
-      p.totalAmount,
-      p.status,
-    ]);
-    downloadCsv(`Purchase_List_${fromDate}_to_${toDate}`, headers, rows);
-    toast.success(`Exported ${filteredPurchases.length} Purchase Invoices to CSV!`);
+    const r2 = (n: number | undefined) => Math.round((Number(n) || 0) * 100) / 100;
+    let sl = 0;
+    const rows = filteredPurchases.flatMap((p) => {
+      const lines = p.lines && p.lines.length > 0 ? p.lines : [null];
+      return lines.map((l) => {
+        sl += 1;
+        const taxable = l ? r2(l.taxableValue || l.qty * (l.rateExclGst || 0)) : 0;
+        const tax = l ? r2((l.cgst || 0) + (l.sgst || 0) + (l.igst || 0)) : 0;
+        return [
+          sl,
+          p.date,
+          p.vendorName,
+          p.invoiceNo,
+          p.status,
+          l ? l.skuName : "(no item lines)",
+          l ? l.qty : "",
+          l ? r2(l.rateExclGst) : "",
+          l ? l.gstPercent : "",
+          l ? taxable : "",
+          l ? r2(l.cgst) : "",
+          l ? r2(l.sgst) : "",
+          l ? r2(l.igst) : "",
+          l ? r2(l.netAmount || taxable + tax) : "",
+          r2(p.totalAmount),
+        ];
+      });
+    });
+    downloadCsv(`Purchase_Items_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${rows.length} item lines from ${filteredPurchases.length} purchases`);
+  };
+
+  const handlePrintRow = async (p: PurchaseRecord) => {
+    const ok = await printPurchaseVoucher(purchaseServerKey(p), {
+      id: p.id,
+      po_number: p.invoiceNo,
+      po_date: p.date,
+      status: p.status,
+      is_inter_state: Boolean(p.isInterState),
+      vendor: { name: p.vendorName },
+      items: (p.lines || []).map((l) => ({
+        product_name: l.skuName,
+        quantity: l.qty,
+        unit_price: l.rateExclGst || 0,
+        tax_rate: l.gstPercent,
+        tax_amount: (l.cgst || 0) + (l.sgst || 0) + (l.igst || 0),
+        total_amount: l.netAmount || l.lineTotal || 0,
+      })),
+    });
+    if (!ok) toast.error("Please allow pop-ups to print the purchase invoice.");
   };
 
   const handleAiPriceCheck = () => {
@@ -389,7 +439,19 @@ export function WholesalePurchaseListView() {
                         </button>
                       )}
                     </td>
-                    <td className="py-2.5 px-4 text-center">
+                    <td className="py-2.5 px-4 text-center whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handlePrintRow(p);
+                        }}
+                        title="Print purchase invoice"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 mr-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded shadow-2xs transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Print
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
