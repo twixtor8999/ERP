@@ -3180,14 +3180,8 @@ def _resolve_customer_branch_scope(
     return req_bid, False
 
 
-@router.get("/customers")
-def list_admin_customers(
-    search: str | None = None,
-    limit: int = Query(default=5000, ge=1, le=10000),
-    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
-    current_user: AuthContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> list[dict[str, Any]]:
+def _scoped_customers_stmt(db: Session, current_user: AuthContext, x_branch_id: str | None):
+    """Customers visible in the active branch (HQ also sees unassigned), excluding deleted ones."""
     eff_bid, is_hq = _resolve_customer_branch_scope(db, current_user.organization_id, x_branch_id)
     stmt = (
         select(Customer)
@@ -3204,6 +3198,128 @@ def list_admin_customers(
     deleted_customer_ids = _active_deleted_ids(db, current_user.organization_id, ("customer",))
     if deleted_customer_ids:
         stmt = stmt.where(Customer.id.not_in(deleted_customer_ids))
+    return stmt
+
+
+def _route_village_key_lookup(db: Session, org_id: str) -> tuple[dict[tuple[str, str], str], dict[str, str]]:
+    vkey_lookup: dict[tuple[str, str], str] = {}
+    vkey_by_village: dict[str, str] = {}
+    raw_vkey = _load_json_setting(_org_setting_row(db, org_id, "route_village_keys"))
+    for r_name, v_map in raw_vkey.items():
+        if not isinstance(v_map, dict):
+            continue
+        r_low = str(r_name).strip().lower()
+        for v_name, v_code in v_map.items():
+            v_low = str(v_name).strip().lower()
+            code_str = str(v_code).strip()
+            if code_str:
+                vkey_lookup[(r_low, v_low)] = code_str
+                vkey_by_village.setdefault(v_low, code_str)
+    return vkey_lookup, vkey_by_village
+
+
+def _customer_village_route(c: Customer) -> tuple[Any, str, str]:
+    addr = c.addresses[0] if c.addresses else None
+    village = (addr.city if addr and addr.city else "Bijapur").strip()
+    if "http" in village or "maps" in village:
+        village = "Bijapur"
+    raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
+    route = raw_route if raw_route and raw_route.lower() != "main" else village
+    return addr, village, route
+
+
+CUSTOMER_EXPORT_COLUMNS = [
+    "Sl No", "DC Name", "customer code", "State", "District", "Taluk", "Office Name", "Village", "Pincode",
+    "Customer Name", "GstNumber", "Shop Type", "Shop Name", "Landmark", "Route", "Created At", "Last Called",
+    "Old Balance", "Installed By", "Last Order date", "Last Order Total", "Created By", "Crm", "Telecaller",
+    "latitude", "longitude", "lastVisitedAt",
+]
+
+
+@router.get("/customers/export", dependencies=[Depends(require_admin_user)])
+def export_admin_customers(
+    include_phone: bool = False,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Customer export rows. Standard export never contains phone numbers; N Export (include_phone) adds them.
+
+    Last order date / total come from ONE grouped window query — no per-customer queries.
+    """
+    org_id = current_user.organization_id
+    customers = db.scalars(_scoped_customers_stmt(db, current_user, x_branch_id).order_by(Customer.created_at.desc())).unique().all()
+    branch_names = {b.id: b.branch_name for b in db.scalars(select(Branch).where(Branch.organization_id == org_id)).all()}
+
+    ranked = (
+        select(
+            Order.customer_id.label("cid"),
+            Order.order_date.label("od"),
+            Order.total_amount.label("tot"),
+            func.row_number()
+            .over(partition_by=Order.customer_id, order_by=(Order.order_date.desc(), Order.created_at.desc()))
+            .label("rn"),
+        )
+        .where(Order.organization_id == org_id, func.upper(Order.status).not_in(("CANCELLED", "DELETED")))
+        .subquery()
+    )
+    last_order = {cid: (od, tot) for cid, od, tot in db.execute(select(ranked.c.cid, ranked.c.od, ranked.c.tot).where(ranked.c.rn == 1)).all()}
+
+    headers = list(CUSTOMER_EXPORT_COLUMNS)
+    if include_phone:
+        headers.insert(headers.index("Customer Name") + 1, "Phone")
+    rows: list[list[Any]] = []
+    ids: list[str] = []
+    for c in customers:
+        disp_name = c.display_name or c.first_name or "Customer"
+        if not is_valid_real_customer(disp_name, c.phone):
+            continue
+        addr, village, route = _customer_village_route(c)
+        od, tot = last_order.get(c.id, (None, None))
+        row: list[Any] = [
+            len(rows) + 1,
+            branch_names.get(c.branch_id or "", ""),
+            c.customer_code,
+            addr.state if addr else "",
+            "",  # District is not captured on customer records yet
+            "",  # Taluk
+            "",  # Office Name
+            village,
+            addr.postal_code if addr else "",
+            disp_name,
+            c.gstin or "",
+            (c.customer_type or "").title(),
+            c.company_name or disp_name,
+            (addr.landmark if addr and addr.landmark and addr.landmark != route else "") or "",
+            route,
+            c.created_at.date().isoformat() if c.created_at else "",
+            "",  # Last Called
+            float(c.current_balance or 0),
+            "",  # Installed By
+            od.isoformat() if od else "",
+            float(tot) if tot is not None else "",
+            "",  # Created By
+            "",  # Crm
+            "",  # Telecaller
+            "", "", "",  # latitude, longitude, lastVisitedAt
+        ]
+        if include_phone:
+            row.insert(headers.index("Phone"), c.phone or "")
+        rows.append(row)
+        ids.append(c.id)
+    # ids[i] belongs to rows[i] so the screen can export exactly the customers in its current filter
+    return {"headers": headers, "rows": rows, "ids": ids}
+
+
+@router.get("/customers")
+def list_admin_customers(
+    search: str | None = None,
+    limit: int = Query(default=5000, ge=1, le=10000),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = _scoped_customers_stmt(db, current_user, x_branch_id)
     if search and search.strip():
         s = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -3219,30 +3335,7 @@ def list_admin_customers(
     stmt = stmt.order_by(Customer.created_at.desc()).limit(limit)
     customers = db.scalars(stmt).unique().all()
 
-    vkey_lookup: dict[tuple[str, str], str] = {}
-    vkey_by_village: dict[str, str] = {}
-    vkey_setting = db.scalar(
-        select(OrganizationSetting).where(
-            OrganizationSetting.organization_id == current_user.organization_id,
-            OrganizationSetting.setting_key == "route_village_keys",
-        )
-    )
-    if vkey_setting and vkey_setting.setting_value:
-        try:
-            raw_vkey = json.loads(vkey_setting.setting_value)
-            if isinstance(raw_vkey, dict):
-                for r_name, v_map in raw_vkey.items():
-                    if not isinstance(v_map, dict):
-                        continue
-                    r_low = str(r_name).strip().lower()
-                    for v_name, v_code in v_map.items():
-                        v_low = str(v_name).strip().lower()
-                        code_str = str(v_code).strip()
-                        if code_str:
-                            vkey_lookup[(r_low, v_low)] = code_str
-                            vkey_by_village.setdefault(v_low, code_str)
-        except Exception:
-            pass
+    vkey_lookup, vkey_by_village = _route_village_key_lookup(db, current_user.organization_id)
 
     kname_by_phone: dict[str, str] = {}
     kname_setting = db.scalar(
@@ -3266,12 +3359,7 @@ def list_admin_customers(
         if not is_valid_real_customer(disp_name, c.phone):
             continue
         company = c.company_name or disp_name
-        addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
-        village = (addr.city if addr and addr.city else "Bijapur").strip()
-        if "http" in village or "maps" in village:
-            village = "Bijapur"
-        raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
-        route = raw_route if raw_route and raw_route.lower() != "main" else village
+        addr, village, route = _customer_village_route(c)
         village_key = vkey_lookup.get((route.lower(), village.lower())) or vkey_by_village.get(village.lower()) or "Nil"
         phone_key = (c.phone or "").strip().replace(" ", "")
 
