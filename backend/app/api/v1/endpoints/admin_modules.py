@@ -1061,22 +1061,34 @@ def list_product_last_received(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    """variant id -> last stock receipt time (purchase / transfer in / stock split), for Aging Stock only.
+    """variant id -> last stock receipt date (PurchaseOrder.order_date for purchases, else receipt IST date).
 
     Kept out of GET /products: it scans the large stock_movements table, and every screen loads products.
     """
+    is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+    mv_date_expr = (
+        func.cast(func.timezone("Asia/Kolkata", StockMovement.created_at), Date)
+        if is_pg
+        else func.date(StockMovement.created_at)
+    )
+    receipt_date_expr = func.coalesce(PurchaseOrder.order_date, mv_date_expr)
+    stmt = (
+        select(StockMovement.product_variant_id, func.max(receipt_date_expr))
+        .outerjoin(
+            PurchaseOrder,
+            (StockMovement.reference_id == PurchaseOrder.id) & (StockMovement.movement_type == "PURCHASE"),
+        )
+        .where(
+            StockMovement.organization_id == current_user.organization_id,
+            StockMovement.quantity > 0,
+            StockMovement.movement_type.in_(("PURCHASE", "IN", "TRANSFER_IN", "SPLIT")),
+        )
+        .group_by(StockMovement.product_variant_id)
+    )
     return {
-        vid: ts.isoformat()
-        for vid, ts in db.execute(
-            select(StockMovement.product_variant_id, func.max(StockMovement.created_at))
-            .where(
-                StockMovement.organization_id == current_user.organization_id,
-                StockMovement.quantity > 0,
-                StockMovement.movement_type.in_(("PURCHASE", "IN", "TRANSFER_IN", "SPLIT")),
-            )
-            .group_by(StockMovement.product_variant_id)
-        ).all()
-        if ts
+        vid: (dt.isoformat() if hasattr(dt, "isoformat") else str(dt))
+        for vid, dt in db.execute(stmt).all()
+        if vid and dt
     }
 
 
