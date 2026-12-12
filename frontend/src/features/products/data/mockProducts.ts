@@ -17,6 +17,7 @@ export interface SkuProduct {
   status: "Active" | "Inactive";
   added: string; // date YYYY-MM-DD
   image?: string;
+  variantId?: string; // backend product_variant id (batch margins, stock lookups)
 }
 
 export const INITIAL_SKUS: SkuProduct[] = [];
@@ -95,6 +96,7 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
       stock: Math.max(0, stock),
       min: Number(p.min_stock ?? rt?.minStock ?? 0) || 0,
       image: p.image_url || undefined,
+      variantId: v?.id ? String(v.id) : undefined,
       status: p.is_active === false || stock <= 0 ? "Inactive" : "Active",
       added,
     };

@@ -110,3 +110,34 @@ def test_aging_falls_back_to_creation_date(db_session: Session):
     ids = _seed_crm_order_env(db_session)
     row = _product_row(db_session, ids)
     assert row["last_received_at"] == row["created_at"]
+
+
+def test_batch_margins_fifo_consumes_old_batches_before_start(db_session: Session):
+    """Issue 5: batch-wise margin — sales before the period start use up the oldest purchase batch first."""
+    from app.api.v1.endpoints.admin_modules import list_product_batch_margins
+
+    ids = _seed_crm_order_env(db_session)
+    wh = db_session.scalar(select(StockBalance.warehouse_id).where(StockBalance.product_variant_id == ids["var_id"]).limit(1))
+    now = datetime.now(UTC)
+
+    def mv(mtype: str, qty: str, cost: str, days_ago: int, ref: str) -> None:
+        db_session.add(StockMovement(
+            id=str(uuid.uuid4()), organization_id=ids["org_id"], branch_id=ids["b1_id"], warehouse_id=wh,
+            product_variant_id=ids["var_id"], movement_type=mtype, quantity=Decimal(qty), unit_cost=Decimal(cost),
+            reference_type="PURCHASE_INVOICE", reference_id=ref, created_at=now - timedelta(days=days_ago),
+        ))
+
+    mv("PURCHASE", "10", "20", 30, "INV-A")
+    mv("PURCHASE", "10", "25", 10, "INV-B")
+    mv("SALES_FINALIZATION", "-12", "0", 5, "ORD-1")  # before period start
+    mv("SALES_FINALIZATION", "-3", "0", 0, "ORD-2")   # inside period: must not be pre-consumed
+    db_session.commit()
+
+    rows = list_product_batch_margins(
+        start_date=(now - timedelta(days=2)).date(), current_user=_make_user(ids["org_id"], ids["b1_id"]), db=db_session
+    )
+    mine = sorted((r for r in rows if r["variant_id"] == ids["var_id"]), key=lambda r: r["batch_no"])
+    assert [(r["reference"], r["unit_cost"], r["remaining_at_start"]) for r in mine] == [("INV-A", 20.0, 0.0), ("INV-B", 25.0, 8.0)]
+
+    all_time = list_product_batch_margins(start_date=None, current_user=_make_user(ids["org_id"], ids["b1_id"]), db=db_session)
+    assert all(r["remaining_at_start"] == r["received_qty"] for r in all_time)

@@ -1054,6 +1054,79 @@ def delete_admin_product(
     }
 
 
+BATCH_INWARD_TYPES = ("PURCHASE", "IN")
+BATCH_SALE_TYPES = ("SALES_FINALIZATION", "POS_SALE")
+
+
+@router.get("/products/batch-margins")
+def list_product_batch_margins(
+    start_date: date | None = None,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Purchase batches (GRN receipts) per variant with the quantity still unsold at ``start_date`` (FIFO).
+
+    Batch = one purchase stock receipt (same invoice + same cost grouped). Units sold before ``start_date``
+    are consumed oldest-batch-first, so the client can allocate the period's sales to batches FIFO.
+    Two grouped queries only — no per-SKU loops against the DB.
+    """
+    org_id = current_user.organization_id
+    batch_rows = db.execute(
+        select(
+            StockMovement.product_variant_id,
+            StockMovement.reference_id,
+            StockMovement.unit_cost,
+            func.min(StockMovement.created_at),
+            func.sum(StockMovement.quantity),
+        )
+        .where(
+            StockMovement.organization_id == org_id,
+            StockMovement.movement_type.in_(BATCH_INWARD_TYPES),
+            StockMovement.quantity > 0,
+        )
+        .group_by(StockMovement.product_variant_id, StockMovement.reference_id, StockMovement.unit_cost)
+    ).all()
+
+    consumed_before: dict[str, Decimal] = {}
+    if start_date is not None:
+        start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(UTC)
+        consumed_before = {
+            vid: -Decimal(str(q or 0))
+            for vid, q in db.execute(
+                select(StockMovement.product_variant_id, func.sum(StockMovement.quantity))
+                .where(
+                    StockMovement.organization_id == org_id,
+                    StockMovement.movement_type.in_(BATCH_SALE_TYPES),
+                    StockMovement.created_at < start_dt,
+                )
+                .group_by(StockMovement.product_variant_id)
+            ).all()
+        }
+
+    by_variant: dict[str, list[dict[str, Any]]] = {}
+    for vid, ref, unit_cost, received_at, qty in sorted(batch_rows, key=lambda r: (r[0], r[3] or datetime.min)):
+        by_variant.setdefault(vid, []).append(
+            {"reference": ref, "unit_cost": Decimal(str(unit_cost or 0)), "received_at": received_at, "qty": Decimal(str(qty or 0))}
+        )
+
+    out: list[dict[str, Any]] = []
+    for vid, batches in by_variant.items():
+        to_consume = max(Decimal("0"), consumed_before.get(vid, Decimal("0")))
+        for idx, b in enumerate(batches, start=1):
+            used = min(b["qty"], to_consume)
+            to_consume -= used
+            out.append({
+                "variant_id": vid,
+                "batch_no": idx,
+                "reference": b["reference"],
+                "received_at": b["received_at"].isoformat() if b["received_at"] else None,
+                "unit_cost": float(b["unit_cost"]),
+                "received_qty": float(b["qty"]),
+                "remaining_at_start": float(b["qty"] - used),
+            })
+    return out
+
+
 @router.get("/products/lookup/barcode/{barcode}")
 def lookup_product_by_barcode(
     barcode: str,
