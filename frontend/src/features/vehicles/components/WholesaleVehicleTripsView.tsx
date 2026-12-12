@@ -15,6 +15,7 @@ import {
   getStoredTrips,
   saveStoredTrips,
   loadTripsFromApi,
+  tripRunningCost,
   type VehicleTripRecord,
 } from "../data/mockVehicles";
 import { WholesaleVehicleTripDetailEditView } from "./WholesaleVehicleTripDetailEditView";
@@ -95,7 +96,7 @@ export function WholesaleVehicleTripsView() {
         acc.netSales += t.netSales;
         acc.totalKm += t.totalKm;
         acc.fixedRent += t.fixedRent;
-        acc.otherCost += t.otherCost;
+        acc.otherCost += tripRunningCost(t);
         acc.totalRent += t.totalRent;
         return acc;
       },
@@ -351,7 +352,7 @@ export function WholesaleVehicleTripsView() {
                       ₹{t.fixedRent.toLocaleString()}
                     </td>
                     <td className="py-2 px-3 border-r border-slate-100 text-right text-slate-600">
-                      ₹{t.otherCost.toLocaleString()}
+                      ₹{tripRunningCost(t).toLocaleString()}
                     </td>
                     <td className="py-2 px-3 border-r border-slate-100 text-right font-bold text-blue-700">
                       ₹{t.totalRent.toLocaleString()}

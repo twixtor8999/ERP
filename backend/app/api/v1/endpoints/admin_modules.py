@@ -4865,6 +4865,30 @@ def list_admin_expenses(
     return results
 
 
+def _next_expense_number(db: Session, org_id: str) -> str:
+    count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
+    exp_num = f"EXP-{count + 1:04d}"
+    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
+        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
+    return exp_num
+
+
+def _get_or_create_expense_category(db: Session, org_id: str, name: str) -> ExpenseCategory:
+    cat_name = (name or "Office Expenses").strip()[:100] or "Office Expenses"
+    exp_cat = db.scalar(
+        select(ExpenseCategory).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.name.ilike(cat_name))
+    )
+    if exp_cat:
+        return exp_cat
+    cat_code = re.sub(r"[^A-Z0-9]+", "_", cat_name.upper()).strip("_")[:40] or "EXP"
+    if db.scalar(select(ExpenseCategory.id).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.code == cat_code)):
+        cat_code = f"{cat_code[:35]}_{uuid.uuid4().hex[:4].upper()}"
+    exp_cat = ExpenseCategory(id=str(uuid.uuid4()), organization_id=org_id, name=cat_name, code=cat_code)
+    db.add(exp_cat)
+    db.flush()
+    return exp_cat
+
+
 @router.post("/expenses", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_expense(
     payload: CreateExpensePayload,
@@ -4893,10 +4917,7 @@ def create_admin_expense(
                 detail=f"Duplicate Expense Warning: An expense of ₹{payload.amount:.2f} to '{paid_to_clean}' was already logged recently ({duplicate.expense_number}). If this is a separate expense, enable 'Allow Duplicate'.",
             )
 
-    count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
-    exp_num = f"EXP-{count + 1:04d}"
-    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
-        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
+    exp_num = _next_expense_number(db, org_id)
     eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
     target_branch = eff_branch_id or current_user.active_branch_id
     if not target_branch:
@@ -4911,25 +4932,7 @@ def create_admin_expense(
         except ValueError:
             pass
 
-    cat_name = (payload.category or "Office Expenses").strip()[:100] or "Office Expenses"
-    exp_cat = db.scalar(
-        select(ExpenseCategory).where(
-            ExpenseCategory.organization_id == org_id,
-            ExpenseCategory.name.ilike(cat_name),
-        )
-    )
-    if not exp_cat:
-        cat_code = re.sub(r"[^A-Z0-9]+", "_", cat_name.upper()).strip("_")[:40] or "EXP"
-        if db.scalar(select(ExpenseCategory.id).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.code == cat_code)):
-            cat_code = f"{cat_code[:35]}_{uuid.uuid4().hex[:4].upper()}"
-        exp_cat = ExpenseCategory(
-            id=str(uuid.uuid4()),
-            organization_id=org_id,
-            name=cat_name,
-            code=cat_code,
-        )
-        db.add(exp_cat)
-        db.flush()
+    exp_cat = _get_or_create_expense_category(db, org_id, payload.category or "Office Expenses")
 
     tag_parts = [f"[MODE:{mode_clean}]"]
     if payload.category:
@@ -6526,13 +6529,108 @@ class CreateTripPayload(BaseModel):
     stops: list[CreateTripStopPayload] = []
 
 
-class CompleteTripPayload(BaseModel):
-    fuel_expense: Decimal = Decimal("0.00")
-    toll_expense: Decimal = Decimal("0.00")
-    driver_allowance: Decimal = Decimal("0.00")
+class TripExpensesPayload(BaseModel):
+    fuel_expense: Decimal = Field(default=Decimal("0.00"), ge=0)
+    toll_expense: Decimal = Field(default=Decimal("0.00"), ge=0)
+    driver_allowance: Decimal = Field(default=Decimal("0.00"), ge=0)  # fixed vehicle rent for the trip
+    start_odometer: int | None = Field(default=None, ge=0)
+    end_odometer: int | None = Field(default=None, ge=0)
+
+
+class CompleteTripPayload(TripExpensesPayload):
     cod_collected: Decimal = Decimal("0.00")
-    end_odometer: int | None = None
     notes: str | None = None
+
+
+# (kind, amount attribute, expense category, sub category, paid_to); BILL tag = TRIP-<trip id>[-KIND]
+_TRIP_EXPENSE_KINDS = (
+    ("", "driver_allowance", "Vehicle Rent", "Trip Vehicle Rent", None),
+    ("-FUEL", "fuel_expense", "Vehicle Fuel & Diesel", "Trip Diesel Expense", "Petrol Pump / Fuel"),
+    ("-TOLL", "toll_expense", "Vehicle Toll & Other", "Trip Toll / Loading / Other", "Toll / Loading / Other"),
+)
+
+
+def _sync_trip_expenses(db: Session, trip: DeliveryTrip) -> None:
+    """Mirror a trip's rent / diesel / toll into Expenses exactly once per trip (update in place on re-save)."""
+    vehicle = db.get(Vehicle, trip.vehicle_id) if trip.vehicle_id else None
+    veh_no = vehicle.vehicle_number if vehicle else (trip.route_name or "")
+    for suffix, attr, cat_name, sub_name, paid_to in _TRIP_EXPENSE_KINDS:
+        amount = Decimal(str(getattr(trip, attr) or 0)).quantize(Decimal("0.01"))
+        bill = f"TRIP-{trip.id}{suffix}"
+        existing = db.scalars(
+            select(Expense).where(
+                Expense.organization_id == trip.organization_id,
+                Expense.description.like(f"%[BILL:{bill}]%"),
+            )
+        ).all()
+        if amount <= 0:
+            for e in existing:
+                db.delete(e)
+            continue
+        desc = (
+            f"[MODE:Cash] [CAT:{cat_name}] [SUB:{sub_name}] [VEH:{veh_no}] [BILL:{bill}] "
+            f"{sub_name} for {veh_no} on {trip.trip_date.isoformat()} ({trip.trip_number})"
+        )
+        if existing:
+            keep, *dupes = existing
+            for e in dupes:
+                db.delete(e)
+            keep.amount = keep.total_amount = amount
+            keep.expense_date = trip.trip_date
+            keep.description = desc
+            continue
+        db.add(
+            Expense(
+                id=str(uuid.uuid4()),
+                organization_id=trip.organization_id,
+                branch_id=trip.branch_id,
+                category_id=_get_or_create_expense_category(db, trip.organization_id, cat_name).id,
+                expense_number=_next_expense_number(db, trip.organization_id),
+                expense_date=trip.trip_date,
+                amount=amount,
+                tax_amount=Decimal("0.00"),
+                total_amount=amount,
+                paid_to=paid_to or f"Vehicle Owner ({veh_no})",
+                description=desc,
+                status="APPROVED",
+            )
+        )
+        db.flush()
+
+
+def _apply_trip_expenses(trip: DeliveryTrip, payload: TripExpensesPayload) -> None:
+    start = payload.start_odometer if payload.start_odometer is not None else trip.start_odometer
+    if payload.end_odometer is not None and start is not None and payload.end_odometer < start:
+        raise HTTPException(status_code=400, detail="End KM cannot be less than Start KM")
+    trip.fuel_expense = payload.fuel_expense
+    trip.toll_expense = payload.toll_expense
+    trip.driver_allowance = payload.driver_allowance
+    if payload.start_odometer is not None:
+        trip.start_odometer = payload.start_odometer
+    if payload.end_odometer is not None:
+        trip.end_odometer = payload.end_odometer
+
+
+def _get_org_trip(db: Session, trip_id: str, org_id: str) -> DeliveryTrip:
+    trip = db.scalar(select(DeliveryTrip).where(DeliveryTrip.id == trip_id, DeliveryTrip.organization_id == org_id))
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    return trip
+
+
+@router.put("/trips/{trip_id}/expenses", dependencies=[Depends(require_admin_user)])
+def save_admin_trip_expenses(
+    trip_id: str,
+    payload: TripExpensesPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Save KM / rent / diesel / toll on an open or closed trip and sync them to Expenses."""
+    trip = _get_org_trip(db, trip_id, current_user.organization_id)
+    _apply_trip_expenses(trip, payload)
+    _sync_trip_expenses(db, trip)
+    db.commit()
+    return {"message": f"Trip {trip.trip_number} expenses saved", "status": trip.status}
 
 
 @router.get("/trips", dependencies=[Depends(require_admin_user)])
@@ -6736,22 +6834,10 @@ def complete_admin_trip(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    trip = db.scalar(
-        select(DeliveryTrip).where(
-            DeliveryTrip.id == trip_id,
-            DeliveryTrip.organization_id == current_user.organization_id,
-        )
-    )
-    if not trip:
-        raise HTTPException(status_code=404, detail="Trip not found")
-
+    trip = _get_org_trip(db, trip_id, current_user.organization_id)
+    _apply_trip_expenses(trip, payload)
     trip.status = "COMPLETED"
-    trip.fuel_expense = payload.fuel_expense
-    trip.toll_expense = payload.toll_expense
-    trip.driver_allowance = payload.driver_allowance
     trip.cod_collected = payload.cod_collected
-    if payload.end_odometer is not None:
-        trip.end_odometer = payload.end_odometer
     if payload.notes:
         trip.notes = f"{trip.notes or ''} [Completion: {payload.notes}]".strip()
 
@@ -6761,23 +6847,7 @@ def complete_admin_trip(
             s.amount_collected = s.amount_to_collect
             s.delivered_at = datetime.now(UTC)
 
-    if payload.fuel_expense > Decimal("0.00"):
-        exp_count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == trip.organization_id)) or 0
-        fuel_exp = Expense(
-            id=str(uuid.uuid4()),
-            organization_id=trip.organization_id,
-            branch_id=trip.branch_id,
-            expense_number=f"EXP-{exp_count + 1:04d}",
-            expense_date=trip.trip_date,
-            amount=payload.fuel_expense,
-            tax_amount=Decimal("0.00"),
-            total_amount=payload.fuel_expense,
-            paid_to="Fuel Station (Diesel)",
-            description=f"Trip {trip.trip_number} ({trip.route_name}) Diesel Expense",
-            status="APPROVED",
-        )
-        db.add(fuel_exp)
-
+    _sync_trip_expenses(db, trip)
     db.commit()
     return {"message": f"Trip {trip.trip_number} completed successfully", "status": "COMPLETED"}
 

@@ -346,18 +346,25 @@ export async function saveVehicleDenomination(payload: {
   return res.data;
 }
 
+export interface TripExpensesInput {
+  fuel_expense?: number;
+  toll_expense?: number;
+  driver_allowance?: number; // fixed vehicle rent
+  start_odometer?: number;
+  end_odometer?: number;
+}
+
 export async function completeTrip(
   tripId: string | number,
-  payload: {
-    fuel_expense?: number;
-    toll_expense?: number;
-    driver_allowance?: number;
-    cod_collected?: number;
-    end_odometer?: number;
-    notes?: string;
-  }
+  payload: TripExpensesInput & { cod_collected?: number; notes?: string }
 ): Promise<any> {
   const res = await apiClient.post(`/api/v1/admin/trips/${tripId}/complete`, payload);
+  return res.data;
+}
+
+/** Save KM / rent / diesel / toll on a trip; the backend mirrors them into Expenses (once per trip). */
+export async function saveTripExpenses(tripId: string | number, payload: TripExpensesInput): Promise<any> {
+  const res = await apiClient.put(`/api/v1/admin/trips/${tripId}/expenses`, payload);
   return res.data;
 }
 

@@ -530,6 +530,11 @@ export async function loadVehiclesFromApi(): Promise<VehicleRecord[]> {
     }));
 }
 
+/** Diesel + toll/loading + other running cost of a trip (excludes fixed rent). */
+export function tripRunningCost(t: Pick<VehicleTripRecord, "dieselCost" | "tollCost" | "otherCost">): number {
+  return (Number(t.dieselCost) || 0) + (Number(t.tollCost) || 0) + (Number(t.otherCost) || 0);
+}
+
 export async function loadTripsFromApi(): Promise<{ trips: VehicleTripRecord[]; inProgressAlert: string | null }> {
   const apiRes = await _fetchTrips();
   const rawList = Array.isArray(apiRes) ? apiRes : (apiRes?.trips || apiRes?.items || []);
@@ -540,7 +545,9 @@ export async function loadTripsFromApi(): Promise<{ trips: VehicleTripRecord[]; 
     const endKm = Number(t.end_odometer) || startKm;
     const fuel = Number(t.fuel_expense) || 0;
     const toll = Number(t.toll_expense) || 0;
-    const fixedRent = Number(t.driver_allowance) || 1400;
+    const isClosed = String(t.status || "").toUpperCase() === "COMPLETED";
+    // Saved rent is authoritative; 1400 is only the suggested default for a trip that has none yet
+    const fixedRent = Number(t.driver_allowance) || (isClosed ? 0 : 1400);
     const invAmt = Number(t.total_invoice_amount) || 0;
     return {
       id: t.id as unknown as number,
@@ -561,7 +568,7 @@ export async function loadTripsFromApi(): Promise<{ trips: VehicleTripRecord[]; 
       tollCost: toll,
       otherCost: 0,
       totalRent: fixedRent + fuel + toll,
-      status: String(t.status || "").toUpperCase() === "COMPLETED" ? "closed" : "in_progress",
+      status: isClosed ? "closed" : "in_progress",
       orders: Array.isArray(t.stops)
         ? t.stops.map((s: any) => ({
             id: s.id || 0,
