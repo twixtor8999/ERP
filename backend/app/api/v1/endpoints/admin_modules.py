@@ -33,6 +33,8 @@ from app.modules.inventory.service import (
     get_cached_crm_orders,
     get_cached_stock_movements,
     invalidate_crm_orders_cache,
+    lock_order_stock_balance,
+    order_sale_warehouses,
     reconcile_organization_inventory,
     record_stock_movement,
     release_order_reservations_on_cancel,
@@ -106,6 +108,7 @@ from app.modules.payments.models import (
 )
 from app.modules.payments.service import _generate_tx_number, _get_or_create_payment_method
 from app.utils.gst import gst_fraction, gst_percent, gst_rate_lookup_values
+from app.utils.ledger import invoice_payment_status, set_invoice_outstanding, settle_invoice
 from app.modules.permissions.models import Permission
 from app.modules.users.context_service import ContextService
 
@@ -8521,6 +8524,32 @@ def get_crm_customer_360(
     }
 
 
+def _apply_server_prices(
+    items: list[QuickOrderItemPayload],
+    resolved: dict[int, ProductVariant],
+    org_id: str,
+) -> None:
+    """Price every line from the catalogue; the browser's unit_price is never trusted.
+
+    Also rejects products of another organisation and non-positive quantities. A product with no
+    selling price set keeps the submitted price only if it is positive (data gap, not a discount).
+    """
+    for idx, it in enumerate(items):
+        variant = resolved[idx]
+        if variant.product is None or variant.product.organization_id != org_id:
+            raise HTTPException(status_code=400, detail=f"Product not found: {it.product_name or it.variant_id}")
+        if it.quantity <= Decimal("0"):
+            raise HTTPException(status_code=400, detail="Item quantity must be greater than zero")
+        catalogue_price = Decimal(str(variant.selling_price or 0))
+        if catalogue_price > Decimal("0"):
+            it.unit_price = catalogue_price
+        elif it.unit_price <= Decimal("0"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"No selling price set for {variant.product.name}. Set the price in SKU master first.",
+            )
+
+
 def _batch_resolve_order_variants(
     db: Session,
     org_id: str,
@@ -8707,6 +8736,10 @@ def place_crm_quick_order(
 
     if not payload.items:
         raise HTTPException(status_code=400, detail="Order must contain at least one item")
+    if payload.paid_amount < Decimal("0.00"):
+        raise HTTPException(status_code=400, detail="Paid amount cannot be negative")
+    resolved_variants = _batch_resolve_order_variants(db, org_id, payload.items)
+    _apply_server_prices(payload.items, resolved_variants, org_id)
 
     # Same-Day Open Order Auto-Merge:
     # If caller specified merge_into_order_id, use it; otherwise automatically merge into
@@ -8761,7 +8794,6 @@ def place_crm_quick_order(
         for ex_it in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all():
             existing_items_by_variant[ex_it.product_variant_id] = ex_it
 
-        resolved_variants = _batch_resolve_order_variants(db, org_id, payload.items)
         reserved_variant_ids: list[str] = []
         for idx, it in enumerate(payload.items):
             variant = resolved_variants[idx]
@@ -8810,9 +8842,9 @@ def place_crm_quick_order(
         if linked_inv:
             linked_inv.subtotal = (linked_inv.subtotal or Decimal("0.00")) + subtotal
             linked_inv.total_amount = (linked_inv.total_amount or Decimal("0.00")) + subtotal
-            linked_inv.balance_amount = max(
-                Decimal("0.00"),
-                linked_inv.total_amount - (linked_inv.paid_amount or Decimal("0.00")),
+            # Moves the customer's Udhaar balance by the same amount
+            set_invoice_outstanding(
+                db, linked_inv, linked_inv.total_amount - (linked_inv.paid_amount or Decimal("0.00"))
             )
 
         db.add(
@@ -8826,7 +8858,6 @@ def place_crm_quick_order(
             )
         )
 
-        customer.current_balance = (customer.current_balance or Decimal("0.00")) + subtotal
         db.commit()
         db.refresh(order)
         invalidate_crm_orders_cache(org_id)
@@ -8909,7 +8940,7 @@ def place_crm_quick_order(
     for it in payload.items:
         subtotal += it.quantity * it.unit_price
 
-    paid = payload.paid_amount
+    paid = min(payload.paid_amount, subtotal)
     balance_due = max(Decimal("0.00"), subtotal - paid)
     pay_status = "PAID" if balance_due == 0 else ("PARTIAL" if paid > 0 else "UNPAID")
 
@@ -8945,7 +8976,6 @@ def place_crm_quick_order(
     db.add(order)
     db.flush()
 
-    resolved_variants = _batch_resolve_order_variants(db, org_id, payload.items)
     reserved_variant_ids: list[str] = []
     for idx, it in enumerate(payload.items):
         variant = resolved_variants[idx]
@@ -9973,6 +10003,89 @@ class UpdateCrmOrderStagePayload(BaseModel):
     idempotency_key: str | None = None
 
 
+def _match_returned_items(
+    order_items: list[OrderItem],
+    returned_items: list["ReturnedItemPayload"] | None,
+    restock_all: bool,
+    default_reason: str,
+) -> list[tuple[OrderItem, Decimal, str]]:
+    """Map returned item names/qtys onto order lines (qty capped at the ordered qty)."""
+    matched: list[tuple[OrderItem, Decimal, str]] = []
+    if restock_all and not returned_items:
+        for oi in order_items:
+            if (oi.quantity or Decimal("0")) > Decimal("0"):
+                matched.append((oi, Decimal(str(oi.quantity)), default_reason))
+    elif returned_items:
+        by_name = {(oi.product_name or "").strip().lower(): oi for oi in order_items}
+        for ri in returned_items:
+            qty_val = Decimal(str(ri.qty or 0))
+            if qty_val <= Decimal("0"):
+                continue
+            rname = (ri.name or "").strip().lower()
+            matched_oi = by_name.get(rname)
+            if not matched_oi and rname:
+                matched_oi = next(
+                    (oi for k, oi in by_name.items() if k and (k in rname or rname in k)),
+                    None,
+                )
+            if not matched_oi:
+                continue
+            capped_qty = min(qty_val, Decimal(str(matched_oi.quantity or qty_val)))
+            if capped_qty > Decimal("0"):
+                matched.append((matched_oi, capped_qty, (ri.reason or default_reason).strip()))
+    return matched
+
+
+def _order_invoice_for_update(db: Session, order: Order) -> Invoice | None:
+    return db.scalar(
+        select(Invoice)
+        .where(Invoice.order_id == order.id, Invoice.organization_id == order.organization_id)
+        .with_for_update()
+        .limit(1)
+    )
+
+
+def _settle_order_on_delivery(db: Session, order: Order, payload: "UpdateCrmOrderStagePayload") -> None:
+    """Apply returns and money collected at delivery to the invoice and the customer's Udhaar.
+
+    Replaces the old "delivered => PAID" rule: an order is PAID only when what is payable has
+    actually been collected (now or earlier); credit sales stay UNPAID/PARTIAL.
+    """
+    order_items = db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
+    returned_value = sum(
+        (Decimal(str(oi.unit_price or 0)) * qty for oi, qty, _ in _match_returned_items(order_items, payload.returned_items, False, "")),
+        Decimal("0.00"),
+    )
+    has_amounts = payload.cash_paid is not None or payload.qr_paid is not None
+    collected: Decimal | None = (
+        Decimal(str(payload.cash_paid or 0)) + Decimal(str(payload.qr_paid or 0)) if has_amounts else None
+    )
+    invoice = _order_invoice_for_update(db, order)
+    if invoice is not None:
+        if collected is None:
+            # Older callers send only a payment mode: that has always meant "collected in full"
+            collected = Decimal(str(invoice.total_amount or 0)) if payload.payment_mode else Decimal("0.00")
+        settle_invoice(db, invoice, returned_value=returned_value, collected=collected)
+        order.payment_status = invoice.payment_status
+        return
+    if (order.payment_status or "").upper() == "PAID":
+        return  # e.g. store order already paid online
+    if collected is None:
+        if payload.payment_mode:
+            order.payment_status = "PAID"
+        return
+    net_due = max(Decimal("0.00"), Decimal(str(order.total_amount or 0)) - returned_value)
+    order.payment_status = invoice_payment_status(net_due - collected, collected)
+
+
+def _close_order_invoice(db: Session, order: Order, invoice_status: str) -> None:
+    """Cancelled / fully returned order: nothing is owed for it any more."""
+    invoice = _order_invoice_for_update(db, order)
+    if invoice is not None:
+        set_invoice_outstanding(db, invoice, Decimal("0.00"))
+        invoice.status = invoice_status
+
+
 def _restock_order_items_on_return_or_cancel(
     db: Session,
     org_id: str,
@@ -9998,41 +10111,13 @@ def _restock_order_items_on_return_or_cancel(
     if not order_items:
         return 0.0
 
-    to_restock: list[tuple[OrderItem, Decimal, str]] = []
-    if restock_all and not returned_items:
-        for oi in order_items:
-            if (oi.quantity or Decimal("0")) > Decimal("0"):
-                to_restock.append((oi, Decimal(str(oi.quantity)), default_reason))
-    elif returned_items:
-        by_name = { (oi.product_name or "").strip().lower(): oi for oi in order_items }
-        for ri in returned_items:
-            qty_val = Decimal(str(ri.qty or 0))
-            if qty_val <= Decimal("0"):
-                continue
-            rname = (ri.name or "").strip().lower()
-            matched_oi = by_name.get(rname)
-            if not matched_oi and rname:
-                matched_oi = next(
-                    (oi for k, oi in by_name.items() if k and (k in rname or rname in k)),
-                    None,
-                )
-            if not matched_oi:
-                continue
-            capped_qty = min(qty_val, Decimal(str(matched_oi.quantity or qty_val)))
-            if capped_qty > Decimal("0"):
-                to_restock.append((matched_oi, capped_qty, (ri.reason or default_reason).strip()))
+    to_restock = _match_returned_items(order_items, returned_items, restock_all, default_reason)
+    sale_wh = order_sale_warehouses(db, org_id, order.id)
 
     total_restocked = Decimal("0.0000")
     for oi, restock_qty, note_reason in to_restock:
-        sb = db.scalar(
-            select(StockBalance)
-            .where(
-                StockBalance.organization_id == org_id,
-                StockBalance.product_variant_id == oi.product_variant_id,
-            )
-            .with_for_update()
-            .limit(1)
-        )
+        # Back into the warehouse the sale was deducted from
+        sb = lock_order_stock_balance(db, org_id, oi.product_variant_id, sale_wh.get(oi.product_variant_id))
         if not sb:
             continue
         sb.quantity_on_hand = Decimal(str(sb.quantity_on_hand or 0)) + restock_qty
@@ -10138,6 +10223,7 @@ def update_crm_order_stage(
                 "db_status": order.status,
                 "restocked_qty": replayed_restocked,
             }
+        prev_status = (order.status or "").upper()
         if effective_idem_key:
             order.delivery_notes = _upsert_delivery_note_tag(order.delivery_notes, "IDEM", effective_idem_key)
         if payload.vehicle_no and payload.vehicle_no.strip():
@@ -10341,8 +10427,9 @@ def update_crm_order_stage(
         elif stage == "completed":
             order.status = "DELIVERED"
             order.delivered_at = now_utc
-            order.payment_status = "PAID"
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
+            if prev_status != "DELIVERED":  # settle once; a repeated "completed" must not re-apply payments
+                _settle_order_on_delivery(db, order, payload)
             if payload.payment_mode:
                 pm_upper = payload.payment_mode.strip().upper()
                 order.payment_method = "QR" if pm_upper == "QR" else ("CASH_AND_QR" if "SPLIT" in pm_upper or ("CASH" in pm_upper and "QR" in pm_upper) else "CASH")
@@ -10373,6 +10460,7 @@ def update_crm_order_stage(
                 default_reason=reason,
                 actor_id=current_user.user_id,
             )
+            _close_order_invoice(db, order, "RETURNED")
         elif stage == "cancelled":
             cancel_reason = payload.cancel_reason or "Cancelled by admin"
             order.status = "CANCELLED"
@@ -10385,7 +10473,8 @@ def update_crm_order_stage(
                 reason=cancel_reason,
                 actor_id=current_user.user_id,
             )
-        
+            _close_order_invoice(db, order, "CANCELLED")
+
         db.commit()
         invalidate_crm_orders_cache(org_id)
         order_variant_ids = [

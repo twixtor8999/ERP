@@ -23,6 +23,7 @@ from app.modules.inventory.models import (
 )
 from app.modules.orders.models import Order, OrderItem
 from app.modules.products.models import Product, ProductVariant
+from app.utils.ledger import set_invoice_outstanding
 
 
 _STOCK_MOVEMENT_CACHE_LOCK = threading.Lock()
@@ -150,6 +151,47 @@ def record_stock_movement(
     return mv
 
 
+def lock_order_stock_balance(
+    db: Session,
+    org_id: str,
+    variant_id: str,
+    warehouse_id: str | None = None,
+) -> StockBalance | None:
+    """Row-lock the StockBalance an order's stock actually sits in.
+
+    An order reserves from one warehouse row (InventoryReservation.warehouse_id); finalising,
+    releasing, editing and restocking must use that same row, otherwise the reserved quantity stays
+    stuck on one row while on-hand is deducted from another. Falls back to the fullest row only for
+    legacy records with no warehouse.
+    """
+    base = select(StockBalance).where(
+        StockBalance.organization_id == org_id,
+        StockBalance.product_variant_id == variant_id,
+    )
+    if warehouse_id:
+        sb = db.scalar(base.where(StockBalance.warehouse_id == warehouse_id).with_for_update().limit(1))
+        if sb is not None:
+            return sb
+    return db.scalar(
+        base.order_by(StockBalance.quantity_on_hand.desc(), StockBalance.id).with_for_update().limit(1)
+    )
+
+
+def order_sale_warehouses(db: Session, org_id: str, order_id: str) -> dict[str, str]:
+    """variant id -> warehouse its sale was deducted from (ORDER_SALE movements), for restocking."""
+    return {
+        vid: wh
+        for vid, wh in db.execute(
+            select(StockMovement.product_variant_id, StockMovement.warehouse_id).where(
+                StockMovement.organization_id == org_id,
+                StockMovement.reference_id == order_id,
+                StockMovement.reference_type == "ORDER_SALE",
+            )
+        ).all()
+        if wh
+    }
+
+
 def reserve_order_item_stock(
     db: Session,
     org_id: str,
@@ -251,15 +293,7 @@ def finalize_order_reservations_to_sales(
     total_finalized = Decimal("0.0000")
     for resv in active_reservations:
         resv.is_released = True
-        sb = db.scalar(
-            select(StockBalance)
-            .where(
-                StockBalance.organization_id == org_id,
-                StockBalance.product_variant_id == resv.product_variant_id,
-            )
-            .with_for_update()
-            .limit(1)
-        )
+        sb = lock_order_stock_balance(db, org_id, resv.product_variant_id, resv.warehouse_id)
         if not sb:
             continue
 
@@ -313,15 +347,7 @@ def release_order_reservations_on_cancel(
         total_released = Decimal("0.0000")
         for resv in active_reservations:
             resv.is_released = True
-            sb = db.scalar(
-                select(StockBalance)
-                .where(
-                    StockBalance.organization_id == org_id,
-                    StockBalance.product_variant_id == resv.product_variant_id,
-                )
-                .with_for_update()
-                .limit(1)
-            )
+            sb = lock_order_stock_balance(db, org_id, resv.product_variant_id, resv.warehouse_id)
             if not sb:
                 continue
             rel_qty = Decimal(str(resv.quantity or 0))
@@ -371,20 +397,13 @@ def release_order_reservations_on_cancel(
 
     # Order was already finalized to Sales: restore on-hand stock once
     order_items = db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)).all()
+    sale_wh = order_sale_warehouses(db, org_id, order.id)
     total_restored = Decimal("0.0000")
     for oi in order_items:
         qty = Decimal(str(oi.quantity or 0))
         if qty <= Decimal("0"):
             continue
-        sb = db.scalar(
-            select(StockBalance)
-            .where(
-                StockBalance.organization_id == org_id,
-                StockBalance.product_variant_id == oi.product_variant_id,
-            )
-            .with_for_update()
-            .limit(1)
-        )
+        sb = lock_order_stock_balance(db, org_id, oi.product_variant_id, sale_wh.get(oi.product_variant_id))
         if not sb:
             continue
         opening_on_hand = Decimal(str(sb.quantity_on_hand or 0))
@@ -441,25 +460,6 @@ def adjust_order_item_quantity(
     if delta == Decimal("0"):
         return {"old_qty": float(old_qty), "new_qty": float(new_qty), "total_amount": float(order.total_amount or 0)}
 
-    sb = db.scalar(
-        select(StockBalance)
-        .where(
-            StockBalance.organization_id == org_id,
-            StockBalance.product_variant_id == oi.product_variant_id,
-        )
-        .with_for_update()
-        .limit(1)
-    )
-    if sb:
-        avail = Decimal(str(sb.quantity_available or 0))
-        if delta > Decimal("0") and avail < delta:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Insufficient Stock. Available Quantity: {avail}. Requested Quantity: {delta}.",
-            )
-        sb.quantity_reserved = max(Decimal("0.0000"), Decimal(str(sb.quantity_reserved or 0)) + delta)
-        _recompute_available(sb)
-
     resv = db.scalar(
         select(InventoryReservation)
         .where(
@@ -472,6 +472,17 @@ def adjust_order_item_quantity(
         .with_for_update()
         .limit(1)
     )
+    sb = lock_order_stock_balance(db, org_id, oi.product_variant_id, resv.warehouse_id if resv else None)
+    if sb:
+        avail = Decimal(str(sb.quantity_available or 0))
+        if delta > Decimal("0") and avail < delta:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient Stock. Available Quantity: {avail}. Requested Quantity: {delta}.",
+            )
+        sb.quantity_reserved = max(Decimal("0.0000"), Decimal(str(sb.quantity_reserved or 0)) + delta)
+        _recompute_available(sb)
+
     if resv:
         if new_qty <= Decimal("0"):
             resv.quantity = Decimal("0.0000")
@@ -499,7 +510,7 @@ def adjust_order_item_quantity(
     if inv:
         inv.subtotal = new_subtotal
         inv.total_amount = order.total_amount
-        inv.balance_amount = max(Decimal("0.00"), inv.total_amount - Decimal(str(inv.paid_amount or 0)))
+        set_invoice_outstanding(db, inv, inv.total_amount - Decimal(str(inv.paid_amount or 0)))
 
     return {"old_qty": float(old_qty), "new_qty": float(new_qty), "total_amount": float(order.total_amount)}
 
