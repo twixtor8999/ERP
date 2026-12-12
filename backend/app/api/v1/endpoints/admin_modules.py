@@ -1262,13 +1262,30 @@ def export_product_catalog(
         .order_by(Product.name)
     ).all()
 
-    categories = {c.id: c.name for c in db.scalars(select(ProductCategory)).all()}
-    uoms = {u.id: u.symbol for u in db.scalars(select(UnitOfMeasure)).all()}
-    taxes = {t.id: t for t in db.scalars(select(ProductTaxConfiguration)).all()}
+    org_id = current_user.organization_id
+    categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(
+        (ProductCategory.organization_id == org_id) | (ProductCategory.organization_id.is_(None))
+    )).all()}
+    uoms = {u.id: u.symbol for u in db.scalars(select(UnitOfMeasure).where(
+        (UnitOfMeasure.organization_id == org_id) | (UnitOfMeasure.organization_id.is_(None))
+    )).all()}
+    taxes = {t.id: t for t in db.scalars(select(ProductTaxConfiguration).where(
+        (ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None))
+    )).all()}
 
-    stocks = {}
-    for sb in db.scalars(select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)).all():
-        stocks[sb.product_variant_id] = stocks.get(sb.product_variant_id, 0.0) + float(sb.quantity_on_hand)
+    stocks: dict[str, float] = {
+        vid: float(q or 0)
+        for vid, q in db.execute(
+            select(StockBalance.product_variant_id, func.sum(StockBalance.quantity_on_hand))
+            .where(StockBalance.organization_id == org_id)
+            .group_by(StockBalance.product_variant_id)
+        ).all()
+    }
+    # One query for every product's variants (was one query per product)
+    variants_by_product: dict[str, list[ProductVariant]] = {}
+    if products:
+        for v in db.scalars(select(ProductVariant).where(ProductVariant.product_id.in_([p.id for p in products]))).all():
+            variants_by_product.setdefault(v.product_id, []).append(v)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -1294,7 +1311,7 @@ def export_product_catalog(
     ])
 
     for p in products:
-        variants = db.scalars(select(ProductVariant).where(ProductVariant.product_id == p.id)).all()
+        variants = variants_by_product.get(p.id, [])
         cat_name = categories.get(p.category_id, "General") if p.category_id else "General"
         uom_symbol = uoms.get(p.uom_id, "pcs") if p.uom_id else "pcs"
         tax_obj = taxes.get(p.tax_config_id) if p.tax_config_id else None
@@ -13726,9 +13743,18 @@ def _build_hsn_gst_order_report_rows(
 ) -> list[dict[str, Any]]:
     """Build 49-column GST & HSN line-item rows for invoiced/delivered orders in [d_from, d_to]."""
     ist = ZoneInfo("Asia/Kolkata")
+    # Effective date = first of delivered/dispatched/placed/created (IST). Bound it in SQL with a 1-day
+    # safety margin each side (exact IST check below) so only the range's orders are loaded.
+    eff_ts = func.coalesce(Order.delivered_at, Order.dispatched_at, Order.placed_at, Order.created_at)
+    lo_utc = datetime.combine(d_from - timedelta(days=1), datetime.min.time(), tzinfo=ist).astimezone(UTC)
+    hi_utc = datetime.combine(d_to + timedelta(days=2), datetime.min.time(), tzinfo=ist).astimezone(UTC)
     stmt = select(Order).where(
         Order.organization_id == org_id,
         Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed"]),
+        or_(
+            and_(eff_ts >= lo_utc, eff_ts < hi_utc),
+            and_(eff_ts.is_(None), Order.order_date.between(d_from, d_to)),
+        ),
     )
     if branch_id:
         stmt = stmt.where(Order.branch_id == branch_id)
