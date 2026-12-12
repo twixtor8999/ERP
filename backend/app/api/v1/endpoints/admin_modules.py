@@ -3177,6 +3177,12 @@ class CreateCustomerPayload(BaseModel):
     address_line2: str | None = None  # Landmark
     city: str | None = None           # Taluka
     district: str | None = None
+    taluk: str | None = None
+    office_name: str | None = None
+    installed_by: str | None = None
+    created_by: str | None = None
+    latitude: str | None = None
+    longitude: str | None = None
     state: str | None = "Karnataka"
     postal_code: str | None = None    # Pincode
     route: str | None = None
@@ -3297,6 +3303,7 @@ def export_admin_customers(
             Order.customer_id.label("cid"),
             Order.order_date.label("od"),
             Order.total_amount.label("tot"),
+            Order.delivery_notes.label("dnotes"),
             func.row_number()
             .over(partition_by=Order.customer_id, order_by=(Order.order_date.desc(), Order.created_at.desc()))
             .label("rn"),
@@ -3304,8 +3311,35 @@ def export_admin_customers(
         .where(Order.organization_id == org_id, func.upper(Order.status).not_in(("CANCELLED", "DELETED")))
         .subquery()
     )
-    last_order = {cid: (od, tot) for cid, od, tot in db.execute(select(ranked.c.cid, ranked.c.od, ranked.c.tot).where(ranked.c.rn == 1)).all()}
+    last_order = {
+        cid: (od, tot, dnotes)
+        for cid, od, tot, dnotes in db.execute(
+            select(ranked.c.cid, ranked.c.od, ranked.c.tot, ranked.c.dnotes).where(ranked.c.rn == 1)
+        ).all()
+    }
 
+    fu_ranked = (
+        select(
+            FollowUp.customer_id.label("cid"),
+            FollowUp.created_at.label("f_at"),
+            Employee.first_name.label("ef"),
+            Employee.last_name.label("el"),
+            func.row_number()
+            .over(partition_by=FollowUp.customer_id, order_by=FollowUp.created_at.desc())
+            .label("rn"),
+        )
+        .outerjoin(Employee, FollowUp.assigned_to == Employee.id)
+        .where(FollowUp.organization_id == org_id)
+        .subquery()
+    )
+    last_call = {
+        cid: (f_at, f"{ef or ''} {el or ''}".strip())
+        for cid, f_at, ef, el in db.execute(
+            select(fu_ranked.c.cid, fu_ranked.c.f_at, fu_ranked.c.ef, fu_ranked.c.el).where(fu_ranked.c.rn == 1)
+        ).all()
+    }
+
+    ist = ZoneInfo("Asia/Kolkata")
     headers = list(CUSTOMER_EXPORT_COLUMNS)
     if include_phone:
         headers.insert(headers.index("Customer Name") + 1, "Phone")
@@ -3316,15 +3350,26 @@ def export_admin_customers(
         if not is_valid_real_customer(disp_name, c.phone):
             continue
         addr, village, route = _customer_village_route(c)
-        od, tot = last_order.get(c.id, (None, None))
+        od, tot, dnotes = last_order.get(c.id, (None, None, None))
+        f_at, tele_name = last_call.get(c.id, (None, ""))
+        if not tele_name and dnotes and "Punched via Telecaller CRM by " in dnotes:
+            tele_name = dnotes.split("Punched via Telecaller CRM by ")[-1].split("[")[0].strip()
+        last_called_str = ""
+        if f_at:
+            dt_ist = f_at.astimezone(ist) if f_at.tzinfo else f_at.replace(tzinfo=UTC).astimezone(ist)
+            last_called_str = dt_ist.date().isoformat()
+        last_visited_str = ""
+        if c.last_visited_at:
+            lv_ist = c.last_visited_at.astimezone(ist) if c.last_visited_at.tzinfo else c.last_visited_at.replace(tzinfo=UTC).astimezone(ist)
+            last_visited_str = lv_ist.strftime("%Y-%m-%d %H:%M")
         row: list[Any] = [
             len(rows) + 1,
             branch_names.get(c.branch_id or "", ""),
             c.customer_code,
             addr.state if addr else "",
-            "",  # District is not captured on customer records yet
-            "",  # Taluk
-            "",  # Office Name
+            (addr.district or "") if addr else "",
+            (addr.taluk or "") if addr else "",
+            (addr.office_name or "") if addr else "",
             village,
             addr.postal_code if addr else "",
             disp_name,
@@ -3334,15 +3379,17 @@ def export_admin_customers(
             (addr.landmark if addr and addr.landmark and addr.landmark != route else "") or "",
             route,
             c.created_at.date().isoformat() if c.created_at else "",
-            "",  # Last Called
+            last_called_str,
             float(c.current_balance or 0),
-            "",  # Installed By
+            c.installed_by or "",
             od.isoformat() if od else "",
             float(tot) if tot is not None else "",
-            "",  # Created By
-            "",  # Crm
-            "",  # Telecaller
-            "", "", "",  # latitude, longitude, lastVisitedAt
+            c.created_by or "",
+            tele_name,  # Crm
+            tele_name,  # Telecaller
+            (addr.latitude or "") if addr else "",
+            (addr.longitude or "") if addr else "",
+            last_visited_str,
         ]
         if include_phone:
             row.insert(headers.index("Phone"), c.phone or "")
@@ -3630,6 +3677,8 @@ def create_admin_customer(
         pan=payload.aadhaar_number.strip() if payload.aadhaar_number else None,
         credit_limit=payload.credit_limit,
         current_balance=Decimal("0.00"),
+        installed_by=(payload.installed_by or "").strip() or None,
+        created_by=(payload.created_by or current_user.email or current_user.phone or "Admin").strip()[:150],
         is_active=True,
     )
     db.add(cust)
@@ -3646,6 +3695,11 @@ def create_admin_customer(
         address_line1=payload.address_line1 or "Vijayapura",
         address_line2=route_val,
         city=city_val,
+        district=(payload.district or "").strip()[:100] or None,
+        taluk=(payload.taluk or "").strip()[:100] or None,
+        office_name=(payload.office_name or "").strip()[:150] or None,
+        latitude=(payload.latitude or "").strip()[:40] or None,
+        longitude=(payload.longitude or "").strip()[:40] or None,
         state=payload.state or "Karnataka",
         postal_code=payload.postal_code or "586101",
         country="India",
@@ -3747,6 +3801,8 @@ async def import_customers_excel(
             email=f"customer_{phone}@siddeshwar.in",
             credit_limit=Decimal("0.00"),
             current_balance=Decimal("0.00"),
+            installed_by=(r.get("installed by") or "").strip()[:150] or None,
+            created_by=(r.get("created by") or current_user.email or current_user.phone or "Import").strip()[:150],
             is_active=True,
         )
         db.add(cust)
@@ -3758,7 +3814,12 @@ async def import_customers_excel(
                 address_line1=f"{shop}, {village}, {route}",
                 address_line2=route,
                 city=village,
-                state="Karnataka",
+                district=(r.get("district") or "").strip()[:100] or None,
+                taluk=(r.get("taluk") or r.get("taluka") or "").strip()[:100] or None,
+                office_name=(r.get("office name") or "").strip()[:150] or None,
+                latitude=(r.get("latitude") or "").strip()[:40] or None,
+                longitude=(r.get("longitude") or "").strip()[:40] or None,
+                state=(r.get("state") or "Karnataka").strip()[:100],
                 postal_code="586101",
                 country="India",
                 is_default=True,

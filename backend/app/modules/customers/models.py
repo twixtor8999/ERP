@@ -1,8 +1,9 @@
 """SQLAlchemy 2.x models for Customers, Addresses, Contacts, and Groups."""
 
+from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import MONEY_TYPE, RATE_TYPE, Base, TimestampMixin, generate_uuid
@@ -86,6 +87,9 @@ class Customer(Base, TimestampMixin):
     credit_period_days: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     opening_balance: Mapped[Decimal] = mapped_column(MONEY_TYPE, default=Decimal("0.00"), nullable=False)
     current_balance: Mapped[Decimal] = mapped_column(MONEY_TYPE, default=Decimal("0.00"), nullable=False)
+    installed_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    last_visited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     addresses: Mapped[list["CustomerAddress"]] = relationship(
@@ -122,6 +126,11 @@ class CustomerAddress(Base, TimestampMixin):
     address_line2: Mapped[str | None] = mapped_column(String(255), nullable=True)
     landmark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     city: Mapped[str] = mapped_column(String(100), nullable=False)
+    district: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    taluk: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    office_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    latitude: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    longitude: Mapped[str | None] = mapped_column(String(40), nullable=True)
     state: Mapped[str] = mapped_column(String(100), nullable=False)
     postal_code: Mapped[str] = mapped_column(String(20), nullable=False)
     country: Mapped[str] = mapped_column(String(100), default="India", nullable=False)
