@@ -4,12 +4,17 @@ import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplat
 export interface PurchaseVoucherVendor {
   name?: string;
   gstin?: string;
+  fssai_no?: string;
   phone?: string;
   address_line1?: string;
   address_line2?: string;
   city?: string;
   state?: string;
   postal_code?: string;
+  bank_holder?: string;
+  bank_name?: string;
+  bank_account_no?: string;
+  bank_branch_ifsc?: string;
 }
 
 export interface PurchaseVoucherBuyer {
@@ -38,13 +43,24 @@ export interface PurchaseVoucherData {
   received_date?: string | null;
   status?: string;
   is_inter_state?: boolean;
+  irn?: string;
+  ack_no?: string;
+  ack_date?: string | null;
+  delivery_note?: string;
+  buyers_order_no?: string;
+  dispatch_doc_no?: string;
   eway_bill_no?: string;
   payment_terms?: string;
   dispatched_through?: string;
   destination?: string;
+  lr_rr_no?: string;
   vehicle_no?: string;
   entered_by?: string;
   terms_of_delivery?: string;
+  bank_holder?: string;
+  bank_name?: string;
+  bank_account_no?: string;
+  bank_branch_ifsc?: string;
   vendor?: PurchaseVoucherVendor;
   buyer?: PurchaseVoucherBuyer;
   items: PurchaseVoucherItem[];
@@ -139,13 +155,15 @@ function amountToWordsIn(amount: number): string {
 const VOUCHER_CSS = `
 .nxpi{width:726px;margin:0 auto;font-family:Arial,Helvetica,sans-serif;color:#000;font-size:11.5px;background:#fff}
 .nxpi *{box-sizing:border-box}
-.nxpi-t{text-align:center;margin-bottom:8px}
-.nxpi-t b{font-size:18px}
+.nxpi-t{display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;margin-bottom:6px}
+.nxpi-t b{font-size:15px;text-align:center}
+.nxpi-tr{display:flex;justify-content:space-between;gap:12px;font-size:11px;padding-left:8px}
+.nxpi-irn{font-size:10.5px;line-height:1.4;margin-bottom:6px;display:grid;grid-template-columns:72px 1fr}
 .nxpi table{width:100%;border-collapse:collapse}
 .nxpi td,.nxpi th{vertical-align:top}
 .nxpi-b{border:1px solid #000}
-.nxpi small{display:block;font-size:10.5px}
-.nxpi-g td{border:1px solid #000;border-top:0;padding:3px 5px;height:36px}
+.nxpi small{display:block;font-size:10px}
+.nxpi-g td{border:1px solid #000;border-top:0;padding:2px 5px;height:28px}
 .nxpi-g td:last-child{border-right:0}
 .nxpi-g td:first-child{border-left:0}
 .nxpi-g tr:last-child td{border-bottom:0}
@@ -223,10 +241,10 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
     .sort(([a], [bRate]) => a - bRate)
     .flatMap<readonly [string, number]>(([rate, amt]) =>
       isIgst
-        ? [[`INPUT IGST @ ${rate}%`, amt]]
+        ? [[`INPUT IGST@${rate}%`, amt]]
         : [
-            [`INPUT CGST @ ${rate / 2}%`, amt / 2],
-            [`INPUT SGST @ ${rate / 2}%`, amt / 2],
+            [`INPUT CGST@${rate / 2}%`, amt / 2],
+            [`INPUT SGST@${rate / 2}%`, amt / 2],
           ]
     );
 
@@ -243,11 +261,16 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
 
   const vAddrParts = [v.address_line1, v.address_line2, v.city, v.postal_code].filter(Boolean);
   const vAddrHtml = vAddrParts.map(esc).join("<br>");
-  const statusUpper = String(data.status || "").toLowerCase();
-  const isApproved = statusUpper === "approved" || statusUpper === "received" || statusUpper === "completed";
   const ourPurNo = `PUR-${String(data.id).slice(-6).toUpperCase()}`;
   const cityMatch = buyerAddr.split(",").map((s) => s.replace(/[-\d\s]+$/, "").trim()).filter(Boolean).pop() || "";
-  const fillPx = Math.max(40, 330 - lines.length * 20);
+  const fillPx = Math.max(40, 290 - lines.length * 20);
+  const vendorUpper = (v.name || "—").toUpperCase();
+  const bankHolder = data.bank_holder || v.bank_holder || "";
+  const bankName = data.bank_name || v.bank_name || "";
+  const bankAcct = data.bank_account_no || v.bank_account_no || "";
+  const bankIfsc = data.bank_branch_ifsc || v.bank_branch_ifsc || "";
+  const hasBank = Boolean(bankHolder || bankName || bankAcct || bankIfsc);
+  const hasIrn = Boolean(data.irn || data.ack_no || data.ack_date);
 
   const box = (label: string, val?: string) =>
     `<td><small>${label}</small><b>${esc(val || "")}</b></td>`;
@@ -273,34 +296,48 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
       `<tr><td class=r><b>Total</b></td><td class=r><b>${fmtInr(totalTaxable)}</b></td><td></td><td class=r><b>${fmtInr(totalGst / 2)}</b></td><td></td><td class=r><b>${fmtInr(totalGst / 2)}</b></td><td class=r><b>${fmtInr(totalGst)}</b></td></tr>`;
 
   return `<div class="nxpi" style="--nxpif:${fillPx}px">
-  <div class="nxpi-t"><b>PURCHASE INVOICE</b></div>
+  <div class="nxpi-t">
+    <span></span>
+    <b>GST INVOICE</b>
+    <div class="nxpi-tr"><i>(ORIGINAL FOR RECIPIENT)</i><b>e-Invoice</b></div>
+  </div>
+  ${
+    hasIrn
+      ? `<div class="nxpi-irn">
+    ${data.irn ? `<span>IRN</span><span>: <b>${esc(data.irn)}</b></span>` : ""}
+    ${data.ack_no ? `<span>Ack No.</span><span>: <b>${esc(data.ack_no)}</b></span>` : ""}
+    ${data.ack_date ? `<span>Ack Date</span><span>: <b>${esc(fmtDate(data.ack_date))}</b></span>` : ""}
+  </div>`
+      : ""
+  }
   <table class="nxpi-b">
     <tr>
-      <td style="width:56%;border-right:1px solid #000;padding:0">
-        <div style="padding:5px 6px;border-bottom:1px solid #000;line-height:1.45">
-          <small>Seller / Vendor (Bill from)</small>
-          <b style="font-size:13px">${esc((v.name || "—").toUpperCase())}</b>
+      <td style="width:52%;border-right:1px solid #000;padding:0">
+        <div style="padding:4px 6px;border-bottom:1px solid #000;line-height:1.38">
+          <b style="font-size:12.5px">${esc(vendorUpper)}</b>
           ${vAddrHtml ? `<br>${vAddrHtml}` : ""}
+          ${v.fssai_no ? `<br>FSSAI-${esc(v.fssai_no)}` : ""}
           ${v.gstin ? `<br>GSTIN/UIN: ${esc(v.gstin)}` : ""}
           ${vState?.name ? `<br>State Name : ${esc(vState.name)}, Code : ${esc(vState.code)}` : v.state ? `<br>State Name : ${esc(v.state)}` : ""}
           ${v.phone ? `<br>Ph: ${esc(v.phone)}` : ""}
         </div>
-        <div style="padding:5px 6px;line-height:1.45">
+        <div style="padding:4px 6px;line-height:1.38">
           <small>Buyer (Bill to)</small>
-          <b style="font-size:13px">${esc(buyerName)}</b>
+          <b style="font-size:12.5px">${esc(buyerName)}</b>
           ${buyerAddr ? `<br>${esc(buyerAddr)}` : ""}
-          ${buyerGstin ? `<br>GSTIN/UIN : ${esc(buyerGstin)}` : ""}
-          ${bState?.name ? `<br>State Name : ${esc(bState.name)}, Code : ${esc(bState.code)}` : ""}
+          ${buyerGstin ? `<br>GSTIN/UIN &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: ${esc(buyerGstin)}` : ""}
+          ${bState?.name ? `<br>State Name &nbsp;&nbsp;&nbsp;: ${esc(bState.name)}, Code : ${esc(bState.code)}` : ""}
         </div>
       </td>
       <td style="padding:0">
         <table class="nxpi-g">
           <tr>${box("Invoice No.", data.po_number)}${box("Dated", fmtDate(data.po_date))}</tr>
-          <tr>${box("Purchase No. (our)", ourPurNo)}${box("Received on", fmtDate(data.received_date || data.po_date))}</tr>
-          <tr>${box("e-Way Bill No.", data.eway_bill_no)}${box("Mode/Terms of Payment", data.payment_terms)}</tr>
+          <tr>${box("Delivery Note", data.delivery_note)}${box("Mode/Terms of Payment", data.payment_terms)}</tr>
+          <tr>${box("Buyer's Order No.", data.buyers_order_no || ourPurNo)}${box("Dated", fmtDate(data.po_date))}</tr>
+          <tr>${box("Dispatch Doc No.", data.dispatch_doc_no || data.eway_bill_no)}${box("Delivery Note Date", fmtDate(data.received_date))}</tr>
           <tr>${box("Dispatched through", data.dispatched_through)}${box("Destination", data.destination)}</tr>
-          <tr>${box("Motor Vehicle No.", data.vehicle_no)}${box("Entered by", data.entered_by)}</tr>
-          <tr><td colspan="2" style="height:40px"><small>Terms of Delivery</small><b>${esc(data.terms_of_delivery || "")}</b></td></tr>
+          <tr>${box("Bill of Lading/LR-RR No.", data.lr_rr_no)}${box("Motor Vehicle No.", data.vehicle_no)}</tr>
+          <tr><td colspan="2" style="height:34px"><small>Terms of Delivery</small><b>${esc(data.terms_of_delivery || "")}</b></td></tr>
         </table>
       </td>
     </tr>
@@ -308,7 +345,7 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
   <table class="nxpi-b nxpi-it" style="border-top:0">
     <tr>
       <th style="width:34px">Sl<br>No.</th>
-      <th>Description of Goods</th>
+      <th>Description of Goods and Services</th>
       <th style="width:78px">HSN/SAC</th>
       <th style="width:88px">Quantity</th>
       <th style="width:74px">Rate</th>
@@ -323,7 +360,7 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
       .join("")}
     <tr><td></td><td></td><td></td><td></td><td></td><td></td><td class=r style="border-top:1px solid #000">${fmtInr(totalTaxable)}</td></tr>
     ${taxRows.map(([label, amt]) => `<tr><td></td><td class=r><i><b>${label}</b></i></td><td></td><td></td><td></td><td></td><td class=r><b>${fmtInr(amt)}</b></td></tr>`).join("")}
-    ${Math.abs(roundOff) >= 0.005 ? `<tr><td></td><td class=r><i><b>ROUND OFF</b></i></td><td></td><td></td><td></td><td></td><td class=r><b>${roundOff < 0 ? "(-)" : ""}${fmtInr(Math.abs(roundOff))}</b></td></tr>` : ""}
+    ${Math.abs(roundOff) >= 0.005 ? `<tr><td></td><td><div style="display:flex;justify-content:space-between"><i>${roundOff < 0 ? "Less :" : "Add :"}</i><i><b>ROUND OFF</b></i></div></td><td></td><td></td><td></td><td></td><td class=r><b>${roundOff < 0 ? "(-)" : ""}${fmtInr(Math.abs(roundOff))}</b></td></tr>` : ""}
     <tr class="nxpi-fill"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
     <tr class="nxpi-tot">
       <td></td>
@@ -340,11 +377,25 @@ export function buildPurchaseVoucherHtml(data: PurchaseVoucherData): string {
     <i>E. &amp; O.E</i>
   </div>
   <table class="nxpi-b nxpi-tx" style="border-top:0">${hsnTableHtml}</table>
-  <div class="nxpi-b" style="border-top:0;padding:5px 6px;line-height:1.5">
+  <div class="nxpi-b" style="border-top:0;padding:5px 6px;line-height:1.45">
     Tax Amount (in words) : <b>${esc(amountToWordsIn(totalGst))}</b>
-    <div style="display:flex;justify-content:space-between;margin-top:6px;gap:10px">
-      <div>Status : <b>${isApproved ? "Approved" : "Waiting for approval"}</b></div>
-      <div style="text-align:right;min-width:240px"><b>for ${esc(buyerName)}</b><br><br><br>Authorised Signatory</div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px;gap:10px">
+      <div style="font-size:10.5px;line-height:1.4">
+        ${
+          hasBank
+            ? `Company's Bank Details<br>
+              <table style="width:auto;font-size:10.5px">
+                ${bankHolder ? `<tr><td style="padding-right:8px">A/c Holder's Name</td><td>: <b>${esc(bankHolder)}</b></td></tr>` : ""}
+                ${bankName ? `<tr><td style="padding-right:8px">Bank Name</td><td>: <b>${esc(bankName)}</b></td></tr>` : ""}
+                ${bankAcct ? `<tr><td style="padding-right:8px">A/c No.</td><td>: <b>${esc(bankAcct)}</b></td></tr>` : ""}
+                ${bankIfsc ? `<tr><td style="padding-right:8px">Branch &amp; IFS Code</td><td>: <b>${esc(bankIfsc)}</b></td></tr>` : ""}
+              </table>`
+            : ""
+        }
+      </div>
+      <div style="text-align:right;min-width:240px;border-top:1px solid #000;border-left:1px solid #000;padding:4px 6px;margin:-4px -6px -5px 0">
+        <b>for ${esc(vendorUpper)}</b><br><br><br>Authorised Signatory
+      </div>
     </div>
   </div>
   ${cityMatch ? `<p class=c style="margin:8px 0 2px">SUBJECT TO ${esc(cityMatch.toUpperCase())} JURISDICTION</p>` : ""}
