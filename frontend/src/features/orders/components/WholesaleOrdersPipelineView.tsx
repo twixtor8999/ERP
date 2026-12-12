@@ -157,13 +157,23 @@ function extractNumericOrderNo(orderNo?: string): number {
 }
 
 /** Sort orders strictly newest business date & time first, tie-breaking by order number descending. */
-function getStageEffectiveDate(o: Pick<PipelineOrder, "orderDate" | "invoiceDate" | "dispatchedAt" | "deliveredAt">, tab: string): string {
-  if (tab === "packing" || tab === "placed") return o.orderDate;
-  if (tab === "invoice") return o.invoiceDate || o.orderDate;
-  if (tab === "dispatch" || tab === "delivery" || tab === "completed") {
-    return o.deliveredAt || o.dispatchedAt || o.invoiceDate || o.orderDate;
-  }
-  return o.invoiceDate || o.orderDate;
+function getStageEffectiveDate(
+  o: Pick<PipelineOrder, "orderDate" | "invoiceDate" | "dispatchedAt" | "outForDeliveryAt" | "deliveredAt" | "stage">,
+  tab: string
+): string {
+  // Date of the stage the order is in (mirrors backend /admin/crm/orders filter):
+  // an order placed yesterday and invoiced/dispatched/delivered today belongs to TODAY.
+  const invoiced = o.invoiceDate || o.orderDate;
+  const dispatched = o.dispatchedAt || invoiced;
+  const outForDelivery = o.outForDeliveryAt || dispatched;
+  const delivered = o.deliveredAt || outForDelivery;
+  const key = tab === "all" || tab === "report" || !tab ? o.stage : tab;
+  if (key === "packing" || key === "placed") return o.orderDate;
+  if (key === "invoice") return invoiced;
+  if (key === "dispatch") return dispatched;
+  if (key === "delivery") return outForDelivery;
+  if (key === "completed" || key === "return" || key === "settled") return delivered;
+  return o.orderDate;
 }
 
 export function compareOrdersNewestFirst(a: Pick<PipelineOrder, "orderDate" | "orderTime" | "orderNo">, b: Pick<PipelineOrder, "orderDate" | "orderTime" | "orderNo">): number {
@@ -1278,11 +1288,9 @@ export function WholesaleOrdersPipelineView() {
     ];
 
     return stages.map((s, idx) => {
-      const useDeliveredDate = s.key === "completed" || s.key === "return";
       const stageOrders = orders.filter((o) => {
         if (o.stage !== s.key) return false;
-        const dateStr = useDeliveredDate ? (o.deliveredAt || o.orderDate || o.orderTime) : (o.orderDate || o.orderTime);
-        return isDateInRange(extractIsoDate(dateStr), appliedFromDate, appliedToDate);
+        return isDateInRange(extractIsoDate(getStageEffectiveDate(o, o.stage) || o.orderTime), appliedFromDate, appliedToDate);
       });
       const count = stageOrders.length;
       const amt = stageOrders.reduce((acc, o) => acc + o.total, 0);
@@ -1305,9 +1313,7 @@ export function WholesaleOrdersPipelineView() {
     return orders
       .filter((o) => {
         if (reportDrilldown.stageKey && o.stage !== reportDrilldown.stageKey) return false;
-        const useDeliveredDate = o.stage === "completed" || o.stage === "return";
-        const dateStr = useDeliveredDate ? (o.deliveredAt || o.orderDate || o.orderTime) : (o.orderDate || o.orderTime);
-        return isDateInRange(extractIsoDate(dateStr), appliedFromDate, appliedToDate);
+        return isDateInRange(extractIsoDate(getStageEffectiveDate(o, o.stage) || o.orderTime), appliedFromDate, appliedToDate);
       })
       .sort(compareOrdersNewestFirst);
   }, [orders, reportDrilldown, appliedFromDate, appliedToDate]);
@@ -3090,7 +3096,7 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-700">{o.village}</td>
                         <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                          <div>{(o.dispatchedAt ? o.dispatchedAt.split(" ")[0] : "") || o.invoiceDate || o.orderDate}</div>
+                          <div>{extractIsoDate(getStageEffectiveDate(o, "delivery")) || o.orderDate}</div>
                           {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                         </td>
                         <td className="py-3 px-3">
@@ -3210,7 +3216,7 @@ export function WholesaleOrdersPipelineView() {
                           <td className="py-3 px-3 font-mono font-bold text-slate-900">{o.orderNo}</td>
                           <td className="py-3 px-3 font-mono text-blue-700 font-semibold">{o.invoiceNo || "—"}</td>
                           <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">
-                            <div>{o.invoiceDate || o.orderDate}</div>
+                            <div>{extractIsoDate(getStageEffectiveDate(o, o.stage)) || o.orderDate}</div>
                             {o.orderTime && <div className="text-slate-400 text-[10px]">{o.orderTime}</div>}
                           </td>
                           <td className="py-3 px-4 font-bold text-slate-900">{o.customerName}</td>

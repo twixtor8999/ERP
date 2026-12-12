@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, and_, func, or_, select, text
+from sqlalchemy import Date, and_, case, func, or_, select, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
@@ -8763,57 +8763,38 @@ def get_crm_orders_status(
         if is_pg
         else func.coalesce(Order.order_date, func.date(Order.created_at))
     )
-    filter_date_expr = order_date_expr
-    if stage_clean == "settled":
-        filter_date_expr = (
-            func.coalesce(
-                func.cast(func.timezone("Asia/Kolkata", Order.delivered_at), Date),
-                func.cast(func.timezone("Asia/Kolkata", Order.updated_at), Date),
-                Order.order_date,
-                func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
-            )
-            if is_pg
-            else func.coalesce(
-                func.date(Order.delivered_at),
-                func.date(Order.updated_at),
-                Order.order_date,
-                func.date(Order.created_at),
-            )
-        )
+    # Each order is dated by the stage it is CURRENTLY in (matches the frontend getStageEffectiveDate):
+    #   Packing -> order date | Invoice -> invoice date | Dispatch -> dispatched | Delivery -> out for
+    #   delivery | Completed/Return/Settled -> delivered | Cancelled -> cancelled.
+    # So an order placed yesterday and invoiced/dispatched/delivered today is listed under TODAY only.
+    def _ist_date(col: Any) -> Any:
+        return func.cast(func.timezone("Asia/Kolkata", col), Date) if is_pg else func.date(col)
+
+    inv_date_sq = (
+        select(func.max(Invoice.invoice_date)).where(Invoice.order_id == Order.id).correlate(Order).scalar_subquery()
+    )
+    inv_or_order = func.coalesce(inv_date_sq, order_date_expr)
+    dispatched_d = func.coalesce(_ist_date(Order.dispatched_at), inv_or_order)
+    out_for_delivery_d = func.coalesce(_ist_date(Order.delivery_started_at), dispatched_d)
+    # legacy delivered rows without delivered_at keep using updated_at (previous settlement behaviour)
+    delivered_d = func.coalesce(_ist_date(Order.delivered_at), _ist_date(Order.updated_at), out_for_delivery_d)
+    status_upper = func.upper(Order.status)
+    filter_date_expr = case(
+        (status_upper.in_(("DELIVERED", "COMPLETED", "RETURNED", "RETURN")), delivered_d),
+        (status_upper == "OUT_FOR_DELIVERY", out_for_delivery_d),
+        (status_upper == "DISPATCHED", dispatched_d),
+        (status_upper.in_(("INVOICED", "INVOICE", "PACKED")), inv_or_order),
+        (status_upper == "CANCELLED", func.coalesce(_ist_date(Order.cancelled_at), order_date_expr)),
+        else_=order_date_expr,
+    )
     if start_date:
         try:
-            s_d = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
-            if stage_clean == "settled":
-                conditions.append(filter_date_expr >= s_d)
-            else:
-                disp_date_expr = (
-                    func.cast(func.timezone("Asia/Kolkata", Order.dispatched_at), Date)
-                    if is_pg
-                    else func.date(Order.dispatched_at)
-                )
-                inv_start_exists = select(Invoice.id).where(
-                    Invoice.order_id == Order.id,
-                    Invoice.invoice_date >= s_d,
-                ).exists()
-                conditions.append(or_(filter_date_expr >= s_d, disp_date_expr >= s_d, inv_start_exists))
+            conditions.append(filter_date_expr >= datetime.strptime(start_date.strip(), "%Y-%m-%d").date())
         except ValueError:
             pass
     if end_date:
         try:
-            e_d = datetime.strptime(end_date.strip(), "%Y-%m-%d").date()
-            if stage_clean == "settled":
-                conditions.append(filter_date_expr <= e_d)
-            else:
-                disp_date_expr = (
-                    func.cast(func.timezone("Asia/Kolkata", Order.dispatched_at), Date)
-                    if is_pg
-                    else func.date(Order.dispatched_at)
-                )
-                inv_end_exists = select(Invoice.id).where(
-                    Invoice.order_id == Order.id,
-                    Invoice.invoice_date <= e_d,
-                ).exists()
-                conditions.append(or_(filter_date_expr <= e_d, disp_date_expr <= e_d, inv_end_exists))
+            conditions.append(filter_date_expr <= datetime.strptime(end_date.strip(), "%Y-%m-%d").date())
         except ValueError:
             pass
 
