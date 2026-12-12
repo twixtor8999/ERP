@@ -4628,6 +4628,7 @@ def list_admin_incentives(
             ),
             "min_target": float(rules_by_scheme[s.id][0].min_target) if s.id in rules_by_scheme and rules_by_scheme[s.id] else 0.0,
             "fixed_bonus": float(rules_by_scheme[s.id][0].fixed_bonus) if s.id in rules_by_scheme and rules_by_scheme[s.id] else 0.0,
+            "incentive_percentage": float(rules_by_scheme[s.id][0].incentive_percentage) if s.id in rules_by_scheme and rules_by_scheme[s.id] else 0.0,
             "is_active": s.is_active,
         }
         for s in schemes
@@ -4658,6 +4659,51 @@ def create_admin_incentive(
             end_date = _dt_date.fromisoformat(payload.end_date[:10])
         except Exception:
             pass
+
+    if (payload.calculation_basis or "").strip().upper() == "SKU_UNIT":
+        existing_sku_scheme = db.scalar(
+            select(IncentiveScheme).where(
+                IncentiveScheme.organization_id == current_user.organization_id,
+                IncentiveScheme.calculation_basis == "SKU_UNIT",
+                func.lower(IncentiveScheme.name) == payload.name.strip().lower(),
+                IncentiveScheme.is_active.is_(True),
+            )
+        )
+        if existing_sku_scheme:
+            existing_sku_scheme.start_date = st_date
+            existing_sku_scheme.end_date = end_date
+            existing_sku_scheme.is_active = payload.is_active
+            existing_rule = db.scalar(select(IncentiveRule).where(IncentiveRule.scheme_id == existing_sku_scheme.id))
+            if existing_rule:
+                existing_rule.min_target = payload.min_target
+                existing_rule.max_target = payload.max_target
+                existing_rule.incentive_percentage = payload.incentive_percentage
+                existing_rule.fixed_bonus = payload.fixed_bonus
+            else:
+                db.add(
+                    IncentiveRule(
+                        id=str(uuid.uuid4()),
+                        scheme_id=existing_sku_scheme.id,
+                        min_target=payload.min_target,
+                        max_target=payload.max_target,
+                        incentive_percentage=payload.incentive_percentage,
+                        fixed_bonus=payload.fixed_bonus,
+                    )
+                )
+            db.commit()
+            return {
+                "message": f"Incentive scheme '{existing_sku_scheme.name}' updated successfully",
+                "id": existing_sku_scheme.id,
+                "code": existing_sku_scheme.code,
+            }
+
+    if db.scalar(
+        select(IncentiveScheme.id).where(
+            IncentiveScheme.organization_id == current_user.organization_id,
+            IncentiveScheme.code == scheme_code,
+        )
+    ):
+        scheme_code = f"{scheme_code[:40]}-{uuid.uuid4().hex[:4].upper()}"
 
     scheme = IncentiveScheme(
         id=str(uuid.uuid4()),
