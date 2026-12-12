@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Plus, Search, Edit3, Scissors, Upload, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { fileToCompressedDataUrl } from "@/lib/utilities/imageUpload";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
@@ -50,9 +51,10 @@ export function WholesaleSkuListView() {
             price: Number(v?.selling_price ?? p.selling_price ?? 0),
             mrp: Number(v?.mrp ?? p.mrp ?? 0),
             stock: Math.max(0, stock),
-            min: 5,
+            min: Number(p.min_stock ?? 0) || 0,
             status: p.is_active === false || stock <= 0 ? "Inactive" : "Active",
-            added: new Date().toISOString().slice(0, 10),
+            added: String(p.last_received_at || p.created_at || new Date().toISOString()).slice(0, 10),
+            image: p.image_url || undefined,
           });
         });
         setSkus(mapped);
@@ -85,6 +87,16 @@ export function WholesaleSkuListView() {
   const [editPrice, setEditPrice] = useState("");
   const [editCost, setEditCost] = useState("");
   const [editMin, setEditMin] = useState("");
+  const [editCategory, setEditCategory] = useState("");
+  const [editMrp, setEditMrp] = useState("");
+  const [editStock, setEditStock] = useState("");
+  const [editImage, setEditImage] = useState<string | undefined>(undefined);
+  const [editImageName, setEditImageName] = useState("");
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const categoryOptions = useMemo(
+    () => Array.from(new Set(skus.map((s) => s.category).filter((c) => c && c !== "General"))).sort(),
+    [skus]
+  );
 
   const activeCount = useMemo(() => skus.filter((s) => s.stock > 0).length, [skus]);
   const inactiveCount = useMemo(() => skus.filter((s) => s.stock <= 0).length, [skus]);
@@ -148,20 +160,54 @@ export function WholesaleSkuListView() {
     setEditPrice(String(sku.price));
     setEditCost(String(sku.cost));
     setEditMin(String(sku.min || 0));
+    setEditCategory(sku.category && sku.category !== "General" ? sku.category : "");
+    setEditMrp(sku.mrp ? String(sku.mrp) : "");
+    setEditStock(String(sku.stock ?? 0));
+    setEditImage(sku.image);
+    setEditImageName("");
+  };
+
+  const handleEditImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setEditImage(await fileToCompressedDataUrl(file));
+      setEditImageName(file.name);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not use this image");
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingSku) return;
+    if (!editingSku || isSavingEdit) return;
 
     const p = parseFloat(editPrice) || 0;
     const c = parseFloat(editCost) || 0;
-    const m = parseInt(editMin) || 0;
+    const m = Math.max(0, parseInt(editMin) || 0);
     const g = Number.isFinite(parseInt(editGst, 10)) ? parseInt(editGst, 10) : 0;
+    const mrpNum = editMrp.trim() ? parseFloat(editMrp) : NaN;
+    const newStock = parseFloat(editStock);
     const trimmedName = editName.trim();
     const trimmedKn = editKannadaName.trim();
+    const trimmedCat = editCategory.trim();
+
+    if (p <= 0 || c <= 0) {
+      toast.error("Enter a valid GRN price and selling rate");
+      return;
+    }
+    if (Number.isFinite(mrpNum) && mrpNum < p) {
+      toast.error("MRP cannot be lower than the selling rate");
+      return;
+    }
+    if (!Number.isFinite(newStock) || newStock < 0) {
+      toast.error("Stock cannot be negative");
+      return;
+    }
+    const stockDelta = Math.round((newStock - (editingSku.stock || 0)) * 10000) / 10000;
 
     const apiId = backendIdByNumRef.current.get(editingSku.id) || String(editingSku.id);
+    setIsSavingEdit(true);
     try {
       await apiClient.put(`/api/v1/admin/products/${apiId}`, {
         name: trimmedName,
@@ -170,7 +216,11 @@ export function WholesaleSkuListView() {
         tax_rate: g,
         selling_price: p,
         cost_price: c,
-        reorder_level: m,
+        min_stock: m,
+        ...(trimmedCat ? { category_name: trimmedCat } : {}),
+        ...(Number.isFinite(mrpNum) ? { mrp: mrpNum } : {}),
+        ...(stockDelta !== 0 ? { stock_adjustment: stockDelta } : {}),
+        ...(editImage && editImage !== editingSku.image ? { image_url: editImage } : {}),
       });
       const updated = skus.map((s) =>
         s.id === editingSku.id
@@ -178,20 +228,27 @@ export function WholesaleSkuListView() {
               ...s,
               name: trimmedName,
               kannadaName: trimmedKn || undefined,
+              category: trimmedCat || s.category,
               hsn: editHsn,
               gst: g,
               price: p,
               cost: c,
+              mrp: Number.isFinite(mrpNum) ? mrpNum : Math.max(s.mrp || 0, p),
+              stock: newStock,
               min: m,
+              image: editImage,
             }
           : s
       );
       setSkus(updated);
       saveStoredSkuProducts(updated);
+      if (stockDelta !== 0) window.dispatchEvent(new Event("inventory_updated"));
       toast.success(`SKU ${trimmedName} updated successfully`);
       setEditingSku(null);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to update SKU on server");
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -244,6 +301,10 @@ export function WholesaleSkuListView() {
     toast.success("SKU list exported");
   };
 
+  const editLabelCls = "block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5";
+  const editInputCls =
+    "w-full bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium";
+
   // Dedicated 2nd Page: Edit SKU (0 overlay modals)
   if (editingSku) {
     return (
@@ -276,53 +337,66 @@ export function WholesaleSkuListView() {
           <form onSubmit={handleSaveEdit} className="p-6 space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label className={editLabelCls}>
                   SKU Name <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
-                />
+                <input type="text" required value={editName} onChange={(e) => setEditName(e.target.value)} className={editInputCls} />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Kannada Name (ಕನ್ನಡ ಹೆಸರು)
-                </label>
+                <label className={editLabelCls}>Kannada Name (ಕನ್ನಡ ಹೆಸರು)</label>
                 <input
                   type="text"
                   value={editKannadaName}
                   onChange={(e) => setEditKannadaName(e.target.value)}
                   placeholder="Optional Kannada name"
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
+                  className={editInputCls}
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  HSN Code
-                </label>
-                <input
-                  type="text"
-                  value={editHsn}
-                  onChange={(e) => setEditHsn(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-                />
+                <label className={editLabelCls}>SKU Image (shows in cart)</label>
+                <div className="flex items-center gap-3">
+                  {editImage ? (
+                    <img src={editImage} alt="SKU" className="w-12 h-12 rounded-md object-cover border border-slate-300 bg-white" />
+                  ) : (
+                    <div className="w-12 h-12 rounded-md border border-dashed border-slate-300 bg-slate-50" />
+                  )}
+                  <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-800 rounded-lg text-xs font-semibold border border-slate-300 transition">
+                    <Upload className="w-3.5 h-3.5" />
+                    {editImage ? "Change Image" : "Choose Image"}
+                    <input type="file" accept="image/*" onChange={handleEditImageChange} className="hidden" />
+                  </label>
+                  <span className="text-xs text-slate-600 truncate max-w-[140px]">{editImageName}</span>
+                </div>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  GST Rate (%)
-                </label>
-                <select
-                  value={editGst}
-                  onChange={(e) => setEditGst(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-medium"
-                >
-                  {[0, 3, 5, 12, 18, 28].map((g) => (
+                <label className={editLabelCls}>Category</label>
+                <input
+                  list="edit-sku-categories"
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value)}
+                  placeholder="Pick or type a category"
+                  className={editInputCls}
+                />
+                <datalist id="edit-sku-categories">
+                  {categoryOptions.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={editLabelCls}>HSN Code</label>
+                <input type="text" value={editHsn} onChange={(e) => setEditHsn(e.target.value)} className={`${editInputCls} font-mono`} />
+              </div>
+              <div>
+                <label className={editLabelCls}>GST Rate (%)</label>
+                <select value={editGst} onChange={(e) => setEditGst(e.target.value)} className={editInputCls}>
+                  {[0, 3, 5, 12, 18, 28, 40].map((g) => (
                     <option key={g} value={g}>
                       {g}% GST
                     </option>
@@ -331,45 +405,35 @@ export function WholesaleSkuListView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  GRN Price (Cost incl. GST) <span className="text-rose-500">*</span>
+                <label className={editLabelCls}>
+                  GRN Price (incl. GST) <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  value={editCost}
-                  onChange={(e) => setEditCost(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-                />
+                <input type="number" step="any" min="0" required value={editCost} onChange={(e) => setEditCost(e.target.value)} className={`${editInputCls} font-mono`} />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label className={editLabelCls}>
                   Selling Rate (incl. GST) <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="number"
-                  step="any"
-                  required
-                  value={editPrice}
-                  onChange={(e) => setEditPrice(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono font-bold text-blue-700"
-                />
+                <input type="number" step="any" min="0" required value={editPrice} onChange={(e) => setEditPrice(e.target.value)} className={`${editInputCls} font-mono font-bold text-blue-700`} />
+              </div>
+              <div>
+                <label className={editLabelCls}>MRP</label>
+                <input type="number" step="any" min="0" value={editMrp} onChange={(e) => setEditMrp(e.target.value)} placeholder="Enter MRP" className={`${editInputCls} font-mono`} />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Minimum Stock Alert
-              </label>
-              <input
-                type="number"
-                value={editMin}
-                onChange={(e) => setEditMin(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3.5 py-2 text-xs text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={editLabelCls}>Current Stock</label>
+                <input type="number" step="any" min="0" value={editStock} onChange={(e) => setEditStock(e.target.value)} className={`${editInputCls} font-mono`} />
+                <p className="text-[11px] text-slate-500 mt-1">Changing this records an audited stock adjustment.</p>
+              </div>
+              <div>
+                <label className={editLabelCls}>Minimum Stock Alert</label>
+                <input type="number" min="0" value={editMin} onChange={(e) => setEditMin(e.target.value)} className={`${editInputCls} font-mono`} />
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
@@ -382,9 +446,10 @@ export function WholesaleSkuListView() {
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded-lg text-xs font-bold transition shadow-sm cursor-pointer"
+                disabled={isSavingEdit}
+                className="px-5 py-2 bg-[#0f2d59] hover:bg-[#1a3d6d] disabled:opacity-60 text-white rounded-lg text-xs font-bold transition shadow-sm cursor-pointer"
               >
-                Save Changes
+                {isSavingEdit ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </form>

@@ -77,7 +77,8 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
     // Accept fraction (0.05), percent (5) or legacy double-multiplied (500) -> always percent
     const gstNum = Math.max(0, Number(gstRaw) || 0);
     const gst = gstNum > 100 ? gstNum / 100 : gstNum > 0 && gstNum < 1 ? Math.round(gstNum * 10000) / 100 : gstNum;
-    const rawAdded = p.created_at || p.added || "";
+    // Aging = days since stock was last received (purchase / transfer / split), else SKU creation date
+    const rawAdded = p.last_received_at || p.created_at || p.added || "";
     const added = rawAdded ? String(rawAdded).slice(0, 10) : new Date().toISOString().slice(0, 10);
 
     return {
@@ -92,7 +93,8 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
       price: Number(rt?.price ?? v?.selling_price ?? p.selling_price ?? 0),
       mrp: Number(v?.mrp ?? p.mrp ?? 0),
       stock: Math.max(0, stock),
-      min: Number(rt?.minStock ?? 5),
+      min: Number(p.min_stock ?? rt?.minStock ?? 0) || 0,
+      image: p.image_url || undefined,
       status: p.is_active === false || stock <= 0 ? "Inactive" : "Active",
       added,
     };

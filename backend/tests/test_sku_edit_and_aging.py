@@ -1,0 +1,112 @@
+"""Issue 3 (Edit SKU saves every Create-SKU field) and Issue 4 (Aging uses last stock receipt date)."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+import pytest
+
+from app.api.v1.endpoints import admin_modules
+from app.api.v1.endpoints.admin_modules import UpdateProductPayload, list_admin_products, update_admin_product
+from app.models import BranchProductSetting, Product, ProductCategory, ProductVariant, StockBalance, StockMovement
+from tests.test_crm_admin_order_sync import _make_user, _seed_crm_order_env
+
+
+@pytest.fixture(autouse=True)
+def _fresh_deleted_vault_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each test uses a new in-memory DB, so the "vault table created" cache must not leak between tests
+    monkeypatch.setattr(admin_modules, "_DELETED_RECORDS_TABLE_READY", False)
+
+
+def _product_row(db: Session, ids: dict[str, str]) -> dict:
+    user = _make_user(ids["org_id"], ids["b1_id"])
+    rows = list_admin_products(
+        category_id=None, search=None, status_filter="ALL", branch_id=None, x_branch_id=None, current_user=user, db=db
+    )
+    return rows[0]
+
+
+def test_edit_sku_saves_category_mrp_min_stock_image_and_stock(db_session: Session):
+    ids = _seed_crm_order_env(db_session)
+    user = _make_user(ids["org_id"], ids["b1_id"])
+    product_id = db_session.scalar(select(ProductVariant.product_id).where(ProductVariant.id == ids["var_id"]))
+    before = _product_row(db_session, ids)["stock_on_hand"]
+
+    update_admin_product(
+        product_id=product_id,
+        payload=UpdateProductPayload(
+            category_name="Oil And Ghee",
+            mrp=Decimal("40"),
+            selling_price=Decimal("32"),
+            cost_price=Decimal("21"),
+            min_stock=Decimal("12"),
+            stock_adjustment=Decimal("5"),
+            image_url="data:image/jpeg;base64,/9j/AAAA",
+        ),
+        current_user=user,
+        db=db_session,
+    )
+    db_session.expire_all()
+
+    product = db_session.get(Product, product_id)
+    cat = db_session.get(ProductCategory, product.category_id)
+    assert cat.name == "Oil And Ghee"
+    assert product.image_url.startswith("data:image/jpeg")
+    variant = db_session.get(ProductVariant, ids["var_id"])
+    assert variant.mrp == Decimal("40") and variant.selling_price == Decimal("32")
+
+    row = _product_row(db_session, ids)
+    assert row["min_stock"] == 12.0
+    assert row["stock_on_hand"] == before + 5
+    # available stock must move with on-hand (was left stale before the fix)
+    for sb in db_session.scalars(select(StockBalance).where(StockBalance.product_variant_id == ids["var_id"])):
+        assert sb.quantity_available == sb.quantity_on_hand - sb.quantity_reserved
+    assert db_session.scalar(
+        select(BranchProductSetting.branch_min_stock).where(BranchProductSetting.product_variant_id == ids["var_id"])
+    ) == Decimal("12")
+
+
+def test_edit_sku_reuses_existing_category_case_insensitive(db_session: Session):
+    ids = _seed_crm_order_env(db_session)
+    user = _make_user(ids["org_id"], ids["b1_id"])
+    product_id = db_session.scalar(select(ProductVariant.product_id).where(ProductVariant.id == ids["var_id"]))
+    for name in ("Rice", "RICE ", "rice"):
+        update_admin_product(product_id=product_id, payload=UpdateProductPayload(category_name=name), current_user=user, db=db_session)
+    assert db_session.scalar(
+        select(ProductCategory.id).where(ProductCategory.organization_id == ids["org_id"]).limit(2)
+    )
+    names = db_session.scalars(select(ProductCategory.name).where(ProductCategory.organization_id == ids["org_id"])).all()
+    assert len([n for n in names if n.lower().strip() == "rice"]) == 1
+
+
+def test_aging_uses_last_receipt_date_not_today(db_session: Session):
+    ids = _seed_crm_order_env(db_session)
+    received = datetime.now(UTC) - timedelta(days=45)
+    db_session.add(
+        StockMovement(
+            id=str(uuid.uuid4()),
+            organization_id=ids["org_id"],
+            branch_id=ids["b1_id"],
+            warehouse_id=db_session.scalar(
+                select(StockBalance.warehouse_id).where(StockBalance.product_variant_id == ids["var_id"]).limit(1)
+            ),
+            product_variant_id=ids["var_id"],
+            movement_type="PURCHASE",
+            quantity=Decimal("10"),
+            reference_type="PURCHASE_INVOICE",
+            reference_id=str(uuid.uuid4()),
+            created_at=received,
+        )
+    )
+    db_session.commit()
+    row = _product_row(db_session, ids)
+    assert row["last_received_at"][:10] == received.date().isoformat()
+
+
+def test_aging_falls_back_to_creation_date(db_session: Session):
+    ids = _seed_crm_order_env(db_session)
+    row = _product_row(db_session, ids)
+    assert row["last_received_at"] == row["created_at"]

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { fileToCompressedDataUrl } from "@/lib/utilities/imageUpload";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
@@ -22,6 +23,7 @@ export function WholesaleCreateNewSkuView() {
   const [name, setName] = useState("");
   const [kannadaName, setKannadaName] = useState("");
   const [imageName, setImageName] = useState("");
+  const [imageData, setImageData] = useState<string | undefined>(undefined);
   const [category, setCategory] = useState("");
   const [hsn, setHsn] = useState("");
   const [gst, setGst] = useState("5");
@@ -43,9 +45,14 @@ export function WholesaleCreateNewSkuView() {
     "Electronics And Home Appliances",
   ];
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setImageName(e.target.files[0].name);
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setImageData(await fileToCompressedDataUrl(file));
+      setImageName(file.name);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not use this image");
     }
   };
 
@@ -88,6 +95,7 @@ export function WholesaleCreateNewSkuView() {
         code: generatedCode,
         display_name: displayName,
         kannada_name: kannadaName.trim() || undefined,
+        image_url: imageData,
         category_name: category.trim() || "Atta And Sooji Flours",
         hsn_code: hsn.trim() || undefined,
         tax_rate: parseInt(gst) || 0,
@@ -123,6 +131,7 @@ export function WholesaleCreateNewSkuView() {
         min: parseInt(min) || 0,
         status: "Active",
         added: new Date().toISOString().slice(0, 10),
+        image: imageData,
       };
 
       const updated = [newSku, ...skus];

@@ -25,6 +25,7 @@ from app.core.security import hash_password
 from app.core.websocket_manager import ws_manager
 from app.database.dependencies import AuthContext, get_current_user
 from app.modules.inventory.service import (
+    _recompute_available,
     adjust_order_item_quantity,
     broadcast_inventory_updates_sync,
     execute_stock_split,
@@ -212,6 +213,8 @@ class UpdateProductPayload(BaseModel):
     wholesale_price: Decimal | None = None
     min_selling_price: Decimal | None = None
     stock_adjustment: Decimal | None = None
+    category_name: str | None = None
+    min_stock: Decimal | None = None
 
 
 class CreateCategoryPayload(BaseModel):
@@ -300,6 +303,28 @@ def list_admin_products(
     for v in all_variants:
         variants_by_prod.setdefault(v.product_id, []).append(v)
 
+    # Last stock receipt per variant (purchase GRN / transfer in / stock split) for Aging Stock — one grouped query
+    last_received_by_variant: dict[str, Any] = dict(
+        db.execute(
+            select(StockMovement.product_variant_id, func.max(StockMovement.created_at))
+            .where(
+                StockMovement.organization_id == current_user.organization_id,
+                StockMovement.quantity > 0,
+                StockMovement.movement_type.in_(("PURCHASE", "IN", "TRANSFER_IN", "SPLIT")),
+            )
+            .group_by(StockMovement.product_variant_id)
+        ).all()
+    )
+    # Minimum stock alert level per variant (branch-scoped setting; highest across branches for "all")
+    min_stock_stmt = select(BranchProductSetting.product_variant_id, func.max(BranchProductSetting.branch_min_stock)).where(
+        BranchProductSetting.organization_id == current_user.organization_id
+    )
+    if effective_branch_id:
+        min_stock_stmt = min_stock_stmt.where(BranchProductSetting.branch_id == effective_branch_id)
+    min_stock_by_variant: dict[str, Any] = dict(
+        db.execute(min_stock_stmt.group_by(BranchProductSetting.product_variant_id)).all()
+    )
+
     for p in products:
         variants = variants_by_prod.get(p.id, [])
         prod_stock = sum(stocks_on_hand.get(v.id, 0.0) for v in variants)
@@ -331,6 +356,10 @@ def list_admin_products(
         cat_obj = categories.get(p.category_id) if p.category_id else None
         uom_obj = uoms.get(p.uom_id) if p.uom_id else None
         tax_obj = taxes.get(p.tax_config_id) if p.tax_config_id else None
+        last_received = (
+            max((last_received_by_variant[v.id] for v in variants if last_received_by_variant.get(v.id)), default=None)
+            or p.created_at
+        )
 
         res.append({
             "id": p.id,
@@ -389,6 +418,11 @@ def list_admin_products(
             "cost_price": float(variants[0].cost_price) if variants else 0.0,
             "mrp": float(variants[0].mrp or variants[0].selling_price) if variants else 0.0,
             "current_stock": prod_available,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "last_received_at": last_received.isoformat() if last_received else None,
+            "min_stock": float(
+                max((min_stock_by_variant[v.id] for v in variants if min_stock_by_variant.get(v.id) is not None), default=0)
+            ),
         })
     return res
 
@@ -585,29 +619,7 @@ def create_admin_product(
     # Resolve category if category_name passed but category_id omitted
     category_id = payload.category_id
     if not category_id and payload.category_name:
-        c_name = payload.category_name.strip()
-        cat = db.scalar(
-            select(ProductCategory).where(
-                (ProductCategory.organization_id == current_user.organization_id) | (ProductCategory.organization_id.is_(None)),
-                func.lower(ProductCategory.name) == c_name.lower(),
-            )
-        )
-        if cat:
-            category_id = cat.id
-        else:
-            cat_code = re.sub(r"[^A-Z0-9]+", "_", c_name.upper()).strip("_")[:20] or "CAT"
-            if db.scalar(select(ProductCategory.id).where(ProductCategory.organization_id == current_user.organization_id, ProductCategory.code == cat_code)):
-                cat_code = f"{cat_code[:15]}_{uuid.uuid4().hex[:4].upper()}"
-            cat = ProductCategory(
-                id=str(uuid.uuid4()),
-                organization_id=current_user.organization_id,
-                name=c_name,
-                code=cat_code,
-                is_active=True,
-            )
-            db.add(cat)
-            db.flush()
-            category_id = cat.id
+        category_id = _resolve_category_id_by_name(db, current_user.organization_id, payload.category_name)
 
     # Resolve tax_config_id if tax_rate passed but tax_config_id omitted
     tax_config_id = _resolve_tax_config_id(
@@ -730,6 +742,28 @@ def create_admin_product(
     }
 
 
+def _resolve_category_id_by_name(db: Session, org_id: str, name: str) -> str | None:
+    """Find a category by name (case-insensitive) or create it. Shared by Create & Edit SKU."""
+    c_name = (name or "").strip()
+    if not c_name:
+        return None
+    cat = db.scalar(
+        select(ProductCategory).where(
+            (ProductCategory.organization_id == org_id) | (ProductCategory.organization_id.is_(None)),
+            func.lower(ProductCategory.name) == c_name.lower(),
+        )
+    )
+    if cat:
+        return cat.id
+    cat_code = re.sub(r"[^A-Z0-9]+", "_", c_name.upper()).strip("_")[:20] or "CAT"
+    if db.scalar(select(ProductCategory.id).where(ProductCategory.organization_id == org_id, ProductCategory.code == cat_code)):
+        cat_code = f"{cat_code[:15]}_{uuid.uuid4().hex[:4].upper()}"
+    cat = ProductCategory(id=str(uuid.uuid4()), organization_id=org_id, name=c_name, code=cat_code, is_active=True)
+    db.add(cat)
+    db.flush()
+    return cat.id
+
+
 @router.put("/products/{product_id}", dependencies=[Depends(require_admin_user)])
 def update_admin_product(
     product_id: str,
@@ -765,6 +799,8 @@ def update_admin_product(
             product.display_name = base_name
     if payload.category_id is not None:
         product.category_id = payload.category_id
+    elif payload.category_name is not None and payload.category_name.strip():
+        product.category_id = _resolve_category_id_by_name(db, current_user.organization_id, payload.category_name)
     if payload.uom_id is not None:
         product.uom_id = payload.uom_id
     if payload.tax_config_id is not None:
@@ -900,6 +936,7 @@ def update_admin_product(
                 if stock_bal:
                     stock_bal.quantity_on_hand = after_qty
                     stock_bal.total_value = after_qty * (stock_bal.average_unit_cost or variant.cost_price)
+                    _recompute_available(stock_bal)
                 else:
                     stock_bal = StockBalance(
                         id=str(uuid.uuid4()),
@@ -912,6 +949,7 @@ def update_admin_product(
                         average_unit_cost=variant.cost_price,
                         total_value=after_qty * variant.cost_price,
                     )
+                    _recompute_available(stock_bal)
                     db.add(stock_bal)
 
                 # Record immutable audit ledger entry
@@ -928,8 +966,39 @@ def update_admin_product(
                         total_cost=abs(payload.stock_adjustment) * variant.cost_price,
                         reference_type="PRODUCT_MASTER_EDIT",
                         reference_id=product.id,
+                        opening_quantity=before_qty,
+                        closing_quantity=after_qty,
                         notes=f"Stock adjusted by {payload.stock_adjustment} (from {before_qty} to {after_qty}) by user {current_user.user_id}",
                         created_by=current_user.user_id,
+                    )
+                )
+
+        # Minimum stock alert level (Edit SKU) -> branch product settings
+        if payload.min_stock is not None:
+            if payload.min_stock < 0:
+                raise HTTPException(status_code=400, detail="Minimum stock cannot be negative")
+            settings_q = select(BranchProductSetting).where(
+                BranchProductSetting.organization_id == current_user.organization_id,
+                BranchProductSetting.product_variant_id == variant.id,
+            )
+            if current_user.active_branch_id:
+                settings_q = settings_q.where(BranchProductSetting.branch_id == current_user.active_branch_id)
+            settings_rows = db.scalars(settings_q).all()
+            for row in settings_rows:
+                row.branch_min_stock = payload.min_stock
+            target_branch = current_user.active_branch_id or db.scalar(
+                select(Branch.id).where(Branch.organization_id == current_user.organization_id)
+            )
+            if not settings_rows and target_branch:
+                db.add(
+                    BranchProductSetting(
+                        id=str(uuid.uuid4()),
+                        organization_id=current_user.organization_id,
+                        branch_id=target_branch,
+                        product_variant_id=variant.id,
+                        is_available=True,
+                        branch_selling_price=variant.selling_price,
+                        branch_min_stock=payload.min_stock,
                     )
                 )
 
