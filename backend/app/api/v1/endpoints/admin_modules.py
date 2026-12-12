@@ -58,6 +58,7 @@ from app.models import (
     DeliveryTripStop,
     Employee,
     Expense,
+    ExpenseApproval,
     ExpenseCategory,
     FollowUp,
     IncentiveRule,
@@ -5171,10 +5172,13 @@ def list_admin_expenses(
     exps = db.scalars(query).all()
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
+    approvals = _latest_expense_approvals(db, [e.id for e in exps])
 
     results: list[dict[str, Any]] = []
     for e in exps:
         tags = _parse_expense_tags(e.description)
+        approved = (e.status or "").upper() == "APPROVED"
+        appr_by, appr_at = approvals.get(e.id, (None, None))
         exp_date_str = (
             e.expense_date.isoformat()
             if e.expense_date
@@ -5187,7 +5191,7 @@ def list_admin_expenses(
             "date": exp_date_str,
             "category": tags.get("CAT") or "Office Expenses",
             "sub_category": tags.get("SUB") or None,
-            "payment_type": tags.get("MODE") or "Cash",
+            "payment_type": _expense_payment_mode(tags),
             "vehicle_no": tags.get("VEH") or None,
             "bill_no": tags.get("BILL") or None,
             "remarks": tags.get("TEXT") or None,
@@ -5195,9 +5199,97 @@ def list_admin_expenses(
             "paid_to": e.paid_to,
             "description": e.description,
             "status": e.status,
+            "approved_by": (appr_by or "Auto-approved") if approved else None,
+            "approved_at": (appr_at or e.updated_at or e.created_at).isoformat() if approved and (appr_at or e.updated_at or e.created_at) else None,
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
     return results
+
+
+def _expense_payment_mode(tags: dict[str, str]) -> str:
+    """Cash or Credit. Untagged legacy rows are Cash; any non-cash mode (credit, bank, UPI) is Credit."""
+    mode = (tags.get("MODE") or "Cash").strip()
+    return "Cash" if mode.lower() == "cash" else "Credit"
+
+
+def _latest_expense_approvals(db: Session, expense_ids: list[str]) -> dict[str, tuple[str, datetime]]:
+    """expense id -> (approver name, approved at) of the latest APPROVED action; one joined query."""
+    if not expense_ids:
+        return {}
+    out: dict[str, tuple[str, datetime]] = {}
+    rows = db.execute(
+        select(ExpenseApproval.expense_id, User.full_name, ExpenseApproval.action_at)
+        .join(User, User.id == ExpenseApproval.approver_id)
+        .where(ExpenseApproval.expense_id.in_(expense_ids), ExpenseApproval.action == "APPROVED")
+        .order_by(ExpenseApproval.action_at.asc())
+    ).all()
+    for eid, name, at in rows:
+        out[eid] = (name or "Admin", at)
+    return out
+
+
+@router.get("/expenses/summary", dependencies=[Depends(require_admin_user)])
+def get_admin_expense_summary(
+    date_from: date,
+    date_to: date,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Cash / Credit balances for the Expenses screen.
+
+    Opening = expenses dated before the range still not approved (yesterday's closing).
+    Total   = Opening + expenses in the range.  Closing = Total - expenses in the range that are approved.
+    One query reading only the columns needed.
+    """
+    if date_to < date_from:
+        raise HTTPException(status_code=400, detail="To date cannot be before From date")
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    q = select(Expense.expense_date, Expense.total_amount, Expense.amount, Expense.status, Expense.description).where(
+        Expense.organization_id == current_user.organization_id,
+        Expense.expense_date <= date_to,
+        or_(Expense.expense_date >= date_from, func.upper(Expense.status) != "APPROVED"),
+        func.upper(Expense.status).not_in(("REJECTED", "CANCELLED", "DELETED")),
+    )
+    q = _apply_branch_filter(q, Expense, eff_branch_id, allowed_branches)
+    zero = Decimal("0.00")
+    rows = {m: {"opening": zero, "today": zero, "approved": zero} for m in ("Cash", "Credit")}
+    for exp_date, total, amount, st, desc in db.execute(q).all():
+        amt = Decimal(str(total if total is not None else amount or 0))
+        bucket = rows[_expense_payment_mode(_parse_expense_tags(desc))]
+        approved = (st or "").upper() == "APPROVED"
+        if exp_date < date_from:
+            bucket["opening"] += amt  # only unapproved rows reach here
+        else:
+            bucket["today"] += amt
+            if approved:
+                bucket["approved"] += amt
+    out: dict[str, Any] = {}
+    for mode, b in rows.items():
+        total = b["opening"] + b["today"]
+        out[mode.lower()] = {
+            "opening": float(b["opening"]), "today": float(b["today"]), "total": float(total),
+            "approved": float(b["approved"]), "closing": float(total - b["approved"]),
+        }
+    out["total"] = {k: round(out["cash"][k] + out["credit"][k], 2) for k in out["cash"]}
+    return out
+
+
+@router.post("/expenses/{expense_id}/approve", dependencies=[Depends(require_admin_user)])
+def approve_admin_expense(
+    expense_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    exp = db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == current_user.organization_id))
+    if not exp:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    if (exp.status or "").upper() != "APPROVED":
+        exp.status = "APPROVED"
+        db.add(ExpenseApproval(id=str(uuid.uuid4()), expense_id=exp.id, approver_id=current_user.user_id, action="APPROVED"))
+        db.commit()
+    by, at = _latest_expense_approvals(db, [exp.id]).get(exp.id, ("Auto-approved", exp.updated_at or exp.created_at))
+    return {"id": exp.id, "status": "APPROVED", "approved_by": by, "approved_at": at.isoformat() if at else None}
 
 
 def _next_expense_number(db: Session, org_id: str) -> str:

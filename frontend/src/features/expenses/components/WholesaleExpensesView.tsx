@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -16,6 +16,9 @@ import {
   getStoredExpenses,
   saveStoredExpenses,
   loadExpensesFromApi,
+  approveExpenseInApi,
+  fetchExpenseSummary,
+  type ExpenseSummary,
   addExpenseToApi,
   type ExpenseRecord,
 } from "../data/mockExpenses";
@@ -160,51 +163,55 @@ export function WholesaleExpensesView() {
     });
   }, [expenses, fromDate, toDate, searchQuery]);
 
-  // Calculations matching client expSum3() in Screenshot 1
-  const cashExpensesToday = useMemo(() => {
-    return filteredExpenses
-      .filter((e) => e.paymentType === "Cash")
-      .reduce((sum, e) => sum + e.amt, 0);
-  }, [filteredExpenses]);
+  // Cash / Credit balances are computed on the server so the opening balance includes pending
+  // expenses from before the selected range (yesterday's closing = today's opening).
+  const [summary, setSummary] = useState<ExpenseSummary | null>(null);
+  const refreshSummary = useCallback(() => {
+    if (!fromDate || !toDate || toDate < fromDate) return;
+    fetchExpenseSummary(fromDate, toDate)
+      .then(setSummary)
+      .catch(() => setSummary(null));
+  }, [fromDate, toDate]);
+  useEffect(() => {
+    refreshSummary();
+  }, [refreshSummary, expenses]);
 
-  const creditExpensesToday = useMemo(() => {
-    return filteredExpenses
-      .filter((e) => e.paymentType === "Credit")
-      .reduce((sum, e) => sum + e.amt, 0);
-  }, [filteredExpenses]);
+  const zeroRow = { opening: 0, today: 0, total: 0, approved: 0, closing: 0 };
+  const cashRow = summary?.cash ?? zeroRow;
+  const creditRow = summary?.credit ?? zeroRow;
+  const totalRow = summary?.total ?? zeroRow;
+  const openingCash = cashRow.opening;
+  const openingCredit = creditRow.opening;
+  const cashExpensesToday = cashRow.today;
+  const creditExpensesToday = creditRow.today;
+  const totalCashExp = cashRow.total;
+  const totalCreditExp = creditRow.total;
+  const closingCash = cashRow.closing;
+  const closingCredit = creditRow.closing;
+  const totalOpening = totalRow.opening;
+  const totalToday = totalRow.today;
+  const grandTotalExp = totalRow.total;
+  const grandClosing = totalRow.closing;
 
-  const openingCash = 0;
-  const openingCredit = 0;
-  const totalOpening = openingCash + openingCredit;
-  const totalToday = cashExpensesToday + creditExpensesToday;
-
-  const totalCashExp = openingCash + cashExpensesToday;
-  const totalCreditExp = openingCredit + creditExpensesToday;
-  const grandTotalExp = totalOpening + totalToday;
-
-  const closingCash = openingCash;
-  const closingCredit = openingCredit;
-  const grandClosing = totalOpening;
-
-  const handleApprove = (id: number) => {
-    const currentUser = useAuthStore.getState().user;
-    const approverName = currentUser?.fullName ? `${currentUser.fullName} (${currentUser.role ? currentUser.role.replace(/_/g, " ") : "Admin"})` : "Admin";
-    const updated = expenses.map((e) => {
-      if (e.id === id) {
-        return {
-          ...e,
-          ap: {
-            by: approverName,
-            date: new Date().toISOString().split("T")[0] || "2026-11-24",
-            at: new Date().toISOString(),
-          },
-        };
-      }
-      return e;
-    });
-    setExpenses(updated);
-    saveStoredExpenses(updated);
-    toast.success("Expense approved successfully!");
+  const [approvingId, setApprovingId] = useState<number | null>(null);
+  const handleApprove = async (id: number) => {
+    if (approvingId !== null) return;
+    setApprovingId(id);
+    try {
+      const res = await approveExpenseInApi(id);
+      const updated = expenses.map((e) =>
+        e.id === id
+          ? { ...e, ap: { by: res.approved_by, date: (res.approved_at || "").slice(0, 10), at: res.approved_at } }
+          : e
+      );
+      setExpenses(updated);
+      saveStoredExpenses(updated);
+      toast.success("Expense approved successfully!");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Could not approve the expense");
+    } finally {
+      setApprovingId(null);
+    }
   };
 
   const handleAddExpenseSubmit = async (e: React.FormEvent) => {
@@ -813,11 +820,12 @@ export function WholesaleExpensesView() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleApprove(e.id)}
-                          className="px-2.5 py-1 text-xs font-bold text-white bg-[#10b981] hover:bg-[#059669] rounded transition-colors inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                          onClick={() => void handleApprove(e.id)}
+                          disabled={approvingId !== null}
+                          className="px-2.5 py-1 text-xs font-bold text-white bg-[#10b981] hover:bg-[#059669] disabled:opacity-60 rounded transition-colors inline-flex items-center gap-1 shadow-xs cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          Approve
+                          {approvingId === e.id ? "Approving..." : "Approve"}
                         </button>
                       )}
                     </td>
