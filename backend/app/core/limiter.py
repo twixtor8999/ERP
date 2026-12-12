@@ -34,15 +34,29 @@ def get_real_client_ip(request: Request) -> str:
     if is_trusted_proxy:
         forwarded_for = request.headers.get("X-Forwarded-For")
         if forwarded_for:
-            # First IP in X-Forwarded-For chain represents the originating client
-            client_ip = forwarded_for.split(",")[0].strip()
-            if client_ip:
-                return client_ip
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip and real_ip.strip():
-            return real_ip.strip()
+            # SECURITY: use the RIGHT-MOST valid entry. Each proxy APPENDS the address it received
+            # the connection from, so the last entry is the one written by our own edge proxy
+            # (Railway). Entries to the left are supplied by the client and can be forged to
+            # dodge rate limits (e.g. sending a new fake "X-Forwarded-For: 1.2.3.4" every attempt).
+            for candidate in reversed(forwarded_for.split(",")):
+                client_ip = candidate.strip()
+                if _is_valid_ip(client_ip):
+                    return client_ip
+        real_ip = (request.headers.get("X-Real-IP") or "").strip()
+        if _is_valid_ip(real_ip):
+            return real_ip
 
     return direct_ip
+
+
+def _is_valid_ip(value: str) -> bool:
+    if not value:
+        return False
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
 
 
 limiter = Limiter(
