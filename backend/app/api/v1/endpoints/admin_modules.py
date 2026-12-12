@@ -7003,207 +7003,172 @@ def get_crm_telecaller_summary(
         ).all()
     ]
 
+    earned_inc, pending_inc, unreached_cnt, _ = _compute_crm_sku_incentives(
+        db=db, org_id=org_id, eff_branch_id=eff_branch_id, today=today
+    )
+    month_start = today.replace(day=1)
+    if today.month == 12:
+        month_end = today.replace(day=31)
+    else:
+        month_end = today.replace(month=today.month + 1, day=1) - timedelta(days=1)
+
     return {
         "orders_today": orders_today_count,
         "order_value_today": float(order_value_today),
         "calls_today": calls_today_count,
-        "monthly_incentive_earned": 610.00,
-        "monthly_incentive_pending": 170.00,
-        "targets_unreached_count": 6,
-        "active_period": "01 Nov 2026 to 30 Nov 2026",
+        "monthly_incentive_earned": round(earned_inc, 2),
+        "monthly_incentive_pending": round(pending_inc, 2),
+        "targets_unreached_count": unreached_cnt,
+        "active_period": f"{month_start.strftime('%d %b %Y')} to {month_end.strftime('%d %b %Y')}",
         "active_branch_id": eff_branch_id,
         "branches": branches_list,
     }
 
 
+def _compute_crm_sku_incentives(
+    db: Session,
+    org_id: str,
+    eff_branch_id: str | None,
+    today: date,
+) -> tuple[float, float, int, list[dict[str, Any]]]:
+    """Compute live SKU incentive products and monthly earned/pending totals from IncentiveScheme + Order."""
+    schemes = db.scalars(
+        select(IncentiveScheme).where(
+            IncentiveScheme.organization_id == org_id,
+            IncentiveScheme.is_active.is_(True),
+            IncentiveScheme.calculation_basis == "SKU_UNIT",
+            IncentiveScheme.start_date <= today,
+            or_(IncentiveScheme.end_date.is_(None), IncentiveScheme.end_date >= today),
+        ).order_by(IncentiveScheme.name)
+    ).all()
+    if not schemes:
+        return 0.0, 0.0, 0, []
+
+    scheme_ids = [s.id for s in schemes]
+    rules_by_scheme: dict[str, IncentiveRule] = {}
+    for r in db.scalars(select(IncentiveRule).where(IncentiveRule.scheme_id.in_(scheme_ids))).all():
+        if r.scheme_id not in rules_by_scheme:
+            rules_by_scheme[r.scheme_id] = r
+
+    # Preload products, categories, and prices in batch
+    cats = {c.id: c.name for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
+    prods = db.scalars(select(Product).where(Product.organization_id == org_id, Product.is_active.is_(True))).all()
+    prod_by_name: dict[str, Product] = {}
+    for p in prods:
+        prod_by_name[p.name.strip().lower()] = p
+        if p.display_name:
+            prod_by_name[p.display_name.strip().lower()] = p
+    prod_ids = [p.id for p in prods]
+    price_by_prod: dict[str, float] = {}
+    if prod_ids:
+        for pid, sp, mrp in db.execute(
+            select(ProductVariant.product_id, ProductVariant.selling_price, ProductVariant.mrp)
+            .where(ProductVariant.product_id.in_(prod_ids))
+        ).all():
+            if pid not in price_by_prod:
+                price_by_prod[pid] = float(mrp or sp or 0)
+
+    # Grouped SQL query for current month's sold quantities by SKU name and status
+    month_start = today.replace(day=1)
+    order_date_expr = func.coalesce(
+        Order.order_date,
+        func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
+    )
+    qty_stmt = (
+        select(
+            func.lower(func.trim(OrderItem.product_name)),
+            Order.status,
+            func.coalesce(func.sum(OrderItem.quantity), 0),
+        )
+        .join(Order, OrderItem.order_id == Order.id)
+        .where(
+            Order.organization_id == org_id,
+            order_date_expr >= month_start,
+            order_date_expr <= today,
+            Order.status.notin_(["CANCELLED", "cancelled", "RETURNED", "returned"]),
+        )
+    )
+    if eff_branch_id:
+        qty_stmt = qty_stmt.where(Order.branch_id == eff_branch_id)
+    qty_stmt = qty_stmt.group_by(func.lower(func.trim(OrderItem.product_name)), Order.status)
+
+    deliv_qty: dict[str, float] = {}
+    pend_qty: dict[str, float] = {}
+    for pname_l, st, qty_sum in db.execute(qty_stmt).all():
+        if not pname_l:
+            continue
+        q_val = float(qty_sum or 0)
+        if (st or "").strip().upper() == "DELIVERED":
+            deliv_qty[pname_l] = deliv_qty.get(pname_l, 0.0) + q_val
+        else:
+            pend_qty[pname_l] = pend_qty.get(pname_l, 0.0) + q_val
+
+    earned_total = 0.0
+    pending_total = 0.0
+    unreached_cnt = 0
+    items: list[dict[str, Any]] = []
+
+    for s in schemes:
+        rule = rules_by_scheme.get(s.id)
+        inc_amt = float(rule.fixed_bonus or 0) if rule else 0.0
+        if inc_amt <= 0:
+            continue
+        target_pcs = max(1, int(float(rule.min_target or 1))) if rule else 1
+        key = s.name.strip().lower()
+        p_obj = prod_by_name.get(key)
+        cat_name = (cats.get(p_obj.category_id) if (p_obj and p_obj.category_id) else None) or "GENERAL"
+        mrp_val = price_by_prod.get(p_obj.id, 0.0) if p_obj else 0.0
+
+        d_pcs = deliv_qty.get(key, 0.0)
+        p_pcs = pend_qty.get(key, 0.0)
+        sold_total = d_pcs + p_pcs
+        if sold_total < target_pcs:
+            unreached_cnt += 1
+        if d_pcs >= target_pcs:
+            earned_total += d_pcs * inc_amt
+        if p_pcs > 0 and sold_total >= target_pcs:
+            pending_total += p_pcs * inc_amt
+
+        eligible_amt = round(sold_total * inc_amt, 2) if sold_total >= target_pcs else 0.0
+        if sold_total >= target_pcs:
+            progress_text = f"Eligible ₹{eligible_amt:,.0f}"
+        else:
+            rem = max(0, target_pcs - int(sold_total))
+            progress_text = f"{int(sold_total)}/{target_pcs} • {rem} more"
+
+        items.append({
+            "id": s.id,
+            "name": s.name,
+            "category": cat_name.upper(),
+            "badge": cat_name.split()[0].upper()[:12] if cat_name else "SKU",
+            "mrp": mrp_val,
+            "target": f"{target_pcs} Pcs",
+            "target_pcs": target_pcs,
+            "incentive_text": f"₹{inc_amt:g} per pack",
+            "incentive_amt": inc_amt,
+            "progress_text": progress_text,
+            "sold_pcs": int(sold_total),
+            "eligible_amount": eligible_amt,
+            "image_url": p_obj.image_url if p_obj else None,
+        })
+
+    items.sort(key=lambda x: (-x["incentive_amt"], x["name"]))
+    return earned_total, pending_total, unreached_cnt, items
+
+
 @router.get("/crm/incentive-products")
 def get_crm_incentive_products(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    # 10 core incentive products from Siddeshwar Enterprises live CRM
-    return [
-        {
-            "id": "inc-01",
-            "name": "Aramane Detergent Powder 10Rs 120Pcs",
-            "category": "SOAPS & DETERGENTS",
-            "badge": "SOAPS",
-            "mrp": 1000,
-            "target": "5 Pcs",
-            "target_pcs": 5,
-            "incentive_text": "₹20 per pack",
-            "incentive_amt": 20,
-            "progress_text": "1/5 • 4 more",
-            "sold_pcs": 1,
-            "eligible_amount": 0,
-            "image_url": "/assets/crm/inc-01-aramane-detergent.png",
-        },
-        {
-            "id": "inc-02",
-            "name": "Daawat Rice 26Kg Bag",
-            "category": "RICE",
-            "badge": "RICE",
-            "mrp": 2470,
-            "target": "1 Pcs",
-            "target_pcs": 1,
-            "incentive_text": "₹10 per pack",
-            "incentive_amt": 10,
-            "progress_text": "Eligible ₹5",
-            "sold_pcs": 1,
-            "eligible_amount": 5,
-            "image_url": "/assets/crm/inc-02-daawat-rice.png",
-        },
-        {
-            "id": "inc-03",
-            "name": "Jasmine Rice 30 kg Bag",
-            "category": "RICE",
-            "badge": "RICE",
-            "mrp": 2700,
-            "target": "2 Pcs",
-            "target_pcs": 2,
-            "incentive_text": "₹10 per pack",
-            "incentive_amt": 10,
-            "progress_text": "Eligible ₹60",
-            "sold_pcs": 6,
-            "eligible_amount": 60,
-            "image_url": "/assets/crm/inc-03-jasmine-rice.png",
-        },
-        {
-            "id": "inc-04",
-            "name": "SUN ROYAL 750 GM SUNFLOWER OIL BOX",
-            "category": "OIL & GHEE",
-            "badge": "BEST SELLER",
-            "mrp": 1450,
-            "target": "5 Pcs",
-            "target_pcs": 5,
-            "incentive_text": "₹10 per pack",
-            "incentive_amt": 10,
-            "progress_text": "Eligible ₹170",
-            "sold_pcs": 17,
-            "eligible_amount": 170,
-            "image_url": "/assets/crm/inc-04-sun-royal-oil.png",
-        },
-        {
-            "id": "inc-05",
-            "name": "Trulove Bourbon Biscuits 5Rs 144Pcs",
-            "category": "BISCUITS",
-            "badge": "BISCUITS",
-            "mrp": 510,
-            "target": "10 Pcs",
-            "target_pcs": 10,
-            "incentive_text": "₹10 per piece",
-            "incentive_amt": 10,
-            "progress_text": "Eligible ₹150",
-            "sold_pcs": 15,
-            "eligible_amount": 150,
-            "image_url": "/assets/crm/inc-05-trulove-bourbon.png",
-        },
-        {
-            "id": "inc-06",
-            "name": "Trulove Chocolate Kreme 5Rs 144Pcs Box",
-            "category": "BISCUITS",
-            "badge": "TC 144PCS",
-            "mrp": 520,
-            "target": "10 Pcs",
-            "target_pcs": 10,
-            "incentive_text": "₹10 per piece",
-            "incentive_amt": 10,
-            "progress_text": "0/10 • 10 more",
-            "sold_pcs": 0,
-            "eligible_amount": 0,
-            "image_url": "/assets/crm/inc-06-tc-chocolate.png",
-        },
-        {
-            "id": "inc-07",
-            "name": "Trulove Orange Kreme 5Rs 144Pcs Box",
-            "category": "BISCUITS",
-            "badge": "TO 144PCS",
-            "mrp": 520,
-            "target": "10 Pcs",
-            "target_pcs": 10,
-            "incentive_text": "₹10 per piece",
-            "incentive_amt": 10,
-            "progress_text": "4/10 • 6 more",
-            "sold_pcs": 4,
-            "eligible_amount": 0,
-            "image_url": "/assets/crm/inc-07-to-orange.png",
-        },
-        {
-            "id": "inc-08",
-            "name": "Zeeba Jeera Rice 26 Kg Bag",
-            "category": "RICE",
-            "badge": "RICE",
-            "mrp": 2800,
-            "target": "1 Pcs",
-            "target_pcs": 1,
-            "incentive_text": "₹10 per pack",
-            "incentive_amt": 10,
-            "progress_text": "Eligible ₹70",
-            "sold_pcs": 7,
-            "eligible_amount": 70,
-            "image_url": "/assets/crm/inc-08-zeeba-jeera-rice.png",
-        },
-        {
-            "id": "inc-09",
-            "name": "Zeeba Steam Rice 26kg Bag",
-            "category": "RICE",
-            "badge": "RICE",
-            "mrp": 2450,
-            "target": "1 Pcs",
-            "target_pcs": 1,
-            "incentive_text": "₹10 per pack",
-            "incentive_amt": 10,
-            "progress_text": "0/1 • 1 more",
-            "sold_pcs": 0,
-            "eligible_amount": 0,
-            "image_url": "/assets/crm/inc-09-zeeba-steam-rice.png",
-        },
-        {
-            "id": "inc-10",
-            "name": "1 LTR WATER (12 PCS)",
-            "category": "BEVERAGES",
-            "badge": "WATER",
-            "mrp": 240,
-            "target": "1 Pcs",
-            "target_pcs": 1,
-            "incentive_text": "₹5 per pack",
-            "incentive_amt": 5,
-            "progress_text": "Eligible ₹30",
-            "sold_pcs": 6,
-            "eligible_amount": 30,
-            "image_url": "/assets/crm/inc-10-water-bottle.png",
-        },
-        {
-            "id": "inc-11",
-            "name": "1/2 LTR WATER ( 24 PCS)",
-            "category": "BEVERAGES",
-            "badge": "WATER",
-            "mrp": 240,
-            "target": "1 Pcs",
-            "target_pcs": 1,
-            "incentive_text": "₹5 per pack",
-            "incentive_amt": 5,
-            "progress_text": "Eligible ₹5",
-            "sold_pcs": 1,
-            "eligible_amount": 5,
-            "image_url": "/assets/crm/inc-11-water-bottle-half-ltr.png",
-        },
-        {
-            "id": "inc-12",
-            "name": "Trulove Butter Waves 5Rs 168Pcs Box",
-            "category": "BISCUITS",
-            "badge": "TB 168PCS",
-            "mrp": 620,
-            "target": "5 Pcs",
-            "target_pcs": 5,
-            "incentive_text": "₹5 per piece",
-            "incentive_amt": 5,
-            "progress_text": "2/5 • 3 more",
-            "sold_pcs": 2,
-            "eligible_amount": 0,
-            "image_url": "/assets/crm/inc-12-trulove-butter-waves.png",
-        },
-    ]
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    org_id = current_user.organization_id
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
+    _, _, _, items = _compute_crm_sku_incentives(
+        db=db, org_id=org_id, eff_branch_id=eff_branch_id, today=today
+    )
+    return items
 
 
 @router.get("/crm/callings")
