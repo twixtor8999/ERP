@@ -74,7 +74,9 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
       ? Number(rt.closing ?? 0)
       : Number(p.stock ?? v?.stock_quantity ?? p.stock_quantity ?? 0);
     const gstRaw = p.gst_rate ?? p.tax_rate ?? 0;
-    const gst = gstRaw > 0 && gstRaw < 1 ? Math.round(gstRaw * 100) : Number(gstRaw || 0);
+    // Accept fraction (0.05), percent (5) or legacy double-multiplied (500) -> always percent
+    const gstNum = Math.max(0, Number(gstRaw) || 0);
+    const gst = gstNum > 100 ? gstNum / 100 : gstNum > 0 && gstNum < 1 ? Math.round(gstNum * 10000) / 100 : gstNum;
     const rawAdded = p.created_at || p.added || "";
     const added = rawAdded ? String(rawAdded).slice(0, 10) : new Date().toISOString().slice(0, 10);
 

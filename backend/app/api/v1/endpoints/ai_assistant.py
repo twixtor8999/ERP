@@ -25,6 +25,7 @@ from app.api.v1.endpoints.admin_modules import (
 )
 from app.database.dependencies import AuthContext, get_current_user
 from app.database.session import get_db
+from app.utils.gst import gst_percent
 from app.models import (
     Customer,
     CustomerAddress,
@@ -278,8 +279,7 @@ def _query_profit_and_sales(
             tc_map: dict[str, float] = {}
             if tc_ids:
                 for tc in db.scalars(select(ProductTaxConfiguration).where(ProductTaxConfiguration.id.in_(tc_ids))).all():
-                    raw_r = float(tc.tax_rate or 0)
-                    tc_map[tc.id] = raw_r / 100.0 if raw_r > 100 else raw_r
+                    tc_map[tc.id] = gst_percent(tc.tax_rate)
             for p in prods:
                 if p.tax_config_id and p.tax_config_id in tc_map:
                     tax_by_prod[p.id] = tc_map[p.tax_config_id]
@@ -296,7 +296,7 @@ def _query_profit_and_sales(
         for oi in items_by_order.get(o.id, []):
             var = variant_map.get(oi.product_variant_id) if oi.product_variant_id else None
             raw_gst = tax_by_prod.get(var.product_id, float(oi.tax_rate or 0)) if var else float(oi.tax_rate or 0)
-            gst_r = raw_gst / 100.0 if raw_gst > 100 else raw_gst
+            gst_r = gst_percent(raw_gst)
             qty = float(oi.quantity or 0)
             price = float(oi.unit_price or 0)
             cost = float(var.cost_price or 0) if var and var.cost_price is not None else round(price * 0.85, 2)

@@ -103,6 +103,7 @@ from app.modules.payments.models import (
     QRPaymentRequest,
 )
 from app.modules.payments.service import _generate_tx_number, _get_or_create_payment_method
+from app.utils.gst import gst_fraction, gst_percent, gst_rate_lookup_values
 from app.modules.permissions.models import Permission
 from app.modules.users.context_service import ContextService
 
@@ -343,9 +344,9 @@ def list_admin_products(
             "category_image": cat_obj.image_url if cat_obj else None,
             "uom": f"{uom_obj.name} ({uom_obj.symbol})" if uom_obj else "Unit (pcs)",
             "uom_id": p.uom_id,
-            "tax": f"{tax_obj.description} ({float(tax_obj.tax_rate * 100):.1f}%)" if tax_obj else "Standard GST (5.0%)",
+            "tax": f"{tax_obj.description} ({gst_percent(tax_obj.tax_rate):.1f}%)" if tax_obj else "Standard GST (5.0%)",
             "tax_config_id": p.tax_config_id,
-            "tax_rate": float(tax_obj.tax_rate * 100) if tax_obj else 5.0,
+            "tax_rate": gst_percent(tax_obj.tax_rate) if tax_obj else 5.0,
             "hsn_code": (tax_obj.hsn_sac_code.split("#", 1)[0] if tax_obj.hsn_sac_code else None) if tax_obj else None,
             "is_saleable": p.is_saleable,
             "is_purchasable": p.is_purchasable,
@@ -477,14 +478,14 @@ def _resolve_tax_config_id(
             select(ProductTaxConfiguration).where(
                 ProductTaxConfiguration.organization_id == org_id,
                 ProductTaxConfiguration.hsn_sac_code.in_([hsn_val, f"{hsn_val}#{int(rate_dec * 100)}"]),
-                ProductTaxConfiguration.tax_rate == rate_dec,
+                ProductTaxConfiguration.tax_rate.in_(gst_rate_lookup_values(rate_dec)),
             )
         )
     else:
         tcfg = db.scalar(
             select(ProductTaxConfiguration).where(
                 (ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None)),
-                ProductTaxConfiguration.tax_rate == rate_dec,
+                ProductTaxConfiguration.tax_rate.in_(gst_rate_lookup_values(rate_dec)),
             )
         )
     if tcfg:
@@ -1048,7 +1049,7 @@ def lookup_product_by_barcode(
         "mrp": float(variant.mrp or variant.selling_price),
         "wholesale_price": float(variant.wholesale_price or 0.0),
         "uom": uom.symbol if uom else "pcs",
-        "tax_rate": float(tax.tax_rate * 100) if tax else 5.0,
+        "tax_rate": gst_percent(tax.tax_rate) if tax else 5.0,
         "hsn_code": tax.hsn_sac_code if tax else None,
         "stock_on_hand": float(stock_qty),
         "image_url": product.image_url,
@@ -1100,7 +1101,7 @@ def lookup_product_by_sku(
         "mrp": float(variant.mrp or variant.selling_price),
         "wholesale_price": float(variant.wholesale_price or 0.0),
         "uom": uom.symbol if uom else "pcs",
-        "tax_rate": float(tax.tax_rate * 100) if tax else 5.0,
+        "tax_rate": gst_percent(tax.tax_rate) if tax else 5.0,
         "stock_on_hand": float(stock_qty),
         "image_url": product.image_url,
     }
@@ -1155,7 +1156,7 @@ def export_product_catalog(
         uom_symbol = uoms.get(p.uom_id, "pcs") if p.uom_id else "pcs"
         tax_obj = taxes.get(p.tax_config_id) if p.tax_config_id else None
         hsn = tax_obj.hsn_sac_code if tax_obj else ""
-        gst_pct = float(tax_obj.tax_rate * 100) if tax_obj else 5.0
+        gst_pct = gst_percent(tax_obj.tax_rate) if tax_obj else 5.0
 
         for v in variants:
             writer.writerow([
@@ -1547,8 +1548,8 @@ def list_tax_configurations(
             "id": t.id,
             "description": t.description,
             "hsn_sac_code": t.hsn_sac_code,
-            "tax_rate": float(t.tax_rate),
-            "percentage": f"{float(t.tax_rate * 100):.1f}%",
+            "tax_rate": float(gst_fraction(t.tax_rate)),
+            "percentage": f"{gst_percent(t.tax_rate):.1f}%",
         }
         for t in taxes
     ]
@@ -1575,9 +1576,13 @@ def upsert_tax_configuration(
             ProductTaxConfiguration.hsn_sac_code == clean_code,
         )
     )
+    half_rate = (rate_decimal / Decimal("2")).quantize(Decimal("0.0001"))
     if existing:
         existing.description = payload.description.strip()
         existing.tax_rate = rate_decimal
+        existing.cgst_rate = half_rate
+        existing.sgst_rate = half_rate
+        existing.igst_rate = rate_decimal
         db.commit()
         db.refresh(existing)
         tax_obj = existing
@@ -1588,6 +1593,9 @@ def upsert_tax_configuration(
             description=payload.description.strip(),
             hsn_sac_code=clean_code,
             tax_rate=rate_decimal,
+            cgst_rate=half_rate,
+            sgst_rate=half_rate,
+            igst_rate=rate_decimal,
         )
         db.add(tax_obj)
         db.commit()
@@ -1597,8 +1605,8 @@ def upsert_tax_configuration(
         "id": tax_obj.id,
         "description": tax_obj.description,
         "hsn_sac_code": tax_obj.hsn_sac_code,
-        "tax_rate": float(tax_obj.tax_rate),
-        "percentage": f"{float(tax_obj.tax_rate * 100):.1f}%",
+        "tax_rate": float(gst_fraction(tax_obj.tax_rate)),
+        "percentage": f"{gst_percent(tax_obj.tax_rate):.1f}%",
     }
 
 
@@ -11564,7 +11572,7 @@ def get_admin_pnl_report(
             if p_f <= 0 and q_f > 0 and t_amt:
                 p_f = float(t_amt) / q_f
             c_f = float(vcost or 0)
-            g_f = float(tax_r or 0)
+            g_f = gst_percent(tax_r)
             items_by_order.setdefault(oid, []).append({
                 "s": vid or pname or "Item",
                 "name": pname or "Item",
@@ -12075,7 +12083,7 @@ def get_ca_gst_returns(
             p_f = float(uprice or 0)
             if p_f <= 0 and q_f > 0 and t_amt:
                 p_f = float(t_amt) / q_f
-            items_by_oid.setdefault(oid, []).append((q_f, p_f, float(tax_r or 0)))
+            items_by_oid.setdefault(oid, []).append((q_f, p_f, gst_percent(tax_r)))
 
         for oid, r_sum in db.execute(
             select(SalesReturn.order_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
@@ -12333,7 +12341,7 @@ def get_ca_register_rows(
                 qf, pf = float(q or 0), float(p or 0)
                 if pf <= 0 and qf > 0 and t:
                     pf = float(t) / qf
-                it_map.setdefault(oid, []).append((qf, pf, float(g or 0)))
+                it_map.setdefault(oid, []).append((qf, pf, gst_percent(g)))
         for oid, ono, dday, sname, dname, cname, gstin, state in o_meta:
             g_str = (gstin or "").strip()
             st_str = (state or "Karnataka").strip()
@@ -12474,7 +12482,7 @@ def get_ca_register_rows(
         )
         hsn_map: dict[tuple[str, float], dict[str, Any]] = {}
         for hsn, pname, uqc, rate, qty, up, ta, cgstin in db.execute(_apply_branch_filter(hsn_stmt, Order, eff_branch_id, allowed_branches)).all():
-            r_f = float(rate or 0)
+            r_f = gst_percent(rate)
             q_f = float(qty or 0)
             p_f = float(up or 0)
             if p_f <= 0 and q_f > 0 and ta:
@@ -12511,7 +12519,7 @@ def get_ca_register_rows(
         )
         for dday, q, p, t, g in db.execute(_apply_branch_filter(s_stmt, Order, eff_branch_id, allowed_branches)).all():
             mk = dday.strftime("%Y-%m") if dday else d_from.strftime("%Y-%m")
-            qf, pf, gf = float(q or 0), float(p or 0), float(g or 0)
+            qf, pf, gf = float(q or 0), float(p or 0), gst_percent(g)
             if pf <= 0 and qf > 0 and t:
                 pf = float(t) / qf
             gross = qf * pf
@@ -13239,8 +13247,7 @@ def _build_hsn_gst_order_report_rows(
             qty = float(oi.quantity or 0)
             net_amt = round(float(oi.total_amount or (qty * float(oi.unit_price or 0))), 2)
 
-            raw_gst = float(tc.tax_rate) if (tc and tc.tax_rate is not None) else float(oi.tax_rate or 0)
-            gst_rate = raw_gst / 100.0 if raw_gst > 100 else raw_gst
+            gst_rate = gst_percent(tc.tax_rate if (tc and tc.tax_rate is not None) else oi.tax_rate)
             cess_rate = float(tc.cess_rate or 0) if tc else 0.0
             taxable_val = round(net_amt / (1.0 + gst_rate / 100.0), 2) if gst_rate > 0 else net_amt
             tax_amt = round(net_amt - taxable_val, 2)
@@ -13373,8 +13380,7 @@ def export_hsn_gst_workbook(
     def _norm_gst(raw_val: Any) -> float | None:
         if raw_val is None:
             return None
-        val = float(raw_val)
-        return round(val / 100.0 if val > 100 else val, 2)
+        return round(gst_percent(raw_val), 2)
 
     # 1. Fetch all authorized tax configurations (org-scoped + shared defaults if any)
     tax_configs = db.scalars(
