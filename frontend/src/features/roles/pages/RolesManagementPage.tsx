@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package } from "lucide-react";
+import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package, Pencil } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { useAuthStore } from "@/stores/auth.store";
@@ -20,6 +20,30 @@ export function RolesManagementPage() {
   const initialCached = getCachedRoles(orgId);
   const [roles, setRoles] = useState<RoleItem[]>(initialCached || []);
   const [loading, setLoading] = useState(!initialCached);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [savingRoleUserId, setSavingRoleUserId] = useState<string | null>(null);
+
+  const handleChangeUserRole = async (userId: string, userName: string, newRoleId: string, currentRoleId: string) => {
+    if (!newRoleId || newRoleId === currentRoleId) {
+      setEditingUserId(null);
+      return;
+    }
+    setSavingRoleUserId(userId);
+    try {
+      await apiClient.put(`/api/v1/admin/roles/users/${userId}/role`, { role_id: newRoleId });
+      const res = await apiClient.get("/api/v1/admin/roles");
+      const list: RoleItem[] = Array.isArray(res.data) ? res.data : [];
+      setRoles(list);
+      setCachedRoles(orgId, list);
+      const targetRole = list.find((item) => item.id === newRoleId);
+      toast.success(`Moved ${userName} to ${targetRole?.name || "new role"}`);
+      setEditingUserId(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to update user role");
+    } finally {
+      setSavingRoleUserId(null);
+    }
+  };
 
   useEffect(() => {
     if (activeTab !== "roles") return;
@@ -161,6 +185,36 @@ export function RolesManagementPage() {
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-slate-200 text-xs font-semibold text-slate-800"
                                 title={u.email || u.phone || u.full_name}
                               >
+                                {!isLockedAdmin && (
+                                  editingUserId === u.id ? (
+                                    <select
+                                      aria-label={`Change role for ${u.full_name}`}
+                                      disabled={savingRoleUserId === u.id}
+                                      defaultValue={r.id}
+                                      autoFocus
+                                      onBlur={() => setEditingUserId(null)}
+                                      onChange={(e) => handleChangeUserRole(u.id, u.full_name, e.target.value, r.id)}
+                                      className="px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-[11px] font-semibold text-slate-800 focus:outline-none cursor-pointer"
+                                    >
+                                      {roles
+                                        .filter((opt) => opt.slug !== "super_admin" && opt.slug !== "business_owner")
+                                        .map((opt) => (
+                                          <option key={opt.id} value={opt.id}>
+                                            {opt.name}
+                                          </option>
+                                        ))}
+                                    </select>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingUserId(u.id)}
+                                      title={`Edit role for ${u.full_name}`}
+                                      className="p-0.5 rounded text-slate-500 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                    </button>
+                                  )
+                                )}
                                 <span className="truncate max-w-[140px]">{u.full_name}</span>
                                 {u.phone && (
                                   <span className="text-xs font-mono text-slate-500">

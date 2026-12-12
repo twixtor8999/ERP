@@ -2333,6 +2333,77 @@ def update_role_screens(
     }
 
 
+class UpdateUserRolePayload(BaseModel):
+    role_id: str
+
+
+@router.put("/roles/users/{user_id}/role", dependencies=[Depends(require_admin_user)])
+def update_user_role_assignment(
+    user_id: str,
+    payload: UpdateUserRolePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    target_user = db.scalar(
+        select(User).where(User.id == user_id, User.organization_id == org_id)
+    )
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    target_role = db.scalar(
+        select(Role).where(
+            Role.id == payload.role_id,
+            (Role.organization_id == org_id) | (Role.organization_id.is_(None)),
+        )
+    )
+    if not target_role:
+        raise HTTPException(status_code=404, detail="Target role not found")
+
+    if user_id == current_user.user_id and target_role.slug not in ("super_admin", "business_owner"):
+        raise HTTPException(status_code=400, detail="Cannot remove your own admin role")
+
+    assignments = db.scalars(
+        select(UserRoleAssignment).where(
+            UserRoleAssignment.user_id == target_user.id,
+            UserRoleAssignment.organization_id == org_id,
+        )
+    ).all()
+    if assignments:
+        primary = assignments[0]
+        primary.role_id = target_role.id
+        primary.is_active = True
+        primary.is_primary = True
+        primary.status = "ACTIVE"
+        primary.assigned_by = current_user.user_id
+        for extra in assignments[1:]:
+            extra.is_active = False
+            extra.is_primary = False
+    else:
+        db.add(
+            UserRoleAssignment(
+                id=str(uuid.uuid4()),
+                user_id=target_user.id,
+                role_id=target_role.id,
+                organization_id=org_id,
+                branch_id=current_user.active_branch_id,
+                assigned_by=current_user.user_id,
+                is_active=True,
+                is_primary=True,
+                status="ACTIVE",
+            )
+        )
+
+    db.commit()
+    _invalidate_roles_cache(org_id)
+    return {
+        "user_id": target_user.id,
+        "role_id": target_role.id,
+        "role_name": target_role.name,
+        "role_slug": target_role.slug,
+    }
+
+
 @router.get("/users/{user_id}/password-status", dependencies=[Depends(require_admin_user)])
 def get_user_password_status(
     user_id: str,
