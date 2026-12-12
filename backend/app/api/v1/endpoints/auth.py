@@ -1,9 +1,9 @@
 """Authentication endpoints: Login, Refresh, Logout, and Identity resolution."""
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
-
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
@@ -202,6 +202,66 @@ def _normalize_login_candidates(identifier: str) -> list[str]:
 # ---------------------------------------------------------------------------
 # Brute-force protection (shared across all workers via PostgreSQL audit_logs)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Per-tab refresh cookies
+# ---------------------------------------------------------------------------
+# Each browser tab may be logged in as a different user, but cookies are shared by every tab. So the
+# refresh cookie is named per tab (X-Tab-Id header, a random id the tab keeps in sessionStorage):
+# a tab can always restore ITS OWN session after a reload, and the access token never has to be
+# stored where page scripts can read it. Without the header the legacy single cookie is used.
+_TAB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+REFRESH_COOKIE_PATH = "/api/v1/auth"
+MAX_TAB_REFRESH_COOKIES = 8
+
+
+def _refresh_cookie_name(request: Request) -> str:
+    tab_id = (request.headers.get("X-Tab-Id") or "").strip()
+    if _TAB_ID_RE.fullmatch(tab_id):
+        return f"{settings.REFRESH_COOKIE_NAME}_{tab_id}"
+    return settings.REFRESH_COOKIE_NAME
+
+
+def _delete_refresh_cookie(response: Response, name: str) -> None:
+    # Same attributes as when set, or cross-site browsers ignore the deletion
+    response.delete_cookie(
+        key=name,
+        path=REFRESH_COOKIE_PATH,
+        secure=settings.COOKIE_SECURE,
+        httponly=True,
+        samesite=settings.COOKIE_SAMESITE,
+    )
+
+
+def _set_refresh_cookie(request: Request, response: Response, token: str) -> None:
+    name = _refresh_cookie_name(request)
+    response.set_cookie(
+        key=name,
+        value=token,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        path=REFRESH_COOKIE_PATH,
+    )
+    # Closed tabs leave their cookie behind: drop expired/invalid ones and cap how many are kept,
+    # so the Cookie header sent to /auth stays small.
+    prefix = f"{settings.REFRESH_COOKIE_NAME}_"
+    now = datetime.now(UTC).timestamp()
+    others: list[tuple[float, str]] = []
+    for cookie_name, value in request.cookies.items():
+        if not cookie_name.startswith(prefix) or cookie_name == name:
+            continue
+        try:
+            exp = float(decode_token(value).get("exp") or 0)
+        except Exception:
+            exp = 0.0
+        others.append((exp, cookie_name))
+    others.sort(reverse=True)
+    for idx, (exp, cookie_name) in enumerate(others):
+        if exp <= now or idx >= MAX_TAB_REFRESH_COOKIES - 1:
+            _delete_refresh_cookie(response, cookie_name)
+
+
 LOGIN_MAX_FAILED_ATTEMPTS = 10
 LOGIN_LOCKOUT_WINDOW_MINUTES = 15
 LOGIN_FAILED_ACTION = "LOGIN_FAILED"
@@ -458,15 +518,7 @@ def login(
     access_token = create_access_token(subject=user.id, claims=claims)
     refresh_token = create_refresh_token(subject=user.id, token_id=session_id)
 
-    response.set_cookie(
-        key=settings.REFRESH_COOKIE_NAME,
-        value=refresh_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-        path="/api/v1/auth",
-    )
+    _set_refresh_cookie(request, response, refresh_token)
 
     user_profile = UserProfileResponse(
         id=user.id,
@@ -505,7 +557,7 @@ def refresh_access_token(
     db: Session = Depends(get_db),
 ) -> TokenRefreshResponse:
     """Validate refresh token from HttpOnly cookie, rotate it, and issue new access token."""
-    token_str = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+    token_str = request.cookies.get(_refresh_cookie_name(request))
     if not token_str:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -527,7 +579,9 @@ def refresh_access_token(
         if not old_token_id:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token identifier")
 
-        session_obj = db.scalar(select(AuthSession).where(AuthSession.id == old_token_id))
+        # The session's CURRENT refresh id is stored in token_hash (rotated on every refresh). Matching on
+        # it makes rotation hold across workers and restarts: a replayed old refresh token finds nothing.
+        session_obj = db.scalar(select(AuthSession).where(AuthSession.token_hash == old_token_id))
         if not session_obj or session_obj.is_revoked or session_obj.status != "ACTIVE":
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session is revoked or inactive")
 
@@ -570,15 +624,7 @@ def refresh_access_token(
 
         new_access = create_access_token(subject=user_id, claims=claims)
 
-        response.set_cookie(
-            key=settings.REFRESH_COOKIE_NAME,
-            value=new_refresh,
-            httponly=True,
-            secure=settings.COOKIE_SECURE,
-            samesite=settings.COOKIE_SAMESITE,
-            max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-            path="/api/v1/auth",
-        )
+        _set_refresh_cookie(request, response, new_refresh)
 
         return TokenRefreshResponse(access_token=new_access)
     except HTTPException:
@@ -598,7 +644,8 @@ def logout(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Log out current session, revoking refresh token, invalidating DB session and clearing cookies."""
-    token_str = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+    cookie_name = _refresh_cookie_name(request)
+    token_str = request.cookies.get(cookie_name)
     if token_str:
         try:
             payload = decode_token(token_str)
@@ -617,7 +664,7 @@ def logout(
             session_obj.updated_at = datetime.now(UTC)
             db.commit()
 
-    response.delete_cookie(key=settings.REFRESH_COOKIE_NAME, path="/api/v1/auth")
+    _delete_refresh_cookie(response, cookie_name)
     return {"success": True, "message": "Successfully logged out"}
 
 
