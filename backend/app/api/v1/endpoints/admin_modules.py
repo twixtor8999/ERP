@@ -280,19 +280,30 @@ def list_admin_products(
 
     # Preload shared organization stock balances aggregated by product_variant_id
     # (Stock & Realtime Inventory are shared across branches while Orders/Billing/GST stay per-branch)
+    # Summed in SQL (one row per variant) instead of loading every stock row as an ORM object
     stocks_on_hand: dict[str, float] = {}
     stocks_reserved: dict[str, float] = {}
-    stock_stmt = select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)
-    stock_recs = db.scalars(stock_stmt).all()
-    for sb in stock_recs:
-        vid = sb.product_variant_id
-        stocks_on_hand[vid] = stocks_on_hand.get(vid, 0.0) + float(sb.quantity_on_hand or 0)
-        stocks_reserved[vid] = stocks_reserved.get(vid, 0.0) + float(sb.quantity_reserved or 0)
+    for vid, on_hand, reserved in db.execute(
+        select(
+            StockBalance.product_variant_id,
+            func.sum(StockBalance.quantity_on_hand),
+            func.sum(StockBalance.quantity_reserved),
+        )
+        .where(StockBalance.organization_id == current_user.organization_id)
+        .group_by(StockBalance.product_variant_id)
+    ).all():
+        stocks_on_hand[vid] = float(on_hand or 0)
+        stocks_reserved[vid] = float(reserved or 0)
 
-    # Preload alternate barcodes by product_variant_id
+    # Alternate barcodes of THIS organisation only (was: every barcode in the database)
     alt_barcodes: dict[str, list[str]] = {}
-    for bc in db.scalars(select(ProductBarcode)).all():
-        alt_barcodes.setdefault(bc.product_variant_id, []).append(bc.barcode)
+    for vid, code in db.execute(
+        select(ProductBarcode.product_variant_id, ProductBarcode.barcode)
+        .join(ProductVariant, ProductVariant.id == ProductBarcode.product_variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(Product.organization_id == current_user.organization_id)
+    ).all():
+        alt_barcodes.setdefault(vid, []).append(code)
 
     res = []
     # Batch preload all variants in ONE query to eliminate N+1 latency
@@ -304,18 +315,6 @@ def list_admin_products(
     for v in all_variants:
         variants_by_prod.setdefault(v.product_id, []).append(v)
 
-    # Last stock receipt per variant (purchase GRN / transfer in / stock split) for Aging Stock — one grouped query
-    last_received_by_variant: dict[str, Any] = dict(
-        db.execute(
-            select(StockMovement.product_variant_id, func.max(StockMovement.created_at))
-            .where(
-                StockMovement.organization_id == current_user.organization_id,
-                StockMovement.quantity > 0,
-                StockMovement.movement_type.in_(("PURCHASE", "IN", "TRANSFER_IN", "SPLIT")),
-            )
-            .group_by(StockMovement.product_variant_id)
-        ).all()
-    )
     # Minimum stock alert level per variant (branch-scoped setting; highest across branches for "all")
     min_stock_stmt = select(BranchProductSetting.product_variant_id, func.max(BranchProductSetting.branch_min_stock)).where(
         BranchProductSetting.organization_id == current_user.organization_id
@@ -357,10 +356,6 @@ def list_admin_products(
         cat_obj = categories.get(p.category_id) if p.category_id else None
         uom_obj = uoms.get(p.uom_id) if p.uom_id else None
         tax_obj = taxes.get(p.tax_config_id) if p.tax_config_id else None
-        last_received = (
-            max((last_received_by_variant[v.id] for v in variants if last_received_by_variant.get(v.id)), default=None)
-            or p.created_at
-        )
 
         res.append({
             "id": p.id,
@@ -420,7 +415,6 @@ def list_admin_products(
             "mrp": float(variants[0].mrp or variants[0].selling_price) if variants else 0.0,
             "current_stock": prod_available,
             "created_at": p.created_at.isoformat() if p.created_at else None,
-            "last_received_at": last_received.isoformat() if last_received else None,
             "min_stock": float(
                 max((min_stock_by_variant[v.id] for v in variants if min_stock_by_variant.get(v.id) is not None), default=0)
             ),
@@ -1057,6 +1051,30 @@ def delete_admin_product(
 
 BATCH_INWARD_TYPES = ("PURCHASE", "IN")
 BATCH_SALE_TYPES = ("SALES_FINALIZATION", "POS_SALE")
+
+
+@router.get("/products/last-received")
+def list_product_last_received(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """variant id -> last stock receipt time (purchase / transfer in / stock split), for Aging Stock only.
+
+    Kept out of GET /products: it scans the large stock_movements table, and every screen loads products.
+    """
+    return {
+        vid: ts.isoformat()
+        for vid, ts in db.execute(
+            select(StockMovement.product_variant_id, func.max(StockMovement.created_at))
+            .where(
+                StockMovement.organization_id == current_user.organization_id,
+                StockMovement.quantity > 0,
+                StockMovement.movement_type.in_(("PURCHASE", "IN", "TRANSFER_IN", "SPLIT")),
+            )
+            .group_by(StockMovement.product_variant_id)
+        ).all()
+        if ts
+    }
 
 
 @router.get("/products/batch-margins")

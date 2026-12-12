@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { apiClient } from "@/lib/api/client";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Download, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -21,9 +22,22 @@ export function WholesaleAgingStocksView() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchLiveSkuProducts()
-      .then((live) => {
-        if (!cancelled) setSkus(live);
+    // Aging = days since the last stock receipt; fetched only on this screen (heavy ledger query)
+    Promise.all([
+      fetchLiveSkuProducts(),
+      apiClient
+        .get<Record<string, string>>("/api/v1/admin/products/last-received")
+        .then((r) => r.data || {})
+        .catch(() => ({}) as Record<string, string>),
+    ])
+      .then(([live, lastReceived]) => {
+        if (cancelled) return;
+        setSkus(
+          live.map((s) => {
+            const received = s.variantId ? lastReceived[s.variantId] : undefined;
+            return received ? { ...s, added: received.slice(0, 10) } : s;
+          })
+        );
       })
       .catch(() => {});
     return () => {

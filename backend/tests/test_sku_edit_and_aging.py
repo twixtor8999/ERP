@@ -102,14 +102,36 @@ def test_aging_uses_last_receipt_date_not_today(db_session: Session):
         )
     )
     db_session.commit()
-    row = _product_row(db_session, ids)
-    assert row["last_received_at"][:10] == received.date().isoformat()
+    from app.api.v1.endpoints.admin_modules import list_product_last_received
+
+    got = list_product_last_received(current_user=_make_user(ids["org_id"], ids["b1_id"]), db=db_session)
+    assert got[ids["var_id"]][:10] == received.date().isoformat()
 
 
-def test_aging_falls_back_to_creation_date(db_session: Session):
+def test_product_list_is_lean_and_org_scoped(db_session: Session):
+    """GET /products is loaded by most screens: it must not scan stock_movements or read other orgs' barcodes."""
+    from sqlalchemy import event
+
+    from app.models import ProductBarcode
+
     ids = _seed_crm_order_env(db_session)
-    row = _product_row(db_session, ids)
-    assert row["last_received_at"] == row["created_at"]
+    other = _seed_crm_order_env(db_session)
+    db_session.add(ProductBarcode(id=str(uuid.uuid4()), product_variant_id=other["var_id"], barcode="OTHER-ORG-1", barcode_type="CODE128"))
+    db_session.add(ProductBarcode(id=str(uuid.uuid4()), product_variant_id=ids["var_id"], barcode="MINE-1", barcode_type="CODE128"))
+    db_session.commit()
+
+    statements: list[str] = []
+    engine = db_session.get_bind()
+    listener = lambda conn, cur, stmt, *a: statements.append(stmt)  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        row = _product_row(db_session, ids)
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+    assert not any("stock_movements" in st for st in statements)
+    flat = str(row)
+    assert "MINE-1" in flat and "OTHER-ORG-1" not in flat
+    assert row["created_at"]
 
 
 def test_batch_margins_fifo_consumes_old_batches_before_start(db_session: Session):

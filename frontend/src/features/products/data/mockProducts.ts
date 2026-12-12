@@ -78,8 +78,8 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
     // Accept fraction (0.05), percent (5) or legacy double-multiplied (500) -> always percent
     const gstNum = Math.max(0, Number(gstRaw) || 0);
     const gst = gstNum > 100 ? gstNum / 100 : gstNum > 0 && gstNum < 1 ? Math.round(gstNum * 10000) / 100 : gstNum;
-    // Aging = days since stock was last received (purchase / transfer / split), else SKU creation date
-    const rawAdded = p.last_received_at || p.created_at || p.added || "";
+    // SKU creation date; the Aging Stock screen overlays the last stock-receipt date
+    const rawAdded = p.created_at || p.added || "";
     const added = rawAdded ? String(rawAdded).slice(0, 10) : new Date().toISOString().slice(0, 10);
 
     return {

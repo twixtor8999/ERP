@@ -53,7 +53,7 @@ export function WholesaleSkuListView() {
             stock: Math.max(0, stock),
             min: Number(p.min_stock ?? 0) || 0,
             status: p.is_active === false || stock <= 0 ? "Inactive" : "Active",
-            added: String(p.last_received_at || p.created_at || new Date().toISOString()).slice(0, 10),
+            added: String(p.created_at || new Date().toISOString()).slice(0, 10),
             image: p.image_url || undefined,
           });
         });
