@@ -2,6 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import { Providers } from "./providers";
+import { refreshAccessToken } from "@/lib/api/client";
+import { ACCESS_TOKEN_IN_MEMORY, tokenStorage } from "@/lib/auth/token-storage";
+import { useAuthStore } from "@/stores/auth.store";
 import "@/styles/globals.css";
 import "@/styles/theme.css";
 import "@/styles/responsive.css";
@@ -71,11 +74,27 @@ if (!rootElement) {
   throw new Error("Failed to locate root DOM element #root");
 }
 
-ReactDOM.createRoot(rootElement).render(
-  <React.StrictMode>
-    <Providers>
-      <App />
-    </Providers>
-  </React.StrictMode>
-);
+function renderApp(): void {
+  ReactDOM.createRoot(rootElement!).render(
+    <React.StrictMode>
+      <Providers>
+        <App />
+      </Providers>
+    </React.StrictMode>
+  );
+}
+
+// Token kept in memory only: after a reload, restore this tab's session from its refresh cookie
+// before the first render so routes and data loaders see a logged-in tab.
+const authStore = useAuthStore.getState();
+if (ACCESS_TOKEN_IN_MEMORY && authStore.user && !tokenStorage.getAccessToken()) {
+  refreshAccessToken()
+    .then((token) => {
+      if (token) useAuthStore.getState().setAuthenticated(true);
+      else useAuthStore.getState().logout();
+    })
+    .finally(renderApp);
+} else {
+  renderApp();
+}
 

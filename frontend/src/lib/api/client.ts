@@ -93,6 +93,9 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
     }
   }
 
+  // Names this tab's refresh cookie on the server (each tab keeps its own login)
+  config.headers["X-Tab-Id"] = tokenStorage.getTabId();
+
   const token = tokenStorage.getAccessToken();
   if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -108,6 +111,34 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 
 // Mutex / promise to deduplicate simultaneous refresh requests
 let refreshPromise: Promise<string | null> | null = null;
+
+/** Get a new access token from this tab's httpOnly refresh cookie (deduplicated). */
+export function refreshAccessToken(): Promise<string | null> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        // Raw axios to avoid interceptor recursion
+        const res = await axios.post<{ access_token: string }>(
+          `${import.meta.env.VITE_API_BASE_URL || ""}/api/v1/auth/refresh`,
+          {},
+          { withCredentials: true, headers: { "X-Tab-Id": tokenStorage.getTabId() } }
+        );
+        const newToken = res.data?.access_token;
+        if (newToken) {
+          tokenStorage.setAccessToken(newToken);
+          return newToken;
+        }
+        return null;
+      } catch {
+        tokenStorage.clear();
+        return null;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
 
 apiClient.interceptors.response.use(
   (response) => {
@@ -131,31 +162,7 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        if (!refreshPromise) {
-          refreshPromise = (async () => {
-            try {
-              // Call refresh endpoint using raw axios to avoid interceptor recursion
-              const res = await axios.post<{ access_token: string }>(
-                `${import.meta.env.VITE_API_BASE_URL || ""}/api/v1/auth/refresh`,
-                {},
-                { withCredentials: true }
-              );
-              const newToken = res.data?.access_token;
-              if (newToken) {
-                tokenStorage.setAccessToken(newToken);
-                return newToken;
-              }
-              return null;
-            } catch {
-              tokenStorage.clear();
-              return null;
-            } finally {
-              refreshPromise = null;
-            }
-          })();
-        }
-
-        const newToken = await refreshPromise;
+        const newToken = await refreshAccessToken();
         if (newToken && originalRequest.headers) {
           originalRequest.headers.Authorization = `Bearer ${newToken}`;
           return apiClient(originalRequest);
