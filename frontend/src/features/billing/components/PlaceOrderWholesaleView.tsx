@@ -15,10 +15,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { getIstDateString } from "@/lib/utilities/istTime";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
 import { FireworksOverlay } from "@/features/crm/components/FireworksOverlay";
-import realProductsData from "@/data/realProducts.json";
 import realCustomersData from "@/data/realCustomers.json";
 
 export interface CustomerOption {
@@ -294,28 +294,55 @@ export function PlaceOrderWholesaleView() {
     };
   }, []);
 
-  // Product Catalog (overlaid with live Railway DB available stock)
+  // Product Catalog: live SKUs from PostgreSQL (/api/v1/admin/products — same source as Telecaller CRM).
+  // One entry per variant; `id` is the variant id that /admin/crm/quick-order expects.
+  const [apiProducts, setApiProducts] = useState<CatalogProduct[]>([]);
+  useEffect(() => {
+    const loadProducts = () => {
+      apiClient
+        .get<any[]>("/api/v1/admin/products", { headers: { "Cache-Control": "no-cache" } })
+        .then((res) => {
+          const list: CatalogProduct[] = [];
+          for (const p of Array.isArray(res.data) ? res.data : []) {
+            if (p.is_active === false || p.is_saleable === false) continue;
+            const display = String(p.display_name || p.name || "Item");
+            const knMatch = display.match(/\(([^()]*[\u0C80-\u0CFF][^()]*)\)\s*$/);
+            const unit = String(p.uom || "Pcs").replace(/\s*\(.*\)\s*$/, "") || "Pcs";
+            const variants = Array.isArray(p.variants) && p.variants.length > 0 ? p.variants : [null];
+            for (const v of variants) {
+              const name = v?.variant_name && v.variant_name !== "Standard" ? `${p.name} - ${v.variant_name}` : String(p.name || display);
+              const price = Number(v?.selling_price ?? p.selling_price ?? 0) || 0;
+              list.push({
+                id: String(v?.id || p.id),
+                name,
+                kannadaName: getKannadaName(name, knMatch?.[1]),
+                unit,
+                price,
+                mrp: Number(v?.mrp ?? p.mrp ?? 0) || price,
+                stock: Math.max(0, Number(v?.available_stock ?? p.available_stock ?? 0) || 0),
+                packBadge: extractPackBadge(name, unit),
+                cat: p.category || "",
+                hsn: p.hsn_code || "",
+              });
+            }
+          }
+          setApiProducts(list);
+        })
+        .catch(() => toast.error("Could not load items. Please refresh the page."));
+    };
+    loadProducts();
+    window.addEventListener("inventory_updated", loadProducts);
+    return () => window.removeEventListener("inventory_updated", loadProducts);
+  }, []);
+
+  // Overlay live AVAILABLE stock from Realtime Inventory (Closing - Punch Orders) when present
   const allProducts = useMemo<CatalogProduct[]>(() => {
     const normKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-    return (realProductsData as any[]).map((p) => {
-      const rawName = String(p.name || "");
-      const liveStock =
-        liveStockByName[rawName.toLowerCase().trim()] ??
-        liveStockByName[normKey(rawName)];
-      return {
-        id: String(p.id),
-        name: p.name,
-        kannadaName: getKannadaName(p.name, p.kn),
-        unit: p.unit || "Pcs",
-        price: Number(p.price) || 0,
-        mrp: Number(p.mrp) || Number(p.price) || 0,
-        stock: liveStock !== undefined ? liveStock : (Number(p.stock) || 0),
-        packBadge: extractPackBadge(p.name, p.unit),
-        cat: p.cat || "",
-        hsn: p.hsn || "",
-      };
+    return apiProducts.map((p) => {
+      const liveStock = liveStockByName[p.name.toLowerCase().trim()] ?? liveStockByName[normKey(p.name)];
+      return liveStock !== undefined ? { ...p, stock: liveStock } : p;
     });
-  }, [liveStockByName]);
+  }, [apiProducts, liveStockByName]);
 
   // Cart state: Map of productId -> quantity
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -506,7 +533,47 @@ export function PlaceOrderWholesaleView() {
     }
   };
 
-  const handleConfirmOrder = (bypassMergePrompt: boolean = false) => {
+  // Single server round-trip for Place Order (same endpoint as Telecaller CRM).
+  // Success UI is shown ONLY after PostgreSQL confirms; idempotency key blocks double-submits.
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const submitQuickOrder = async (
+    items: { skuId: string; name: string; qty: number; price: number }[],
+    extra: { merge_into_order_id?: string; allow_new_order?: boolean }
+  ): Promise<{ order_number?: string; order_id?: string; id?: string; total_amount?: number } | null> => {
+    if (isSubmittingOrder) return null;
+    setIsSubmittingOrder(true);
+    try {
+      const res = await apiClient.post(
+        "/api/v1/admin/crm/quick-order",
+        {
+          customer_id: String(activeCustomerForOrder?.id || ""),
+          customer_name: activeCustomerForOrder?.name || "Customer",
+          customer_phone: activeCustomerForOrder?.phone || "",
+          items: items.map((it) => ({
+            variant_id: String(it.skuId),
+            product_name: it.name,
+            quantity: it.qty,
+            unit_price: it.price,
+          })),
+          payment_method: "CASH",
+          paid_amount: 0,
+          delivery_notes: deliveryRemarks.trim() || undefined,
+          source: "STORE",
+          ...extra,
+        },
+        { headers: { "Idempotency-Key": `pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } }
+      );
+      window.dispatchEvent(new Event("crm_order_placed"));
+      return res.data || {};
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to save order to server. Please retry.");
+      return null;
+    } finally {
+      setIsSubmittingOrder(false);
+    }
+  };
+
+  const handleConfirmOrder = async (bypassMergePrompt: boolean = false) => {
     if (cartItemCount === 0) {
       toast.error("Cart is empty. Please add items to place an order.");
       return;
@@ -516,7 +583,7 @@ export function PlaceOrderWholesaleView() {
     // If the customer already placed an order today that is still in Placed / Packing stage,
     // prompt user to merge rather than creating a fragmented second bill.
     if (!bypassMergePrompt && activeCustomerForOrder) {
-      const todayIso = new Date().toISOString().split("T")[0] || "";
+      const todayIso = getIstDateString();
       const existingOpenOrder = allOrders.find((o) => {
         const matchCust = String(o.customerId) === String(activeCustomerForOrder.id);
         const orderDateStr = String(o.date || o.at || "");
@@ -531,84 +598,67 @@ export function PlaceOrderWholesaleView() {
       }
     }
 
-    const orderNo = "ORD-" + Math.floor(1665 + Math.random() * 50);
-    const newItems = Object.entries(cart).map(([productId, qty]) => {
-      const prod = allProducts.find((p) => p.id === productId);
-      return {
-        skuId: productId,
-        name: prod ? prod.name : "Item",
-        qty: qty,
-        price: prod ? prod.price : 100,
-        amount: (prod ? prod.price : 100) * qty,
-      };
-    });
+    const newItems = Object.entries(cart)
+      .map(([productId, qty]) => {
+        const prod = allProducts.find((p) => p.id === productId);
+        return prod ? { skuId: productId, name: prod.name, qty, price: prod.price, amount: prod.price * qty } : null;
+      })
+      .filter(Boolean) as { skuId: string; name: string; qty: number; price: number; amount: number }[];
+    if (newItems.length === 0) {
+      toast.error("Selected items are no longer available. Please refresh and try again.");
+      return;
+    }
 
     const currentUser = useAuthStore.getState().user;
     const roleLower = (currentUser?.role || "").toLowerCase();
     const isCrmUser = roleLower.includes("crm") || roleLower.includes("telecaller");
-    const staffName = (currentUser?.fullName || (isCrmUser ? "CRM Staff" : "Admin"))
+    const creatorName = (currentUser?.fullName || (isCrmUser ? "CRM Staff" : "Admin"))
       .replace(/\s*\([^)]*\)\s*$/g, "")
       .trim();
-    const creatorName = staffName;
 
+    // bypassMergePrompt = user explicitly chose a NEW order, so stop the server auto-merging it
+    const saved = await submitQuickOrder(newItems, { allow_new_order: bypassMergePrompt });
+    if (!saved) return;
+
+    const orderNo = saved.order_number || "";
+    const savedTotal = Number(saved.total_amount ?? cartTotal);
     const newOrderRecord: CustomerOrderRecord = {
-      id: String(Date.now()),
-      orderNo: orderNo,
+      id: String(saved.order_id || saved.id || Date.now()),
+      orderNo,
       customerId: String(activeCustomerForOrder?.id || ""),
-      date: new Date().toISOString().split("T")[0] || "2026-11-26",
+      date: getIstDateString(),
       at: new Date().toISOString(),
       status: "placed",
       createdBy: creatorName,
       remarks: deliveryRemarks.trim(),
       items: newItems,
-      total: cartTotal,
+      total: savedTotal,
     };
-
     setAllOrders((prev) => [newOrderRecord, ...prev]);
 
-    // Persist to Railway PostgreSQL backend
-    void apiClient.post("/api/v1/admin/crm/quick-order", {
-      customer_id: String(activeCustomerForOrder?.id || ""),
-      customer_name: activeCustomerForOrder?.name || "Customer",
-      customer_phone: activeCustomerForOrder?.phone || "",
-      items: newItems.map((it) => ({
-        variant_id: String(it.skuId),
-        product_name: it.name,
-        quantity: it.qty,
-        unit_price: it.price,
-      })),
-      payment_method: "CASH",
-      paid_amount: 0,
-      delivery_notes: deliveryRemarks.trim() || undefined,
-      source: "STORE",
-    })
-      .then(() => {
-        window.dispatchEvent(new Event("crm_order_placed"));
-      })
-      .catch(() => {
-        toast.error("Failed to save order to server. Please retry.");
-      });
-
     toast.success("Order Placed Successfully!", {
-      description: `Order ${orderNo} created for ${activeCustomerForOrder?.name} (${activeCustomerForOrder?.village}) - ₹${cartTotal.toLocaleString("en-IN")}. Sent to Packing tab.`,
+      description: `Order ${orderNo} created for ${activeCustomerForOrder?.name} (${activeCustomerForOrder?.village}) - ₹${savedTotal.toLocaleString("en-IN")}. Sent to Packing tab.`,
     });
     setShowCelebration(true);
     setCart({});
+    setDeliveryRemarks("");
     setIsViewingCart(false);
     setActiveCustomerForOrder(null);
   };
 
-  const handleExecuteMerge = (targetOrder: CustomerOrderRecord) => {
-    const newItems = Object.entries(cart).map(([productId, qty]) => {
-      const prod = allProducts.find((p) => p.id === productId);
-      return {
-        skuId: productId,
-        name: prod ? prod.name : "Item",
-        qty: qty,
-        price: prod ? prod.price : 100,
-        amount: (prod ? prod.price : 100) * qty,
-      };
-    });
+  const handleExecuteMerge = async (targetOrder: CustomerOrderRecord) => {
+    const newItems = Object.entries(cart)
+      .map(([productId, qty]) => {
+        const prod = allProducts.find((p) => p.id === productId);
+        return prod ? { skuId: productId, name: prod.name, qty, price: prod.price, amount: prod.price * qty } : null;
+      })
+      .filter(Boolean) as { skuId: string; name: string; qty: number; price: number; amount: number }[];
+    if (newItems.length === 0) {
+      toast.error("Selected items are no longer available. Please refresh and try again.");
+      return;
+    }
+    const saved = await submitQuickOrder(newItems, { merge_into_order_id: targetOrder.id });
+    if (!saved) return;
 
     const updatedItems = [...(targetOrder.items || [])];
     for (const newItem of newItems) {
@@ -630,7 +680,7 @@ export function PlaceOrderWholesaleView() {
       }
     }
 
-    const newTotal = (Number(targetOrder.total) || 0) + cartTotal;
+    const newTotal = Number(saved.total_amount ?? (Number(targetOrder.total) || 0) + cartTotal);
     const mergedRecord: CustomerOrderRecord = {
       ...targetOrder,
       items: updatedItems,
@@ -641,36 +691,13 @@ export function PlaceOrderWholesaleView() {
       prev.map((o) => (o.id === targetOrder.id ? mergedRecord : o))
     );
 
-    // Call backend with merge_into_order_id
-    void apiClient.post("/api/v1/admin/crm/quick-order", {
-      customer_id: String(activeCustomerForOrder?.id || targetOrder.customerId),
-      customer_name: activeCustomerForOrder?.name || "Customer",
-      customer_phone: activeCustomerForOrder?.phone || "",
-      items: newItems.map((it) => ({
-        variant_id: String(it.skuId),
-        product_name: it.name,
-        quantity: it.qty,
-        unit_price: it.price,
-      })),
-      payment_method: "CASH",
-      paid_amount: 0,
-      delivery_notes: deliveryRemarks.trim() || undefined,
-      source: "STORE",
-      merge_into_order_id: targetOrder.id,
-    })
-      .then(() => {
-        window.dispatchEvent(new Event("crm_order_placed"));
-      })
-      .catch(() => {
-        toast.error("Failed to merge order on server. Please retry.");
-      });
-
     toast.success(`Items Added to ${targetOrder.orderNo}!`, {
       description: `Combined ${cartItemCount} item(s) into open order for ${activeCustomerForOrder?.name}. New Total: ₹${newTotal.toLocaleString("en-IN")}.`,
     });
     setExistingOrderToMerge(null);
     setShowCelebration(true);
     setCart({});
+    setDeliveryRemarks("");
     setIsViewingCart(false);
     setActiveCustomerForOrder(null);
   };
@@ -1061,10 +1088,10 @@ export function PlaceOrderWholesaleView() {
               <button
                 type="button"
                 onClick={() => handleConfirmOrder(false)}
-                disabled={cartItemCount === 0}
+                disabled={cartItemCount === 0 || isSubmittingOrder}
                 className="px-6 py-2.5 bg-[#0d1b4c] hover:bg-[#081233] disabled:opacity-50 text-white text-xs font-black rounded-xl shadow-md transition cursor-pointer"
               >
-                PLACE ORDER
+                {isSubmittingOrder ? "PLACING..." : "PLACE ORDER"}
               </button>
             </div>
           </div>
@@ -1722,6 +1749,7 @@ export function PlaceOrderWholesaleView() {
                   setExistingOrderToMerge(null);
                   handleConfirmOrder(true);
                 }}
+                disabled={isSubmittingOrder}
                 className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg cursor-pointer transition"
               >
                 Create as Separate Order
@@ -1729,6 +1757,7 @@ export function PlaceOrderWholesaleView() {
               <button
                 type="button"
                 onClick={() => handleExecuteMerge(existingOrderToMerge)}
+                disabled={isSubmittingOrder}
                 className="w-full sm:w-auto px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg cursor-pointer transition shadow-xs"
               >
                 ✓ Add items to {existingOrderToMerge.orderNo}

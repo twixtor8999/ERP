@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from "react";
+import { Fragment, useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Search, RefreshCw } from "lucide-react";
+import { ArrowLeft, Download, Search, RefreshCw, ChevronRight, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
@@ -12,6 +12,27 @@ import { type ApiCrmOrder } from "@/lib/api/apiService";
 import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { createSkuMatcher, type GenericOrderItem } from "../utils/skuMatching";
 
+interface ApiBatch {
+  variant_id: string;
+  batch_no: number;
+  reference: string;
+  received_at: string | null;
+  unit_cost: number;
+  received_qty: number;
+  remaining_at_start: number;
+}
+
+interface BatchMarginLine {
+  label: string;
+  unitCost: number;
+  qty: number;
+  salesAmtExclGst: number;
+  profit: number;
+  profitPc: number;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
 export function WholesaleSkuWiseMarginView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
@@ -22,19 +43,25 @@ export function WholesaleSkuWiseMarginView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [liveOrders, setLiveOrders] = useState<ApiCrmOrder[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [batches, setBatches] = useState<ApiBatch[]>([]);
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
 
   const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
 
   const loadOrders = async (start = fromDate, end = toDate) => {
     try {
       setLoadingOrders(true);
-      const [ordRes, liveSkus] = await Promise.all([
+      const [ordRes, liveSkus, batchRes] = await Promise.all([
         apiClient.get<ApiCrmOrder[]>("/api/v1/admin/crm/orders", {
           params: { limit: 5000, start_date: start, end_date: end },
         }),
         fetchLiveSkuProducts().catch(() => [] as SkuProduct[]),
+        apiClient
+          .get<ApiBatch[]>("/api/v1/admin/products/batch-margins", { params: { start_date: start } })
+          .catch(() => ({ data: [] as ApiBatch[] })),
       ]);
       setLiveOrders(Array.isArray(ordRes.data) ? ordRes.data : []);
+      setBatches(Array.isArray(batchRes.data) ? batchRes.data : []);
       if (liveSkus.length > 0) setSkus(liveSkus);
     } catch (err) {
       console.warn("Could not load live CRM orders, falling back to local/cached orders:", err);
@@ -108,14 +135,42 @@ export function WholesaleSkuWiseMarginView() {
       processOrder(orderNo, status, dateVal, (pord.items as GenericOrderItem[]) || []);
     }
 
+    const batchesByVariant = new Map<string, ApiBatch[]>();
+    for (const b of batches) {
+      const list = batchesByVariant.get(b.variant_id) || [];
+      list.push(b);
+      batchesByVariant.set(b.variant_id, list);
+    }
+
     return skus.map((s) => {
       const agg = aggBySkuId.get(s.id) || { salesQty: 0, salesAmtExclGst: 0 };
       const salesQty = agg.salesQty;
-
       const gstFactor = 1 + (s.gst || 0) / 100;
-      const salesAmtExclGst = Math.round(agg.salesAmtExclGst * 100) / 100;
-      const costAmtExclGst = Math.round(((salesQty * s.cost) / gstFactor) * 100) / 100;
-      const profit = Math.round((salesAmtExclGst - costAmtExclGst) * 100) / 100;
+      const salesAmtExclGst = r2(agg.salesAmtExclGst);
+      const avgSaleExcl = salesQty > 0 ? agg.salesAmtExclGst / salesQty : 0;
+
+      // FIFO: period sales consume the oldest purchase batch still in stock at the period start
+      const batchLines: BatchMarginLine[] = [];
+      let left = salesQty;
+      let costAmtExclGst = 0;
+      const pushLine = (label: string, unitCost: number, qty: number) => {
+        const sales = qty * avgSaleExcl;
+        const cost = (qty * unitCost) / gstFactor;
+        costAmtExclGst += cost;
+        const profit = r2(sales - cost);
+        batchLines.push({ label, unitCost, qty, salesAmtExclGst: r2(sales), profit, profitPc: sales > 0 ? (profit / sales) * 100 : 0 });
+      };
+      for (const b of (s.variantId && batchesByVariant.get(s.variantId)) || []) {
+        if (left <= 0) break;
+        const take = Math.min(left, Math.max(0, b.remaining_at_start));
+        if (take <= 0) continue;
+        left -= take;
+        const unitCost = b.unit_cost > 0 ? b.unit_cost : s.cost;
+        pushLine(`Batch ${b.batch_no} · Inv ${b.reference}${b.received_at ? ` · ${b.received_at.slice(0, 10)}` : ""}`, unitCost, take);
+      }
+      if (left > 0) pushLine(batchLines.length ? "No purchase batch (current GRN cost)" : "Current GRN cost", s.cost, left);
+
+      const profit = r2(salesAmtExclGst - costAmtExclGst);
       const profitPc = salesAmtExclGst > 0 ? (profit / salesAmtExclGst) * 100 : 0;
 
       return {
@@ -124,9 +179,18 @@ export function WholesaleSkuWiseMarginView() {
         salesAmtExclGst,
         profit,
         profitPc,
+        batchLines,
       };
     });
-  }, [skus, liveOrders, fromDate, toDate, today]);
+  }, [skus, liveOrders, batches, fromDate, toDate, today]);
+
+  const toggleExpanded = (id: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const filteredRows = useMemo(() => {
     if (!searchQuery.trim()) return skuMarginRows;
@@ -163,6 +227,11 @@ export function WholesaleSkuWiseMarginView() {
         r.salesAmtExclGst,
         r.profit,
         r.profitPc.toFixed(1) + "%",
+      ]).flatMap((row, i) => [
+        row,
+        ...filteredRows[i]!.batchLines
+          .filter(() => filteredRows[i]!.salesQty > 0)
+          .map((b) => ["", `   ${b.label} @ ₹${b.unitCost}`, "", b.qty, b.salesAmtExclGst, b.profit, b.profitPc.toFixed(1) + "%"]),
       ]),
       ["", "Total", "", totals.q, totals.amt, totals.prf, totals.pc.toFixed(1) + "%"],
     ];
@@ -307,12 +376,25 @@ export function WholesaleSkuWiseMarginView() {
                 </tr>
               ) : (
                 filteredRows.map((r, idx) => (
-                  <tr key={r.sku.id} className="hover:bg-blue-50/40 transition">
+                  <Fragment key={r.sku.id}>
+                  <tr
+                    className={`hover:bg-blue-50/40 transition ${r.salesQty > 0 ? "cursor-pointer" : ""}`}
+                    onClick={() => r.salesQty > 0 && toggleExpanded(r.sku.id)}
+                    title={r.salesQty > 0 ? "Click to see batch-wise margin" : undefined}
+                  >
                     <td className="py-2.5 px-3 border-r border-slate-100 text-center text-slate-400">
                       {idx + 1}
                     </td>
                     <td className="py-2.5 px-3 border-r border-slate-100 font-semibold text-slate-900">
-                      <div>{r.sku.name}</div>
+                      <div className="flex items-center gap-1">
+                        {r.salesQty > 0 &&
+                          (expanded.has(r.sku.id) ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          ))}
+                        {r.sku.name}
+                      </div>
                       {r.sku.kannadaName && r.sku.kannadaName !== r.sku.name && (
                         <div className="text-[11px] text-slate-500 font-normal mt-0.5">
                           {r.sku.kannadaName}
@@ -343,6 +425,27 @@ export function WholesaleSkuWiseMarginView() {
                       {r.profitPc.toFixed(1)}%
                     </td>
                   </tr>
+                  {expanded.has(r.sku.id) &&
+                    r.batchLines.map((b, bi) => (
+                      <tr key={`${r.sku.id}-b${bi}`} className="bg-slate-50 text-[11px]">
+                        <td className="py-1.5 px-3 border-r border-slate-100"></td>
+                        <td className="py-1.5 px-3 pl-8 border-r border-slate-100 text-slate-600">
+                          {b.label}
+                          <span className="block text-[10px] text-slate-400">GRN cost ₹{b.unitCost.toLocaleString("en-IN")}</span>
+                        </td>
+                        <td className="py-1.5 px-3 border-r border-slate-100 text-right">{b.qty}</td>
+                        <td className="py-1.5 px-3 border-r border-slate-100 text-right whitespace-nowrap">
+                          ₹{b.salesAmtExclGst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className={`py-1.5 px-3 border-r border-slate-100 text-right whitespace-nowrap ${b.profit < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                          ₹{b.profit.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className={`py-1.5 px-3 text-right ${b.profitPc <= 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                          {b.profitPc.toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))
               )}
             </tbody>

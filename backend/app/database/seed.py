@@ -639,7 +639,8 @@ def bootstrap_organization(
                 ProductTaxConfiguration.hsn_sac_code == tax_def["code"],
             )
         ):
-            rate = Decimal(str(tax_def["rate"]))
+            # Store as fraction (0.05 = 5%), the canonical format used by app.utils.gst
+            rate = Decimal(str(tax_def["rate"])) / Decimal("100")
             half = rate / 2
             session.add(
                 ProductTaxConfiguration(

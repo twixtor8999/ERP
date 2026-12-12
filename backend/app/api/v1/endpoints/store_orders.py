@@ -31,6 +31,7 @@ from app.models import (
     Warehouse,
 )
 from app.modules.customers.dependencies import CustomerAuthContext, get_current_customer
+from app.utils.gst import gst_fraction
 
 router = APIRouter(prefix="/store/orders", tags=["Storefront Customer Orders"])
 
@@ -192,7 +193,7 @@ def preview_order(
                 select(ProductTaxConfiguration).where(ProductTaxConfiguration.id == product.tax_config_id)
             )
             if tax_cfg:
-                tax_rate = tax_cfg.tax_rate
+                tax_rate = gst_fraction(tax_cfg.tax_rate)
 
         line_tax = (line_total * tax_rate).quantize(Decimal("0.01"))
         if is_intra_state:
@@ -332,7 +333,7 @@ def place_order(
                 select(ProductTaxConfiguration).where(ProductTaxConfiguration.id == product.tax_config_id)
             )
             if tax_cfg:
-                tax_rate = tax_cfg.tax_rate
+                tax_rate = gst_fraction(tax_cfg.tax_rate)
 
         line_tax = (line_subtotal * tax_rate).quantize(Decimal("0.01"))
         line_total = line_subtotal + line_tax

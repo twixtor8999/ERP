@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { fetchCrmOrders, type ApiCrmOrder } from "@/lib/api/apiService";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
-import type { VehicleTripRecord } from "../data/mockVehicles";
+import { tripRunningCost, type VehicleTripRecord } from "../data/mockVehicles";
 
 interface Props {
   trip: VehicleTripRecord;
@@ -119,7 +119,7 @@ export function WholesaleVehicleTripDetailsView({ trip, onBack, onEditTrip }: Pr
   const totalQr = orderRows.reduce((s, r) => s + r.qr, 0);
   const totalCollected = totalCash + totalQr;
   const totalBalance = orderRows.reduce((s, r) => s + r.balance, 0);
-  const tripCost = trip.totalRent || trip.fixedRent + trip.otherCost;
+  const tripCost = trip.totalRent || trip.fixedRent + tripRunningCost(trip);
   const costPerKm = trip.totalKm > 0 ? Math.round(tripCost / trip.totalKm) : 0;
   const estProfit = Math.round(totalNet * 0.1 - tripCost);
 
@@ -182,7 +182,7 @@ export function WholesaleVehicleTripDetailsView({ trip, onBack, onEditTrip }: Pr
           { label: "End Km", val: trip.endKm > 0 ? trip.endKm.toLocaleString("en-IN") : "—" },
           { label: "Total Km", val: trip.totalKm > 0 ? trip.totalKm.toLocaleString("en-IN") : "—" },
           { label: "Rent", val: trip.fixedRent.toLocaleString("en-IN") },
-          { label: "Other cost", val: trip.otherCost.toLocaleString("en-IN") },
+          { label: "Diesel + toll + other", val: tripRunningCost(trip).toLocaleString("en-IN") },
           { label: "Trip cost", val: tripCost.toLocaleString("en-IN") },
           { label: "Cost per km", val: costPerKm > 0 ? costPerKm.toLocaleString("en-IN") : "—" },
         ].map((k) => (

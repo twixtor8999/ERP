@@ -17,6 +17,7 @@ export interface SkuProduct {
   status: "Active" | "Inactive";
   added: string; // date YYYY-MM-DD
   image?: string;
+  variantId?: string; // backend product_variant id (batch margins, stock lookups)
 }
 
 export const INITIAL_SKUS: SkuProduct[] = [];
@@ -74,7 +75,10 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
       ? Number(rt.closing ?? 0)
       : Number(p.stock ?? v?.stock_quantity ?? p.stock_quantity ?? 0);
     const gstRaw = p.gst_rate ?? p.tax_rate ?? 0;
-    const gst = gstRaw > 0 && gstRaw < 1 ? Math.round(gstRaw * 100) : Number(gstRaw || 0);
+    // Accept fraction (0.05), percent (5) or legacy double-multiplied (500) -> always percent
+    const gstNum = Math.max(0, Number(gstRaw) || 0);
+    const gst = gstNum > 100 ? gstNum / 100 : gstNum > 0 && gstNum < 1 ? Math.round(gstNum * 10000) / 100 : gstNum;
+    // SKU creation date; the Aging Stock screen overlays the last stock-receipt date
     const rawAdded = p.created_at || p.added || "";
     const added = rawAdded ? String(rawAdded).slice(0, 10) : new Date().toISOString().slice(0, 10);
 
@@ -90,7 +94,9 @@ export async function fetchLiveSkuProducts(): Promise<SkuProduct[]> {
       price: Number(rt?.price ?? v?.selling_price ?? p.selling_price ?? 0),
       mrp: Number(v?.mrp ?? p.mrp ?? 0),
       stock: Math.max(0, stock),
-      min: Number(rt?.minStock ?? 5),
+      min: Number(p.min_stock ?? rt?.minStock ?? 0) || 0,
+      image: p.image_url || undefined,
+      variantId: v?.id ? String(v.id) : undefined,
       status: p.is_active === false || stock <= 0 ? "Inactive" : "Active",
       added,
     };

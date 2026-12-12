@@ -1,3 +1,4 @@
+import { rollPaperFitScript } from "@/lib/utilities/rollPaperPrint";
 import QRCode from "qrcode";
 import { TaxInvoiceOrder } from "./taxInvoicePrinter";
 
@@ -182,6 +183,8 @@ export function generateThermalReceiptHtml(
       margin-bottom: 10px;
       text-align: center;
     }
+    html.nx-measure .action-bar { display: none !important; }
+    html.nx-measure body { width: ${widthMm}mm; padding: 0; }
     @media print {
       .action-bar { display: none !important; }
       body { width: 100%; padding: 0; }
@@ -284,6 +287,7 @@ export function generateThermalReceiptHtml(
   </div>
 
   <script>
+${rollPaperFitScript({ widthMm, marginMm: 0, contentSelector: "body" })}
 ${autoPrint ? `    var printed = false;
     function triggerAutoPrint() {
       if (printed) return;
@@ -291,14 +295,12 @@ ${autoPrint ? `    var printed = false;
       try { window.focus(); } catch(e) {}
       try { window.print(); } catch(e) {}
     }
-    if (document.readyState === 'complete') {
-      setTimeout(triggerAutoPrint, 250);
-    } else {
-      window.addEventListener('load', function() {
-        setTimeout(triggerAutoPrint, 250);
-      });
-      setTimeout(triggerAutoPrint, 900);
-    }` : `    setTimeout(function() {
+    function whenLoaded(cb) {
+      if (document.readyState === 'complete') cb();
+      else window.addEventListener('load', cb);
+    }
+    whenLoaded(function() { window.nxFontsReady().then(function() { setTimeout(triggerAutoPrint, 60); }); });
+    setTimeout(triggerAutoPrint, 2500);` : `    setTimeout(function() {
       try { window.focus(); } catch(e) {}
     }, 150);`}
   </script>

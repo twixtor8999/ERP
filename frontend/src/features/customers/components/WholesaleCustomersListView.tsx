@@ -19,6 +19,7 @@ import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { CUSTOMER_ACTION_CODES } from "@/features/roles/constants";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
+import { getIstDateString } from "@/lib/utilities/istTime";
 import {
   getStoredCustomers,
   saveStoredCustomers,
@@ -120,54 +121,45 @@ export function WholesaleCustomersListView() {
     }
   };
 
-  const handleExport = (type: "general" | "n") => {
+  const [isExporting, setIsExporting] = useState(false);
+
+  // Standard export never contains phone numbers; only "N Export" adds the Phone column.
+  const handleExport = async (type: "general" | "n") => {
     setIsExportMenuOpen(false);
     if (filteredCustomers.length === 0) {
       toast.error("No customers available in current view to export");
       return;
     }
-    const todayStr = new Date().toISOString().slice(0, 10);
-    if (type === "general") {
-      const rows = filteredCustomers.map((c, idx) => [
-        idx + 1,
-        c.beat || "",
-        c.route || "",
-        c.name || "",
-        c.nameKn || "",
-        c.shop || "",
-        c.ph || "",
-        c.village || "",
-        c.status || "",
-      ]);
-      downloadExcelXlsx(
-        `Customers_Export_${todayStr}.xlsx`,
-        "Customers",
-        ["Sl", "Beat Day", "Route", "Name", "ಹೆಸರು (Kannada)", "Shop Name", "Phone", "Village", "Status"],
-        rows,
-        ["Total", "", "", `${rows.length} customers`, "", "", "", "", ""]
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const res = await apiClient.get<{ headers: string[]; rows: (string | number)[][]; ids: string[] }>(
+        "/api/v1/admin/customers/export",
+        { params: { include_phone: type === "n" } }
       );
-      toast.success(`Downloaded Customer Export (.xlsx · ${rows.length} customers)`);
-      return;
+      const { headers, rows, ids } = res.data;
+      const inView = new Set(filteredCustomers.map((c) => String(c.id)));
+      const picked = rows
+        .filter((_, i) => inView.has(String(ids[i])))
+        .map((r, i) => [i + 1, ...r.slice(1)]);
+      if (picked.length === 0) {
+        toast.error("No customers available in current view to export");
+        return;
+      }
+      const todayStr = getIstDateString();
+      const isN = type === "n";
+      downloadExcelXlsx(
+        `Customers_${isN ? "N_Export" : "Export"}_${todayStr}.xlsx`,
+        isN ? "Customers N Export" : "Customers",
+        headers,
+        picked
+      );
+      toast.success(`Downloaded ${isN ? "N Export" : "Customer Export"} (.xlsx · ${picked.length} customers)`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Could not export customers. Please try again.");
+    } finally {
+      setIsExporting(false);
     }
-
-    const rows = filteredCustomers.map((c, idx) => [
-      idx + 1,
-      c.name || "",
-      c.nameKn || "",
-      c.shop || "",
-      c.ph || "",
-      c.village || "",
-      c.route || "",
-      c.beat || "",
-    ]);
-    downloadExcelXlsx(
-      `Customers_N_Export_${todayStr}.xlsx`,
-      "Customers N Export",
-      ["Sl", "Name", "Kannada Name", "Shop Name", "Phone", "Village", "Route", "Beat Day"],
-      rows,
-      ["Total", `${rows.length} customers`, "", "", "", "", "", ""]
-    );
-    toast.success(`Downloaded N Export (.xlsx · ${rows.length} customers)`);
   };
 
   const handleDownloadTemplate = () => {
@@ -209,6 +201,13 @@ export function WholesaleCustomersListView() {
         customer={selectedCustomer}
         onBack={() => setSelectedCustomer(null)}
         onDelete={handleDelete}
+        routeOptions={Array.from(new Set(customers.map((c) => c.route).filter(Boolean))).sort()}
+        onUpdated={(updated) => {
+          const next = customers.map((c) => (c.id === updated.id ? updated : c));
+          setCustomers(next);
+          saveStoredCustomers(next);
+          setSelectedCustomer(updated);
+        }}
       />
     );
   }
@@ -261,7 +260,7 @@ export function WholesaleCustomersListView() {
                 className="w-full text-left px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 border-t border-slate-100"
               >
                 <FileSpreadsheet className="w-4 h-4 text-blue-600" />
-                2) N Export (with Kannada name & number)
+                2) N Export (with phone numbers)
               </button>
             </div>
           )}

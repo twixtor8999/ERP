@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, and_, func, or_, select, text
+from sqlalchemy import Date, and_, case, func, or_, select, text, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
@@ -25,6 +25,7 @@ from app.core.security import hash_password
 from app.core.websocket_manager import ws_manager
 from app.database.dependencies import AuthContext, get_current_user
 from app.modules.inventory.service import (
+    _recompute_available,
     adjust_order_item_quantity,
     broadcast_inventory_updates_sync,
     execute_stock_split,
@@ -57,6 +58,7 @@ from app.models import (
     DeliveryTripStop,
     Employee,
     Expense,
+    ExpenseApproval,
     ExpenseCategory,
     FollowUp,
     IncentiveRule,
@@ -103,6 +105,7 @@ from app.modules.payments.models import (
     QRPaymentRequest,
 )
 from app.modules.payments.service import _generate_tx_number, _get_or_create_payment_method
+from app.utils.gst import gst_fraction, gst_percent, gst_rate_lookup_values
 from app.modules.permissions.models import Permission
 from app.modules.users.context_service import ContextService
 
@@ -211,6 +214,8 @@ class UpdateProductPayload(BaseModel):
     wholesale_price: Decimal | None = None
     min_selling_price: Decimal | None = None
     stock_adjustment: Decimal | None = None
+    category_name: str | None = None
+    min_stock: Decimal | None = None
 
 
 class CreateCategoryPayload(BaseModel):
@@ -275,19 +280,30 @@ def list_admin_products(
 
     # Preload shared organization stock balances aggregated by product_variant_id
     # (Stock & Realtime Inventory are shared across branches while Orders/Billing/GST stay per-branch)
+    # Summed in SQL (one row per variant) instead of loading every stock row as an ORM object
     stocks_on_hand: dict[str, float] = {}
     stocks_reserved: dict[str, float] = {}
-    stock_stmt = select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)
-    stock_recs = db.scalars(stock_stmt).all()
-    for sb in stock_recs:
-        vid = sb.product_variant_id
-        stocks_on_hand[vid] = stocks_on_hand.get(vid, 0.0) + float(sb.quantity_on_hand or 0)
-        stocks_reserved[vid] = stocks_reserved.get(vid, 0.0) + float(sb.quantity_reserved or 0)
+    for vid, on_hand, reserved in db.execute(
+        select(
+            StockBalance.product_variant_id,
+            func.sum(StockBalance.quantity_on_hand),
+            func.sum(StockBalance.quantity_reserved),
+        )
+        .where(StockBalance.organization_id == current_user.organization_id)
+        .group_by(StockBalance.product_variant_id)
+    ).all():
+        stocks_on_hand[vid] = float(on_hand or 0)
+        stocks_reserved[vid] = float(reserved or 0)
 
-    # Preload alternate barcodes by product_variant_id
+    # Alternate barcodes of THIS organisation only (was: every barcode in the database)
     alt_barcodes: dict[str, list[str]] = {}
-    for bc in db.scalars(select(ProductBarcode)).all():
-        alt_barcodes.setdefault(bc.product_variant_id, []).append(bc.barcode)
+    for vid, code in db.execute(
+        select(ProductBarcode.product_variant_id, ProductBarcode.barcode)
+        .join(ProductVariant, ProductVariant.id == ProductBarcode.product_variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(Product.organization_id == current_user.organization_id)
+    ).all():
+        alt_barcodes.setdefault(vid, []).append(code)
 
     res = []
     # Batch preload all variants in ONE query to eliminate N+1 latency
@@ -298,6 +314,16 @@ def list_admin_products(
     variants_by_prod: dict[str, list[ProductVariant]] = {}
     for v in all_variants:
         variants_by_prod.setdefault(v.product_id, []).append(v)
+
+    # Minimum stock alert level per variant (branch-scoped setting; highest across branches for "all")
+    min_stock_stmt = select(BranchProductSetting.product_variant_id, func.max(BranchProductSetting.branch_min_stock)).where(
+        BranchProductSetting.organization_id == current_user.organization_id
+    )
+    if effective_branch_id:
+        min_stock_stmt = min_stock_stmt.where(BranchProductSetting.branch_id == effective_branch_id)
+    min_stock_by_variant: dict[str, Any] = dict(
+        db.execute(min_stock_stmt.group_by(BranchProductSetting.product_variant_id)).all()
+    )
 
     for p in products:
         variants = variants_by_prod.get(p.id, [])
@@ -343,9 +369,9 @@ def list_admin_products(
             "category_image": cat_obj.image_url if cat_obj else None,
             "uom": f"{uom_obj.name} ({uom_obj.symbol})" if uom_obj else "Unit (pcs)",
             "uom_id": p.uom_id,
-            "tax": f"{tax_obj.description} ({float(tax_obj.tax_rate * 100):.1f}%)" if tax_obj else "Standard GST (5.0%)",
+            "tax": f"{tax_obj.description} ({gst_percent(tax_obj.tax_rate):.1f}%)" if tax_obj else "Standard GST (5.0%)",
             "tax_config_id": p.tax_config_id,
-            "tax_rate": float(tax_obj.tax_rate * 100) if tax_obj else 5.0,
+            "tax_rate": gst_percent(tax_obj.tax_rate) if tax_obj else 5.0,
             "hsn_code": (tax_obj.hsn_sac_code.split("#", 1)[0] if tax_obj.hsn_sac_code else None) if tax_obj else None,
             "is_saleable": p.is_saleable,
             "is_purchasable": p.is_purchasable,
@@ -388,6 +414,10 @@ def list_admin_products(
             "cost_price": float(variants[0].cost_price) if variants else 0.0,
             "mrp": float(variants[0].mrp or variants[0].selling_price) if variants else 0.0,
             "current_stock": prod_available,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+            "min_stock": float(
+                max((min_stock_by_variant[v.id] for v in variants if min_stock_by_variant.get(v.id) is not None), default=0)
+            ),
         })
     return res
 
@@ -477,14 +507,14 @@ def _resolve_tax_config_id(
             select(ProductTaxConfiguration).where(
                 ProductTaxConfiguration.organization_id == org_id,
                 ProductTaxConfiguration.hsn_sac_code.in_([hsn_val, f"{hsn_val}#{int(rate_dec * 100)}"]),
-                ProductTaxConfiguration.tax_rate == rate_dec,
+                ProductTaxConfiguration.tax_rate.in_(gst_rate_lookup_values(rate_dec)),
             )
         )
     else:
         tcfg = db.scalar(
             select(ProductTaxConfiguration).where(
                 (ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None)),
-                ProductTaxConfiguration.tax_rate == rate_dec,
+                ProductTaxConfiguration.tax_rate.in_(gst_rate_lookup_values(rate_dec)),
             )
         )
     if tcfg:
@@ -584,29 +614,7 @@ def create_admin_product(
     # Resolve category if category_name passed but category_id omitted
     category_id = payload.category_id
     if not category_id and payload.category_name:
-        c_name = payload.category_name.strip()
-        cat = db.scalar(
-            select(ProductCategory).where(
-                (ProductCategory.organization_id == current_user.organization_id) | (ProductCategory.organization_id.is_(None)),
-                func.lower(ProductCategory.name) == c_name.lower(),
-            )
-        )
-        if cat:
-            category_id = cat.id
-        else:
-            cat_code = re.sub(r"[^A-Z0-9]+", "_", c_name.upper()).strip("_")[:20] or "CAT"
-            if db.scalar(select(ProductCategory.id).where(ProductCategory.organization_id == current_user.organization_id, ProductCategory.code == cat_code)):
-                cat_code = f"{cat_code[:15]}_{uuid.uuid4().hex[:4].upper()}"
-            cat = ProductCategory(
-                id=str(uuid.uuid4()),
-                organization_id=current_user.organization_id,
-                name=c_name,
-                code=cat_code,
-                is_active=True,
-            )
-            db.add(cat)
-            db.flush()
-            category_id = cat.id
+        category_id = _resolve_category_id_by_name(db, current_user.organization_id, payload.category_name)
 
     # Resolve tax_config_id if tax_rate passed but tax_config_id omitted
     tax_config_id = _resolve_tax_config_id(
@@ -729,6 +737,28 @@ def create_admin_product(
     }
 
 
+def _resolve_category_id_by_name(db: Session, org_id: str, name: str) -> str | None:
+    """Find a category by name (case-insensitive) or create it. Shared by Create & Edit SKU."""
+    c_name = (name or "").strip()
+    if not c_name:
+        return None
+    cat = db.scalar(
+        select(ProductCategory).where(
+            (ProductCategory.organization_id == org_id) | (ProductCategory.organization_id.is_(None)),
+            func.lower(ProductCategory.name) == c_name.lower(),
+        )
+    )
+    if cat:
+        return cat.id
+    cat_code = re.sub(r"[^A-Z0-9]+", "_", c_name.upper()).strip("_")[:20] or "CAT"
+    if db.scalar(select(ProductCategory.id).where(ProductCategory.organization_id == org_id, ProductCategory.code == cat_code)):
+        cat_code = f"{cat_code[:15]}_{uuid.uuid4().hex[:4].upper()}"
+    cat = ProductCategory(id=str(uuid.uuid4()), organization_id=org_id, name=c_name, code=cat_code, is_active=True)
+    db.add(cat)
+    db.flush()
+    return cat.id
+
+
 @router.put("/products/{product_id}", dependencies=[Depends(require_admin_user)])
 def update_admin_product(
     product_id: str,
@@ -764,6 +794,8 @@ def update_admin_product(
             product.display_name = base_name
     if payload.category_id is not None:
         product.category_id = payload.category_id
+    elif payload.category_name is not None and payload.category_name.strip():
+        product.category_id = _resolve_category_id_by_name(db, current_user.organization_id, payload.category_name)
     if payload.uom_id is not None:
         product.uom_id = payload.uom_id
     if payload.tax_config_id is not None:
@@ -899,6 +931,7 @@ def update_admin_product(
                 if stock_bal:
                     stock_bal.quantity_on_hand = after_qty
                     stock_bal.total_value = after_qty * (stock_bal.average_unit_cost or variant.cost_price)
+                    _recompute_available(stock_bal)
                 else:
                     stock_bal = StockBalance(
                         id=str(uuid.uuid4()),
@@ -911,6 +944,7 @@ def update_admin_product(
                         average_unit_cost=variant.cost_price,
                         total_value=after_qty * variant.cost_price,
                     )
+                    _recompute_available(stock_bal)
                     db.add(stock_bal)
 
                 # Record immutable audit ledger entry
@@ -927,8 +961,39 @@ def update_admin_product(
                         total_cost=abs(payload.stock_adjustment) * variant.cost_price,
                         reference_type="PRODUCT_MASTER_EDIT",
                         reference_id=product.id,
+                        opening_quantity=before_qty,
+                        closing_quantity=after_qty,
                         notes=f"Stock adjusted by {payload.stock_adjustment} (from {before_qty} to {after_qty}) by user {current_user.user_id}",
                         created_by=current_user.user_id,
+                    )
+                )
+
+        # Minimum stock alert level (Edit SKU) -> branch product settings
+        if payload.min_stock is not None:
+            if payload.min_stock < 0:
+                raise HTTPException(status_code=400, detail="Minimum stock cannot be negative")
+            settings_q = select(BranchProductSetting).where(
+                BranchProductSetting.organization_id == current_user.organization_id,
+                BranchProductSetting.product_variant_id == variant.id,
+            )
+            if current_user.active_branch_id:
+                settings_q = settings_q.where(BranchProductSetting.branch_id == current_user.active_branch_id)
+            settings_rows = db.scalars(settings_q).all()
+            for row in settings_rows:
+                row.branch_min_stock = payload.min_stock
+            target_branch = current_user.active_branch_id or db.scalar(
+                select(Branch.id).where(Branch.organization_id == current_user.organization_id)
+            )
+            if not settings_rows and target_branch:
+                db.add(
+                    BranchProductSetting(
+                        id=str(uuid.uuid4()),
+                        organization_id=current_user.organization_id,
+                        branch_id=target_branch,
+                        product_variant_id=variant.id,
+                        is_available=True,
+                        branch_selling_price=variant.selling_price,
+                        branch_min_stock=payload.min_stock,
                     )
                 )
 
@@ -982,6 +1047,103 @@ def delete_admin_product(
         "status": "DEACTIVATED",
         "historical_orders_preserved": has_orders,
     }
+
+
+BATCH_INWARD_TYPES = ("PURCHASE", "IN")
+BATCH_SALE_TYPES = ("SALES_FINALIZATION", "POS_SALE")
+
+
+@router.get("/products/last-received")
+def list_product_last_received(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """variant id -> last stock receipt time (purchase / transfer in / stock split), for Aging Stock only.
+
+    Kept out of GET /products: it scans the large stock_movements table, and every screen loads products.
+    """
+    return {
+        vid: ts.isoformat()
+        for vid, ts in db.execute(
+            select(StockMovement.product_variant_id, func.max(StockMovement.created_at))
+            .where(
+                StockMovement.organization_id == current_user.organization_id,
+                StockMovement.quantity > 0,
+                StockMovement.movement_type.in_(("PURCHASE", "IN", "TRANSFER_IN", "SPLIT")),
+            )
+            .group_by(StockMovement.product_variant_id)
+        ).all()
+        if ts
+    }
+
+
+@router.get("/products/batch-margins")
+def list_product_batch_margins(
+    start_date: date | None = None,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Purchase batches (GRN receipts) per variant with the quantity still unsold at ``start_date`` (FIFO).
+
+    Batch = one purchase stock receipt (same invoice + same cost grouped). Units sold before ``start_date``
+    are consumed oldest-batch-first, so the client can allocate the period's sales to batches FIFO.
+    Two grouped queries only — no per-SKU loops against the DB.
+    """
+    org_id = current_user.organization_id
+    batch_rows = db.execute(
+        select(
+            StockMovement.product_variant_id,
+            StockMovement.reference_id,
+            StockMovement.unit_cost,
+            func.min(StockMovement.created_at),
+            func.sum(StockMovement.quantity),
+        )
+        .where(
+            StockMovement.organization_id == org_id,
+            StockMovement.movement_type.in_(BATCH_INWARD_TYPES),
+            StockMovement.quantity > 0,
+        )
+        .group_by(StockMovement.product_variant_id, StockMovement.reference_id, StockMovement.unit_cost)
+    ).all()
+
+    consumed_before: dict[str, Decimal] = {}
+    if start_date is not None:
+        start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(UTC)
+        consumed_before = {
+            vid: -Decimal(str(q or 0))
+            for vid, q in db.execute(
+                select(StockMovement.product_variant_id, func.sum(StockMovement.quantity))
+                .where(
+                    StockMovement.organization_id == org_id,
+                    StockMovement.movement_type.in_(BATCH_SALE_TYPES),
+                    StockMovement.created_at < start_dt,
+                )
+                .group_by(StockMovement.product_variant_id)
+            ).all()
+        }
+
+    by_variant: dict[str, list[dict[str, Any]]] = {}
+    for vid, ref, unit_cost, received_at, qty in sorted(batch_rows, key=lambda r: (r[0], r[3] or datetime.min)):
+        by_variant.setdefault(vid, []).append(
+            {"reference": ref, "unit_cost": Decimal(str(unit_cost or 0)), "received_at": received_at, "qty": Decimal(str(qty or 0))}
+        )
+
+    out: list[dict[str, Any]] = []
+    for vid, batches in by_variant.items():
+        to_consume = max(Decimal("0"), consumed_before.get(vid, Decimal("0")))
+        for idx, b in enumerate(batches, start=1):
+            used = min(b["qty"], to_consume)
+            to_consume -= used
+            out.append({
+                "variant_id": vid,
+                "batch_no": idx,
+                "reference": b["reference"],
+                "received_at": b["received_at"].isoformat() if b["received_at"] else None,
+                "unit_cost": float(b["unit_cost"]),
+                "received_qty": float(b["qty"]),
+                "remaining_at_start": float(b["qty"] - used),
+            })
+    return out
 
 
 @router.get("/products/lookup/barcode/{barcode}")
@@ -1048,7 +1210,7 @@ def lookup_product_by_barcode(
         "mrp": float(variant.mrp or variant.selling_price),
         "wholesale_price": float(variant.wholesale_price or 0.0),
         "uom": uom.symbol if uom else "pcs",
-        "tax_rate": float(tax.tax_rate * 100) if tax else 5.0,
+        "tax_rate": gst_percent(tax.tax_rate) if tax else 5.0,
         "hsn_code": tax.hsn_sac_code if tax else None,
         "stock_on_hand": float(stock_qty),
         "image_url": product.image_url,
@@ -1100,7 +1262,7 @@ def lookup_product_by_sku(
         "mrp": float(variant.mrp or variant.selling_price),
         "wholesale_price": float(variant.wholesale_price or 0.0),
         "uom": uom.symbol if uom else "pcs",
-        "tax_rate": float(tax.tax_rate * 100) if tax else 5.0,
+        "tax_rate": gst_percent(tax.tax_rate) if tax else 5.0,
         "stock_on_hand": float(stock_qty),
         "image_url": product.image_url,
     }
@@ -1118,13 +1280,30 @@ def export_product_catalog(
         .order_by(Product.name)
     ).all()
 
-    categories = {c.id: c.name for c in db.scalars(select(ProductCategory)).all()}
-    uoms = {u.id: u.symbol for u in db.scalars(select(UnitOfMeasure)).all()}
-    taxes = {t.id: t for t in db.scalars(select(ProductTaxConfiguration)).all()}
+    org_id = current_user.organization_id
+    categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(
+        (ProductCategory.organization_id == org_id) | (ProductCategory.organization_id.is_(None))
+    )).all()}
+    uoms = {u.id: u.symbol for u in db.scalars(select(UnitOfMeasure).where(
+        (UnitOfMeasure.organization_id == org_id) | (UnitOfMeasure.organization_id.is_(None))
+    )).all()}
+    taxes = {t.id: t for t in db.scalars(select(ProductTaxConfiguration).where(
+        (ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None))
+    )).all()}
 
-    stocks = {}
-    for sb in db.scalars(select(StockBalance).where(StockBalance.organization_id == current_user.organization_id)).all():
-        stocks[sb.product_variant_id] = stocks.get(sb.product_variant_id, 0.0) + float(sb.quantity_on_hand)
+    stocks: dict[str, float] = {
+        vid: float(q or 0)
+        for vid, q in db.execute(
+            select(StockBalance.product_variant_id, func.sum(StockBalance.quantity_on_hand))
+            .where(StockBalance.organization_id == org_id)
+            .group_by(StockBalance.product_variant_id)
+        ).all()
+    }
+    # One query for every product's variants (was one query per product)
+    variants_by_product: dict[str, list[ProductVariant]] = {}
+    if products:
+        for v in db.scalars(select(ProductVariant).where(ProductVariant.product_id.in_([p.id for p in products]))).all():
+            variants_by_product.setdefault(v.product_id, []).append(v)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -1150,12 +1329,12 @@ def export_product_catalog(
     ])
 
     for p in products:
-        variants = db.scalars(select(ProductVariant).where(ProductVariant.product_id == p.id)).all()
+        variants = variants_by_product.get(p.id, [])
         cat_name = categories.get(p.category_id, "General") if p.category_id else "General"
         uom_symbol = uoms.get(p.uom_id, "pcs") if p.uom_id else "pcs"
         tax_obj = taxes.get(p.tax_config_id) if p.tax_config_id else None
         hsn = tax_obj.hsn_sac_code if tax_obj else ""
-        gst_pct = float(tax_obj.tax_rate * 100) if tax_obj else 5.0
+        gst_pct = gst_percent(tax_obj.tax_rate) if tax_obj else 5.0
 
         for v in variants:
             writer.writerow([
@@ -1547,8 +1726,8 @@ def list_tax_configurations(
             "id": t.id,
             "description": t.description,
             "hsn_sac_code": t.hsn_sac_code,
-            "tax_rate": float(t.tax_rate),
-            "percentage": f"{float(t.tax_rate * 100):.1f}%",
+            "tax_rate": float(gst_fraction(t.tax_rate)),
+            "percentage": f"{gst_percent(t.tax_rate):.1f}%",
         }
         for t in taxes
     ]
@@ -1575,9 +1754,13 @@ def upsert_tax_configuration(
             ProductTaxConfiguration.hsn_sac_code == clean_code,
         )
     )
+    half_rate = (rate_decimal / Decimal("2")).quantize(Decimal("0.0001"))
     if existing:
         existing.description = payload.description.strip()
         existing.tax_rate = rate_decimal
+        existing.cgst_rate = half_rate
+        existing.sgst_rate = half_rate
+        existing.igst_rate = rate_decimal
         db.commit()
         db.refresh(existing)
         tax_obj = existing
@@ -1588,6 +1771,9 @@ def upsert_tax_configuration(
             description=payload.description.strip(),
             hsn_sac_code=clean_code,
             tax_rate=rate_decimal,
+            cgst_rate=half_rate,
+            sgst_rate=half_rate,
+            igst_rate=rate_decimal,
         )
         db.add(tax_obj)
         db.commit()
@@ -1597,8 +1783,8 @@ def upsert_tax_configuration(
         "id": tax_obj.id,
         "description": tax_obj.description,
         "hsn_sac_code": tax_obj.hsn_sac_code,
-        "tax_rate": float(tax_obj.tax_rate),
-        "percentage": f"{float(tax_obj.tax_rate * 100):.1f}%",
+        "tax_rate": float(gst_fraction(tax_obj.tax_rate)),
+        "percentage": f"{gst_percent(tax_obj.tax_rate):.1f}%",
     }
 
 
@@ -3030,14 +3216,8 @@ def _resolve_customer_branch_scope(
     return req_bid, False
 
 
-@router.get("/customers")
-def list_admin_customers(
-    search: str | None = None,
-    limit: int = Query(default=5000, ge=1, le=10000),
-    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
-    current_user: AuthContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> list[dict[str, Any]]:
+def _scoped_customers_stmt(db: Session, current_user: AuthContext, x_branch_id: str | None):
+    """Customers visible in the active branch (HQ also sees unassigned), excluding deleted ones."""
     eff_bid, is_hq = _resolve_customer_branch_scope(db, current_user.organization_id, x_branch_id)
     stmt = (
         select(Customer)
@@ -3054,6 +3234,133 @@ def list_admin_customers(
     deleted_customer_ids = _active_deleted_ids(db, current_user.organization_id, ("customer",))
     if deleted_customer_ids:
         stmt = stmt.where(Customer.id.not_in(deleted_customer_ids))
+    return stmt
+
+
+ROUTE_VILLAGE_KEYS_SETTING = "route_village_keys"
+_VILLAGE_KEY_RE = re.compile(r"^V([1-9]\d*)$")
+
+
+def _route_village_key_lookup(db: Session, org_id: str) -> dict[tuple[str, str], str]:
+    """(route, village) -> key. Keys are scoped to their own route only (a village never borrows another
+    route's key), and a key used twice inside one route is kept only for the first village by name."""
+    vkey_lookup: dict[tuple[str, str], str] = {}
+    raw_vkey = _load_json_setting(_org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING))
+    for r_name, v_map in raw_vkey.items():
+        if not isinstance(v_map, dict):
+            continue
+        r_low = str(r_name).strip().lower()
+        used: set[str] = set()
+        for v_name, v_code in sorted(v_map.items(), key=lambda kv: str(kv[0]).strip().lower()):
+            code_str = str(v_code).strip().upper()
+            if code_str and code_str not in used:
+                used.add(code_str)
+                vkey_lookup[(r_low, str(v_name).strip().lower())] = code_str
+    return vkey_lookup
+
+
+def _customer_village_route(c: Customer) -> tuple[Any, str, str]:
+    addr = c.addresses[0] if c.addresses else None
+    village = (addr.city if addr and addr.city else "Bijapur").strip()
+    if "http" in village or "maps" in village:
+        village = "Bijapur"
+    raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
+    route = raw_route if raw_route and raw_route.lower() != "main" else village
+    return addr, village, route
+
+
+CUSTOMER_EXPORT_COLUMNS = [
+    "Sl No", "DC Name", "customer code", "State", "District", "Taluk", "Office Name", "Village", "Pincode",
+    "Customer Name", "GstNumber", "Shop Type", "Shop Name", "Landmark", "Route", "Created At", "Last Called",
+    "Old Balance", "Installed By", "Last Order date", "Last Order Total", "Created By", "Crm", "Telecaller",
+    "latitude", "longitude", "lastVisitedAt",
+]
+
+
+@router.get("/customers/export", dependencies=[Depends(require_admin_user)])
+def export_admin_customers(
+    include_phone: bool = False,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Customer export rows. Standard export never contains phone numbers; N Export (include_phone) adds them.
+
+    Last order date / total come from ONE grouped window query — no per-customer queries.
+    """
+    org_id = current_user.organization_id
+    customers = db.scalars(_scoped_customers_stmt(db, current_user, x_branch_id).order_by(Customer.created_at.desc())).unique().all()
+    branch_names = {b.id: b.branch_name for b in db.scalars(select(Branch).where(Branch.organization_id == org_id)).all()}
+
+    ranked = (
+        select(
+            Order.customer_id.label("cid"),
+            Order.order_date.label("od"),
+            Order.total_amount.label("tot"),
+            func.row_number()
+            .over(partition_by=Order.customer_id, order_by=(Order.order_date.desc(), Order.created_at.desc()))
+            .label("rn"),
+        )
+        .where(Order.organization_id == org_id, func.upper(Order.status).not_in(("CANCELLED", "DELETED")))
+        .subquery()
+    )
+    last_order = {cid: (od, tot) for cid, od, tot in db.execute(select(ranked.c.cid, ranked.c.od, ranked.c.tot).where(ranked.c.rn == 1)).all()}
+
+    headers = list(CUSTOMER_EXPORT_COLUMNS)
+    if include_phone:
+        headers.insert(headers.index("Customer Name") + 1, "Phone")
+    rows: list[list[Any]] = []
+    ids: list[str] = []
+    for c in customers:
+        disp_name = c.display_name or c.first_name or "Customer"
+        if not is_valid_real_customer(disp_name, c.phone):
+            continue
+        addr, village, route = _customer_village_route(c)
+        od, tot = last_order.get(c.id, (None, None))
+        row: list[Any] = [
+            len(rows) + 1,
+            branch_names.get(c.branch_id or "", ""),
+            c.customer_code,
+            addr.state if addr else "",
+            "",  # District is not captured on customer records yet
+            "",  # Taluk
+            "",  # Office Name
+            village,
+            addr.postal_code if addr else "",
+            disp_name,
+            c.gstin or "",
+            (c.customer_type or "").title(),
+            c.company_name or disp_name,
+            (addr.landmark if addr and addr.landmark and addr.landmark != route else "") or "",
+            route,
+            c.created_at.date().isoformat() if c.created_at else "",
+            "",  # Last Called
+            float(c.current_balance or 0),
+            "",  # Installed By
+            od.isoformat() if od else "",
+            float(tot) if tot is not None else "",
+            "",  # Created By
+            "",  # Crm
+            "",  # Telecaller
+            "", "", "",  # latitude, longitude, lastVisitedAt
+        ]
+        if include_phone:
+            row.insert(headers.index("Phone"), c.phone or "")
+        rows.append(row)
+        ids.append(c.id)
+    # ids[i] belongs to rows[i] so the screen can export exactly the customers in its current filter
+    return {"headers": headers, "rows": rows, "ids": ids}
+
+
+@router.get("/customers")
+def list_admin_customers(
+    search: str | None = None,
+    limit: int = Query(default=5000, ge=1, le=10000),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    stmt = _scoped_customers_stmt(db, current_user, x_branch_id)
     if search and search.strip():
         s = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -3069,30 +3376,7 @@ def list_admin_customers(
     stmt = stmt.order_by(Customer.created_at.desc()).limit(limit)
     customers = db.scalars(stmt).unique().all()
 
-    vkey_lookup: dict[tuple[str, str], str] = {}
-    vkey_by_village: dict[str, str] = {}
-    vkey_setting = db.scalar(
-        select(OrganizationSetting).where(
-            OrganizationSetting.organization_id == current_user.organization_id,
-            OrganizationSetting.setting_key == "route_village_keys",
-        )
-    )
-    if vkey_setting and vkey_setting.setting_value:
-        try:
-            raw_vkey = json.loads(vkey_setting.setting_value)
-            if isinstance(raw_vkey, dict):
-                for r_name, v_map in raw_vkey.items():
-                    if not isinstance(v_map, dict):
-                        continue
-                    r_low = str(r_name).strip().lower()
-                    for v_name, v_code in v_map.items():
-                        v_low = str(v_name).strip().lower()
-                        code_str = str(v_code).strip()
-                        if code_str:
-                            vkey_lookup[(r_low, v_low)] = code_str
-                            vkey_by_village.setdefault(v_low, code_str)
-        except Exception:
-            pass
+    vkey_lookup = _route_village_key_lookup(db, current_user.organization_id)
 
     kname_by_phone: dict[str, str] = {}
     kname_setting = db.scalar(
@@ -3116,13 +3400,8 @@ def list_admin_customers(
         if not is_valid_real_customer(disp_name, c.phone):
             continue
         company = c.company_name or disp_name
-        addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
-        village = (addr.city if addr and addr.city else "Bijapur").strip()
-        if "http" in village or "maps" in village:
-            village = "Bijapur"
-        raw_route = (addr.address_line2 if addr and addr.address_line2 else "").strip()
-        route = raw_route if raw_route and raw_route.lower() != "main" else village
-        village_key = vkey_lookup.get((route.lower(), village.lower())) or vkey_by_village.get(village.lower()) or "Nil"
+        addr, village, route = _customer_village_route(c)
+        village_key = vkey_lookup.get((route.lower(), village.lower())) or "Nil"
         phone_key = (c.phone or "").strip().replace(" ", "")
 
         res.append({
@@ -3145,6 +3424,140 @@ def list_admin_customers(
             "created_at": c.created_at.isoformat() if c.created_at else None,
         })
     return res
+
+
+class RouteVillageKeysPayload(BaseModel):
+    route: str = Field(min_length=1, max_length=255)
+    keys: dict[str, str] = Field(default_factory=dict)  # village name -> "V1".."VN" or "" (Nil)
+
+
+class RenameRoutePayload(BaseModel):
+    old_name: str = Field(min_length=1, max_length=255)
+    new_name: str = Field(min_length=1, max_length=255)
+
+
+class CustomerRoutePayload(BaseModel):
+    route: str = Field(min_length=1, max_length=255)
+    village: str | None = Field(default=None, max_length=100)
+
+
+def _route_villages(db: Session, current_user: AuthContext, x_branch_id: str | None, route: str) -> set[str]:
+    """Lower-cased village names that currently have customers on ``route`` (same mapping as the customer list)."""
+    r_low = route.strip().lower()
+    villages: set[str] = set()
+    for c in db.scalars(_scoped_customers_stmt(db, current_user, x_branch_id)).unique().all():
+        _, village, c_route = _customer_village_route(c)
+        if c_route.lower() == r_low:
+            villages.add(village.lower())
+    return villages
+
+
+@router.put("/customers/routes/village-keys", dependencies=[Depends(require_admin_user)])
+def save_route_village_keys(
+    payload: RouteVillageKeysPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Replace one route's village keys. Keys are V1..VN (N = villages on the route) and unique per route."""
+    org_id = current_user.organization_id
+    route = payload.route.strip()
+    villages = _route_villages(db, current_user, x_branch_id, route)
+    clean: dict[str, str] = {}
+    used: dict[str, str] = {}
+    for v_name, raw in payload.keys.items():
+        v_clean = v_name.strip()
+        code = (raw or "").strip().upper()
+        if not code or code == "NIL":
+            continue
+        if v_clean.lower() not in villages:
+            raise HTTPException(status_code=400, detail=f"Village '{v_clean}' has no customers on route '{route}'")
+        m = _VILLAGE_KEY_RE.match(code)
+        if not m or int(m.group(1)) > len(villages):
+            raise HTTPException(status_code=400, detail=f"Key for '{v_clean}' must be V1 to V{len(villages)} ({len(villages)} villages on this route)")
+        if code in used:
+            raise HTTPException(status_code=400, detail=f"{code} is already given to '{used[code]}' on this route")
+        used[code] = v_clean
+        clean[v_clean] = code
+
+    row = _org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING)
+    all_keys = _load_json_setting(row)
+    for existing in [k for k in all_keys if str(k).strip().lower() == route.lower()]:
+        all_keys.pop(existing)
+    if clean:
+        all_keys[route] = clean
+    _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
+    db.commit()
+    return {"route": route, "keys": clean}
+
+
+def _customer_ids_in_scope(db: Session, current_user: AuthContext, x_branch_id: str | None):
+    return _scoped_customers_stmt(db, current_user, x_branch_id).with_only_columns(Customer.id).scalar_subquery()
+
+
+@router.post("/customers/routes/rename", dependencies=[Depends(require_admin_user)])
+def rename_customer_route(
+    payload: RenameRoutePayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Correct a route name on every customer of that route (one UPDATE) and carry its village keys over."""
+    org_id = current_user.organization_id
+    old, new = payload.old_name.strip(), payload.new_name.strip()
+    if old.lower() == new.lower() and old == new:
+        raise HTTPException(status_code=400, detail="New route name is the same as the old one")
+    in_scope = _customer_ids_in_scope(db, current_user, x_branch_id)
+    updated = db.execute(
+        update(CustomerAddress)
+        .where(CustomerAddress.customer_id.in_(in_scope), func.lower(func.trim(CustomerAddress.address_line2)) == old.lower())
+        .values(address_line2=new, landmark=new)
+        .execution_options(synchronize_session=False)
+    ).rowcount or 0
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"No customers found on route '{old}'")
+
+    row = _org_setting_row(db, org_id, ROUTE_VILLAGE_KEYS_SETTING)
+    all_keys = _load_json_setting(row)
+    old_key = next((k for k in all_keys if str(k).strip().lower() == old.lower()), None)
+    if old_key is not None and not any(str(k).strip().lower() == new.lower() for k in all_keys):
+        all_keys[new] = all_keys.pop(old_key)
+        _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
+    db.commit()
+    return {"old_name": old, "new_name": new, "customers_updated": updated}
+
+
+@router.put("/customers/{customer_id}/route", dependencies=[Depends(require_admin_user)])
+def update_customer_route(
+    customer_id: str,
+    payload: CustomerRoutePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Fix the route (and optionally the village) on an existing customer."""
+    c = db.scalar(
+        select(Customer)
+        .options(joinedload(Customer.addresses))
+        .where(Customer.id == customer_id, Customer.organization_id == current_user.organization_id)
+    )
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    route = payload.route.strip()
+    village = (payload.village or "").strip()
+    addr = c.addresses[0] if c.addresses else None
+    if addr is None:
+        addr = CustomerAddress(
+            id=str(uuid.uuid4()), customer_id=c.id, address_type="shipping", address_line1=village or route,
+            city=village or route, state="Karnataka", postal_code="", country="India", is_default=True,
+        )
+        db.add(addr)
+    addr.address_line2 = route
+    addr.landmark = route
+    if village:
+        addr.city = village
+    db.commit()
+    _, new_village, new_route = _customer_village_route(c)
+    return {"id": c.id, "route": new_route, "village": new_village}
 
 
 @router.delete("/customers/{customer_id}", dependencies=[Depends(require_admin_user)])
@@ -4446,13 +4859,7 @@ def list_admin_vehicles(
             "status": v.status or "AVAILABLE",
             "branch_name": branches.get(v.branch_id, "Central HQ"),
             "is_active": v.is_active,
-            "owner_name": (meta_map.get(v.id) or {}).get("owner_name", ""),
-            "owner_address": (meta_map.get(v.id) or {}).get("owner_address", ""),
-            "owner_phone": (meta_map.get(v.id) or {}).get("owner_phone", ""),
-            "policy_number": (meta_map.get(v.id) or {}).get("policy_number", ""),
-            "insurance_expiry": (meta_map.get(v.id) or {}).get("insurance_expiry", ""),
-            "driver_name": (meta_map.get(v.id) or {}).get("driver_name", ""),
-            "driver_phone": (meta_map.get(v.id) or {}).get("driver_phone", ""),
+            **{k: (meta_map.get(v.id) or {}).get(k, "") for k in VEHICLE_META_KEYS},
         }
         for v in vehicles
     ]
@@ -4473,18 +4880,38 @@ class UpsertVehiclePayload(BaseModel):
     insurance_expiry: str | None = None
     driver_name: str | None = None
     driver_phone: str | None = None
+    ownership_type: str | None = None  # OWN / RENT / LEASE
+    account_holder: str | None = None
+    bank_name: str | None = None
+    account_number: str | None = None
+    ifsc_code: str | None = None
+    upi_id: str | None = None
+
+
+VEHICLE_META_KEYS = (
+    "owner_name", "owner_address", "owner_phone", "policy_number", "insurance_expiry", "driver_name", "driver_phone",
+    "ownership_type", "account_holder", "bank_name", "account_number", "ifsc_code", "upi_id",
+)
+VEHICLE_OWNERSHIP_TYPES = ("OWN", "RENT", "LEASE")
+_IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+
+
+def _normalise_vehicle_meta(payload: UpsertVehiclePayload) -> dict[str, str]:
+    meta = {k: (getattr(payload, k) or "").strip() for k in VEHICLE_META_KEYS}
+    meta["ownership_type"] = meta["ownership_type"].upper()
+    if meta["ownership_type"] and meta["ownership_type"] not in VEHICLE_OWNERSHIP_TYPES:
+        raise HTTPException(status_code=400, detail="Ownership type must be Own, Rent or Lease")
+    meta["ifsc_code"] = meta["ifsc_code"].upper().replace(" ", "")
+    if meta["ifsc_code"] and not _IFSC_RE.match(meta["ifsc_code"]):
+        raise HTTPException(status_code=400, detail="Invalid IFSC code (e.g. SBIN0001234)")
+    meta["account_number"] = re.sub(r"\s+", "", meta["account_number"])
+    if meta["account_number"] and not re.fullmatch(r"\d{6,20}", meta["account_number"]):
+        raise HTTPException(status_code=400, detail="Bank account number must be 6-20 digits")
+    return meta
 
 
 def _save_vehicle_metadata(db: Session, org_id: str, vehicle_id: str, payload: UpsertVehiclePayload) -> None:
-    meta_fields = {
-        "owner_name": (payload.owner_name or "").strip(),
-        "owner_address": (payload.owner_address or "").strip(),
-        "owner_phone": (payload.owner_phone or "").strip(),
-        "policy_number": (payload.policy_number or "").strip(),
-        "insurance_expiry": (payload.insurance_expiry or "").strip(),
-        "driver_name": (payload.driver_name or "").strip(),
-        "driver_phone": (payload.driver_phone or "").strip(),
-    }
+    meta_fields = _normalise_vehicle_meta(payload)
     if not any(meta_fields.values()):
         return
     row = db.scalar(
@@ -4516,6 +4943,100 @@ def _save_vehicle_metadata(db: Session, org_id: str, vehicle_id: str, payload: U
                 setting_value=serialized,
             )
         )
+
+
+VEHICLE_DOCUMENT_KEYS = ("vehicle_photo", "rc_document", "driving_licence", "id_proof")
+_VEHICLE_DOC_MIMES = ("data:image/jpeg", "data:image/png", "data:image/webp", "data:application/pdf")
+_VEHICLE_DOC_MAX_CHARS = 1_500_000  # ~1.1 MB file per document
+
+
+class VehicleDocumentsPayload(BaseModel):
+    """Data-URI per document; "" removes it, omitted (None) keeps the stored one."""
+
+    vehicle_photo: str | None = None
+    rc_document: str | None = None
+    driving_licence: str | None = None
+    id_proof: str | None = None
+
+
+def _get_org_vehicle(db: Session, vehicle_id: str, org_id: str) -> Vehicle:
+    v = db.scalar(select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.organization_id == org_id))
+    if not v:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    return v
+
+
+def _org_setting_row(db: Session, org_id: str, key: str) -> OrganizationSetting | None:
+    return db.scalar(
+        select(OrganizationSetting).where(OrganizationSetting.organization_id == org_id, OrganizationSetting.setting_key == key)
+    )
+
+
+def _upsert_org_setting(db: Session, org_id: str, key: str, row: OrganizationSetting | None, value: Any) -> None:
+    serialized = json.dumps(value)
+    if row:
+        row.setting_value = serialized
+    else:
+        db.add(OrganizationSetting(id=str(uuid.uuid4()), organization_id=org_id, setting_key=key, setting_value=serialized))
+
+
+def _validate_data_uri_file(label: str, val: str) -> None:
+    """Shared guard for uploaded documents stored as data URIs (images or PDF, size-capped)."""
+    if not val.startswith(_VEHICLE_DOC_MIMES):
+        raise HTTPException(status_code=400, detail=f"{label}: only JPG, PNG, WEBP or PDF allowed")
+    if len(val) > _VEHICLE_DOC_MAX_CHARS:
+        raise HTTPException(status_code=400, detail=f"{label} is too large (max ~1 MB)")
+
+
+def _load_json_setting(row: OrganizationSetting | None) -> dict[str, Any]:
+    if not row or not row.setting_value:
+        return {}
+    val = row.setting_value
+    if isinstance(val, str):
+        try:
+            val = json.loads(val)
+        except ValueError:
+            return {}
+    return val if isinstance(val, dict) else {}
+
+
+@router.get("/vehicles/{vehicle_id}/documents", dependencies=[Depends(require_admin_user)])
+def get_vehicle_documents(
+    vehicle_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    _get_org_vehicle(db, vehicle_id, current_user.organization_id)
+    stored = _load_json_setting(_org_setting_row(db, current_user.organization_id, f"vehicle_docs:{vehicle_id}"))
+    return {k: stored.get(k, "") for k in VEHICLE_DOCUMENT_KEYS}
+
+
+@router.put("/vehicles/{vehicle_id}/documents", dependencies=[Depends(require_admin_user)])
+def save_vehicle_documents(
+    vehicle_id: str,
+    payload: VehicleDocumentsPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Vehicle photo, RC, driving licence and ID proof (image or PDF), stored per vehicle."""
+    org_id = current_user.organization_id
+    _get_org_vehicle(db, vehicle_id, org_id)
+    key_name = f"vehicle_docs:{vehicle_id}"
+    row = _org_setting_row(db, org_id, key_name)
+    docs = _load_json_setting(row)
+    for key in VEHICLE_DOCUMENT_KEYS:
+        val = getattr(payload, key)
+        if val is None:
+            continue
+        val = val.strip()
+        if val:
+            _validate_data_uri_file(key.replace("_", " ").title(), val)
+            docs[key] = val
+        else:
+            docs.pop(key, None)
+    _upsert_org_setting(db, org_id, key_name, row, docs)
+    db.commit()
+    return {"message": "Vehicle documents saved", "documents": sorted(docs)}
 
 
 @router.post("/vehicles", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -4686,10 +5207,13 @@ def list_admin_expenses(
     exps = db.scalars(query).all()
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
+    approvals = _latest_expense_approvals(db, [e.id for e in exps])
 
     results: list[dict[str, Any]] = []
     for e in exps:
         tags = _parse_expense_tags(e.description)
+        approved = (e.status or "").upper() == "APPROVED"
+        appr_by, appr_at = approvals.get(e.id, (None, None))
         exp_date_str = (
             e.expense_date.isoformat()
             if e.expense_date
@@ -4702,7 +5226,7 @@ def list_admin_expenses(
             "date": exp_date_str,
             "category": tags.get("CAT") or "Office Expenses",
             "sub_category": tags.get("SUB") or None,
-            "payment_type": tags.get("MODE") or "Cash",
+            "payment_type": _expense_payment_mode(tags),
             "vehicle_no": tags.get("VEH") or None,
             "bill_no": tags.get("BILL") or None,
             "remarks": tags.get("TEXT") or None,
@@ -4710,9 +5234,121 @@ def list_admin_expenses(
             "paid_to": e.paid_to,
             "description": e.description,
             "status": e.status,
+            "approved_by": (appr_by or "Auto-approved") if approved else None,
+            "approved_at": (appr_at or e.updated_at or e.created_at).isoformat() if approved and (appr_at or e.updated_at or e.created_at) else None,
             "created_at": e.created_at.isoformat() if e.created_at else None,
         })
     return results
+
+
+def _expense_payment_mode(tags: dict[str, str]) -> str:
+    """Cash or Credit. Untagged legacy rows are Cash; any non-cash mode (credit, bank, UPI) is Credit."""
+    mode = (tags.get("MODE") or "Cash").strip()
+    return "Cash" if mode.lower() == "cash" else "Credit"
+
+
+def _latest_expense_approvals(db: Session, expense_ids: list[str]) -> dict[str, tuple[str, datetime]]:
+    """expense id -> (approver name, approved at) of the latest APPROVED action; one joined query."""
+    if not expense_ids:
+        return {}
+    out: dict[str, tuple[str, datetime]] = {}
+    rows = db.execute(
+        select(ExpenseApproval.expense_id, User.full_name, ExpenseApproval.action_at)
+        .join(User, User.id == ExpenseApproval.approver_id)
+        .where(ExpenseApproval.expense_id.in_(expense_ids), ExpenseApproval.action == "APPROVED")
+        .order_by(ExpenseApproval.action_at.asc())
+    ).all()
+    for eid, name, at in rows:
+        out[eid] = (name or "Admin", at)
+    return out
+
+
+@router.get("/expenses/summary", dependencies=[Depends(require_admin_user)])
+def get_admin_expense_summary(
+    date_from: date,
+    date_to: date,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Cash / Credit balances for the Expenses screen.
+
+    Opening = expenses dated before the range still not approved (yesterday's closing).
+    Total   = Opening + expenses in the range.  Closing = Total - expenses in the range that are approved.
+    One query reading only the columns needed.
+    """
+    if date_to < date_from:
+        raise HTTPException(status_code=400, detail="To date cannot be before From date")
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    q = select(Expense.expense_date, Expense.total_amount, Expense.amount, Expense.status, Expense.description).where(
+        Expense.organization_id == current_user.organization_id,
+        Expense.expense_date <= date_to,
+        or_(Expense.expense_date >= date_from, func.upper(Expense.status) != "APPROVED"),
+        func.upper(Expense.status).not_in(("REJECTED", "CANCELLED", "DELETED")),
+    )
+    q = _apply_branch_filter(q, Expense, eff_branch_id, allowed_branches)
+    zero = Decimal("0.00")
+    rows = {m: {"opening": zero, "today": zero, "approved": zero} for m in ("Cash", "Credit")}
+    for exp_date, total, amount, st, desc in db.execute(q).all():
+        amt = Decimal(str(total if total is not None else amount or 0))
+        bucket = rows[_expense_payment_mode(_parse_expense_tags(desc))]
+        approved = (st or "").upper() == "APPROVED"
+        if exp_date < date_from:
+            bucket["opening"] += amt  # only unapproved rows reach here
+        else:
+            bucket["today"] += amt
+            if approved:
+                bucket["approved"] += amt
+    out: dict[str, Any] = {}
+    for mode, b in rows.items():
+        total = b["opening"] + b["today"]
+        out[mode.lower()] = {
+            "opening": float(b["opening"]), "today": float(b["today"]), "total": float(total),
+            "approved": float(b["approved"]), "closing": float(total - b["approved"]),
+        }
+    out["total"] = {k: round(out["cash"][k] + out["credit"][k], 2) for k in out["cash"]}
+    return out
+
+
+@router.post("/expenses/{expense_id}/approve", dependencies=[Depends(require_admin_user)])
+def approve_admin_expense(
+    expense_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    exp = db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == current_user.organization_id))
+    if not exp:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    if (exp.status or "").upper() != "APPROVED":
+        exp.status = "APPROVED"
+        db.add(ExpenseApproval(id=str(uuid.uuid4()), expense_id=exp.id, approver_id=current_user.user_id, action="APPROVED"))
+        db.commit()
+    by, at = _latest_expense_approvals(db, [exp.id]).get(exp.id, ("Auto-approved", exp.updated_at or exp.created_at))
+    return {"id": exp.id, "status": "APPROVED", "approved_by": by, "approved_at": at.isoformat() if at else None}
+
+
+def _next_expense_number(db: Session, org_id: str) -> str:
+    count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
+    exp_num = f"EXP-{count + 1:04d}"
+    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
+        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
+    return exp_num
+
+
+def _get_or_create_expense_category(db: Session, org_id: str, name: str) -> ExpenseCategory:
+    cat_name = (name or "Office Expenses").strip()[:100] or "Office Expenses"
+    exp_cat = db.scalar(
+        select(ExpenseCategory).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.name.ilike(cat_name))
+    )
+    if exp_cat:
+        return exp_cat
+    cat_code = re.sub(r"[^A-Z0-9]+", "_", cat_name.upper()).strip("_")[:40] or "EXP"
+    if db.scalar(select(ExpenseCategory.id).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.code == cat_code)):
+        cat_code = f"{cat_code[:35]}_{uuid.uuid4().hex[:4].upper()}"
+    exp_cat = ExpenseCategory(id=str(uuid.uuid4()), organization_id=org_id, name=cat_name, code=cat_code)
+    db.add(exp_cat)
+    db.flush()
+    return exp_cat
 
 
 @router.post("/expenses", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
@@ -4743,10 +5379,7 @@ def create_admin_expense(
                 detail=f"Duplicate Expense Warning: An expense of ₹{payload.amount:.2f} to '{paid_to_clean}' was already logged recently ({duplicate.expense_number}). If this is a separate expense, enable 'Allow Duplicate'.",
             )
 
-    count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == org_id)) or 0
-    exp_num = f"EXP-{count + 1:04d}"
-    if db.scalar(select(Expense.id).where(Expense.organization_id == org_id, Expense.expense_number == exp_num)):
-        exp_num = f"EXP-{count + 1:04d}-{uuid.uuid4().hex[:4].upper()}"
+    exp_num = _next_expense_number(db, org_id)
     eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, payload.branch_id, x_branch_id)
     target_branch = eff_branch_id or current_user.active_branch_id
     if not target_branch:
@@ -4761,25 +5394,7 @@ def create_admin_expense(
         except ValueError:
             pass
 
-    cat_name = (payload.category or "Office Expenses").strip()[:100] or "Office Expenses"
-    exp_cat = db.scalar(
-        select(ExpenseCategory).where(
-            ExpenseCategory.organization_id == org_id,
-            ExpenseCategory.name.ilike(cat_name),
-        )
-    )
-    if not exp_cat:
-        cat_code = re.sub(r"[^A-Z0-9]+", "_", cat_name.upper()).strip("_")[:40] or "EXP"
-        if db.scalar(select(ExpenseCategory.id).where(ExpenseCategory.organization_id == org_id, ExpenseCategory.code == cat_code)):
-            cat_code = f"{cat_code[:35]}_{uuid.uuid4().hex[:4].upper()}"
-        exp_cat = ExpenseCategory(
-            id=str(uuid.uuid4()),
-            organization_id=org_id,
-            name=cat_name,
-            code=cat_code,
-        )
-        db.add(exp_cat)
-        db.flush()
+    exp_cat = _get_or_create_expense_category(db, org_id, payload.category or "Office Expenses")
 
     tag_parts = [f"[MODE:{mode_clean}]"]
     if payload.category:
@@ -4949,6 +5564,67 @@ def list_admin_purchases(
         }
         for p in pos
     ]
+
+
+MAX_PURCHASE_ATTACHMENTS = 5
+
+
+class PurchaseAttachmentFile(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    data: str
+
+
+class PurchaseAttachmentsPayload(BaseModel):
+    files: list[PurchaseAttachmentFile] = Field(default_factory=list, max_length=MAX_PURCHASE_ATTACHMENTS)
+
+
+def _get_org_purchase(db: Session, org_id: str, purchase_id: str) -> PurchaseOrder:
+    """Find a purchase by id or invoice (po) number, newest first."""
+    po = db.scalar(
+        select(PurchaseOrder)
+        .where(
+            PurchaseOrder.organization_id == org_id,
+            PurchaseOrder.status != "DELETED",
+            or_(PurchaseOrder.id == purchase_id, func.lower(PurchaseOrder.po_number) == purchase_id.strip().lower()),
+        )
+        .order_by(PurchaseOrder.created_at.desc())
+        .limit(1)
+    )
+    if not po:
+        raise HTTPException(status_code=404, detail="Purchase invoice not found")
+    return po
+
+
+@router.get("/purchases/{purchase_id}/attachments", dependencies=[Depends(require_admin_user)])
+def get_purchase_attachments(
+    purchase_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    po = _get_org_purchase(db, current_user.organization_id, purchase_id)
+    stored = _load_json_setting(_org_setting_row(db, current_user.organization_id, f"purchase_attachments:{po.id}"))
+    return {"purchase_id": po.id, "files": stored.get("files", [])}
+
+
+@router.put("/purchases/{purchase_id}/attachments", dependencies=[Depends(require_admin_user)])
+def save_purchase_attachments(
+    purchase_id: str,
+    payload: PurchaseAttachmentsPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Replace the vendor invoice files (image / PDF) attached to a purchase."""
+    org_id = current_user.organization_id
+    po = _get_org_purchase(db, org_id, purchase_id)
+    files = []
+    for f in payload.files:
+        data = f.data.strip()
+        _validate_data_uri_file(f.name, data)
+        files.append({"name": f.name.strip(), "data": data})
+    key = f"purchase_attachments:{po.id}"
+    _upsert_org_setting(db, org_id, key, _org_setting_row(db, org_id, key), {"files": files})
+    db.commit()
+    return {"purchase_id": po.id, "count": len(files)}
 
 
 @router.get("/purchases/{purchase_id}/voucher", dependencies=[Depends(require_admin_user)])
@@ -6376,13 +7052,108 @@ class CreateTripPayload(BaseModel):
     stops: list[CreateTripStopPayload] = []
 
 
-class CompleteTripPayload(BaseModel):
-    fuel_expense: Decimal = Decimal("0.00")
-    toll_expense: Decimal = Decimal("0.00")
-    driver_allowance: Decimal = Decimal("0.00")
+class TripExpensesPayload(BaseModel):
+    fuel_expense: Decimal = Field(default=Decimal("0.00"), ge=0)
+    toll_expense: Decimal = Field(default=Decimal("0.00"), ge=0)
+    driver_allowance: Decimal = Field(default=Decimal("0.00"), ge=0)  # fixed vehicle rent for the trip
+    start_odometer: int | None = Field(default=None, ge=0)
+    end_odometer: int | None = Field(default=None, ge=0)
+
+
+class CompleteTripPayload(TripExpensesPayload):
     cod_collected: Decimal = Decimal("0.00")
-    end_odometer: int | None = None
     notes: str | None = None
+
+
+# (kind, amount attribute, expense category, sub category, paid_to); BILL tag = TRIP-<trip id>[-KIND]
+_TRIP_EXPENSE_KINDS = (
+    ("", "driver_allowance", "Vehicle Rent", "Trip Vehicle Rent", None),
+    ("-FUEL", "fuel_expense", "Vehicle Fuel & Diesel", "Trip Diesel Expense", "Petrol Pump / Fuel"),
+    ("-TOLL", "toll_expense", "Vehicle Toll & Other", "Trip Toll / Loading / Other", "Toll / Loading / Other"),
+)
+
+
+def _sync_trip_expenses(db: Session, trip: DeliveryTrip) -> None:
+    """Mirror a trip's rent / diesel / toll into Expenses exactly once per trip (update in place on re-save)."""
+    vehicle = db.get(Vehicle, trip.vehicle_id) if trip.vehicle_id else None
+    veh_no = vehicle.vehicle_number if vehicle else (trip.route_name or "")
+    for suffix, attr, cat_name, sub_name, paid_to in _TRIP_EXPENSE_KINDS:
+        amount = Decimal(str(getattr(trip, attr) or 0)).quantize(Decimal("0.01"))
+        bill = f"TRIP-{trip.id}{suffix}"
+        existing = db.scalars(
+            select(Expense).where(
+                Expense.organization_id == trip.organization_id,
+                Expense.description.like(f"%[BILL:{bill}]%"),
+            )
+        ).all()
+        if amount <= 0:
+            for e in existing:
+                db.delete(e)
+            continue
+        desc = (
+            f"[MODE:Cash] [CAT:{cat_name}] [SUB:{sub_name}] [VEH:{veh_no}] [BILL:{bill}] "
+            f"{sub_name} for {veh_no} on {trip.trip_date.isoformat()} ({trip.trip_number})"
+        )
+        if existing:
+            keep, *dupes = existing
+            for e in dupes:
+                db.delete(e)
+            keep.amount = keep.total_amount = amount
+            keep.expense_date = trip.trip_date
+            keep.description = desc
+            continue
+        db.add(
+            Expense(
+                id=str(uuid.uuid4()),
+                organization_id=trip.organization_id,
+                branch_id=trip.branch_id,
+                category_id=_get_or_create_expense_category(db, trip.organization_id, cat_name).id,
+                expense_number=_next_expense_number(db, trip.organization_id),
+                expense_date=trip.trip_date,
+                amount=amount,
+                tax_amount=Decimal("0.00"),
+                total_amount=amount,
+                paid_to=paid_to or f"Vehicle Owner ({veh_no})",
+                description=desc,
+                status="APPROVED",
+            )
+        )
+        db.flush()
+
+
+def _apply_trip_expenses(trip: DeliveryTrip, payload: TripExpensesPayload) -> None:
+    start = payload.start_odometer if payload.start_odometer is not None else trip.start_odometer
+    if payload.end_odometer is not None and start is not None and payload.end_odometer < start:
+        raise HTTPException(status_code=400, detail="End KM cannot be less than Start KM")
+    trip.fuel_expense = payload.fuel_expense
+    trip.toll_expense = payload.toll_expense
+    trip.driver_allowance = payload.driver_allowance
+    if payload.start_odometer is not None:
+        trip.start_odometer = payload.start_odometer
+    if payload.end_odometer is not None:
+        trip.end_odometer = payload.end_odometer
+
+
+def _get_org_trip(db: Session, trip_id: str, org_id: str) -> DeliveryTrip:
+    trip = db.scalar(select(DeliveryTrip).where(DeliveryTrip.id == trip_id, DeliveryTrip.organization_id == org_id))
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    return trip
+
+
+@router.put("/trips/{trip_id}/expenses", dependencies=[Depends(require_admin_user)])
+def save_admin_trip_expenses(
+    trip_id: str,
+    payload: TripExpensesPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Save KM / rent / diesel / toll on an open or closed trip and sync them to Expenses."""
+    trip = _get_org_trip(db, trip_id, current_user.organization_id)
+    _apply_trip_expenses(trip, payload)
+    _sync_trip_expenses(db, trip)
+    db.commit()
+    return {"message": f"Trip {trip.trip_number} expenses saved", "status": trip.status}
 
 
 @router.get("/trips", dependencies=[Depends(require_admin_user)])
@@ -6586,22 +7357,10 @@ def complete_admin_trip(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    trip = db.scalar(
-        select(DeliveryTrip).where(
-            DeliveryTrip.id == trip_id,
-            DeliveryTrip.organization_id == current_user.organization_id,
-        )
-    )
-    if not trip:
-        raise HTTPException(status_code=404, detail="Trip not found")
-
+    trip = _get_org_trip(db, trip_id, current_user.organization_id)
+    _apply_trip_expenses(trip, payload)
     trip.status = "COMPLETED"
-    trip.fuel_expense = payload.fuel_expense
-    trip.toll_expense = payload.toll_expense
-    trip.driver_allowance = payload.driver_allowance
     trip.cod_collected = payload.cod_collected
-    if payload.end_odometer is not None:
-        trip.end_odometer = payload.end_odometer
     if payload.notes:
         trip.notes = f"{trip.notes or ''} [Completion: {payload.notes}]".strip()
 
@@ -6611,23 +7370,7 @@ def complete_admin_trip(
             s.amount_collected = s.amount_to_collect
             s.delivered_at = datetime.now(UTC)
 
-    if payload.fuel_expense > Decimal("0.00"):
-        exp_count = db.scalar(select(func.count(Expense.id)).where(Expense.organization_id == trip.organization_id)) or 0
-        fuel_exp = Expense(
-            id=str(uuid.uuid4()),
-            organization_id=trip.organization_id,
-            branch_id=trip.branch_id,
-            expense_number=f"EXP-{exp_count + 1:04d}",
-            expense_date=trip.trip_date,
-            amount=payload.fuel_expense,
-            tax_amount=Decimal("0.00"),
-            total_amount=payload.fuel_expense,
-            paid_to="Fuel Station (Diesel)",
-            description=f"Trip {trip.trip_number} ({trip.route_name}) Diesel Expense",
-            status="APPROVED",
-        )
-        db.add(fuel_exp)
-
+    _sync_trip_expenses(db, trip)
     db.commit()
     return {"message": f"Trip {trip.trip_number} completed successfully", "status": "COMPLETED"}
 
@@ -8720,57 +9463,38 @@ def get_crm_orders_status(
         if is_pg
         else func.coalesce(Order.order_date, func.date(Order.created_at))
     )
-    filter_date_expr = order_date_expr
-    if stage_clean == "settled":
-        filter_date_expr = (
-            func.coalesce(
-                func.cast(func.timezone("Asia/Kolkata", Order.delivered_at), Date),
-                func.cast(func.timezone("Asia/Kolkata", Order.updated_at), Date),
-                Order.order_date,
-                func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
-            )
-            if is_pg
-            else func.coalesce(
-                func.date(Order.delivered_at),
-                func.date(Order.updated_at),
-                Order.order_date,
-                func.date(Order.created_at),
-            )
-        )
+    # Each order is dated by the stage it is CURRENTLY in (matches the frontend getStageEffectiveDate):
+    #   Packing -> order date | Invoice -> invoice date | Dispatch -> dispatched | Delivery -> out for
+    #   delivery | Completed/Return/Settled -> delivered | Cancelled -> cancelled.
+    # So an order placed yesterday and invoiced/dispatched/delivered today is listed under TODAY only.
+    def _ist_date(col: Any) -> Any:
+        return func.cast(func.timezone("Asia/Kolkata", col), Date) if is_pg else func.date(col)
+
+    inv_date_sq = (
+        select(func.max(Invoice.invoice_date)).where(Invoice.order_id == Order.id).correlate(Order).scalar_subquery()
+    )
+    inv_or_order = func.coalesce(inv_date_sq, order_date_expr)
+    dispatched_d = func.coalesce(_ist_date(Order.dispatched_at), inv_or_order)
+    out_for_delivery_d = func.coalesce(_ist_date(Order.delivery_started_at), dispatched_d)
+    # legacy delivered rows without delivered_at keep using updated_at (previous settlement behaviour)
+    delivered_d = func.coalesce(_ist_date(Order.delivered_at), _ist_date(Order.updated_at), out_for_delivery_d)
+    status_upper = func.upper(Order.status)
+    filter_date_expr = case(
+        (status_upper.in_(("DELIVERED", "COMPLETED", "RETURNED", "RETURN")), delivered_d),
+        (status_upper == "OUT_FOR_DELIVERY", out_for_delivery_d),
+        (status_upper == "DISPATCHED", dispatched_d),
+        (status_upper.in_(("INVOICED", "INVOICE", "PACKED")), inv_or_order),
+        (status_upper == "CANCELLED", func.coalesce(_ist_date(Order.cancelled_at), order_date_expr)),
+        else_=order_date_expr,
+    )
     if start_date:
         try:
-            s_d = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
-            if stage_clean == "settled":
-                conditions.append(filter_date_expr >= s_d)
-            else:
-                disp_date_expr = (
-                    func.cast(func.timezone("Asia/Kolkata", Order.dispatched_at), Date)
-                    if is_pg
-                    else func.date(Order.dispatched_at)
-                )
-                inv_start_exists = select(Invoice.id).where(
-                    Invoice.order_id == Order.id,
-                    Invoice.invoice_date >= s_d,
-                ).exists()
-                conditions.append(or_(filter_date_expr >= s_d, disp_date_expr >= s_d, inv_start_exists))
+            conditions.append(filter_date_expr >= datetime.strptime(start_date.strip(), "%Y-%m-%d").date())
         except ValueError:
             pass
     if end_date:
         try:
-            e_d = datetime.strptime(end_date.strip(), "%Y-%m-%d").date()
-            if stage_clean == "settled":
-                conditions.append(filter_date_expr <= e_d)
-            else:
-                disp_date_expr = (
-                    func.cast(func.timezone("Asia/Kolkata", Order.dispatched_at), Date)
-                    if is_pg
-                    else func.date(Order.dispatched_at)
-                )
-                inv_end_exists = select(Invoice.id).where(
-                    Invoice.order_id == Order.id,
-                    Invoice.invoice_date <= e_d,
-                ).exists()
-                conditions.append(or_(filter_date_expr <= e_d, disp_date_expr <= e_d, inv_end_exists))
+            conditions.append(filter_date_expr <= datetime.strptime(end_date.strip(), "%Y-%m-%d").date())
         except ValueError:
             pass
 
@@ -11529,7 +12253,7 @@ def get_admin_pnl_report(
             if p_f <= 0 and q_f > 0 and t_amt:
                 p_f = float(t_amt) / q_f
             c_f = float(vcost or 0)
-            g_f = float(tax_r or 0)
+            g_f = gst_percent(tax_r)
             items_by_order.setdefault(oid, []).append({
                 "s": vid or pname or "Item",
                 "name": pname or "Item",
@@ -12040,7 +12764,7 @@ def get_ca_gst_returns(
             p_f = float(uprice or 0)
             if p_f <= 0 and q_f > 0 and t_amt:
                 p_f = float(t_amt) / q_f
-            items_by_oid.setdefault(oid, []).append((q_f, p_f, float(tax_r or 0)))
+            items_by_oid.setdefault(oid, []).append((q_f, p_f, gst_percent(tax_r)))
 
         for oid, r_sum in db.execute(
             select(SalesReturn.order_id, func.coalesce(func.sum(SalesReturn.total_amount), 0))
@@ -12298,7 +13022,7 @@ def get_ca_register_rows(
                 qf, pf = float(q or 0), float(p or 0)
                 if pf <= 0 and qf > 0 and t:
                     pf = float(t) / qf
-                it_map.setdefault(oid, []).append((qf, pf, float(g or 0)))
+                it_map.setdefault(oid, []).append((qf, pf, gst_percent(g)))
         for oid, ono, dday, sname, dname, cname, gstin, state in o_meta:
             g_str = (gstin or "").strip()
             st_str = (state or "Karnataka").strip()
@@ -12439,7 +13163,7 @@ def get_ca_register_rows(
         )
         hsn_map: dict[tuple[str, float], dict[str, Any]] = {}
         for hsn, pname, uqc, rate, qty, up, ta, cgstin in db.execute(_apply_branch_filter(hsn_stmt, Order, eff_branch_id, allowed_branches)).all():
-            r_f = float(rate or 0)
+            r_f = gst_percent(rate)
             q_f = float(qty or 0)
             p_f = float(up or 0)
             if p_f <= 0 and q_f > 0 and ta:
@@ -12476,7 +13200,7 @@ def get_ca_register_rows(
         )
         for dday, q, p, t, g in db.execute(_apply_branch_filter(s_stmt, Order, eff_branch_id, allowed_branches)).all():
             mk = dday.strftime("%Y-%m") if dday else d_from.strftime("%Y-%m")
-            qf, pf, gf = float(q or 0), float(p or 0), float(g or 0)
+            qf, pf, gf = float(q or 0), float(p or 0), gst_percent(g)
             if pf <= 0 and qf > 0 and t:
                 pf = float(t) / qf
             gross = qf * pf
@@ -13002,9 +13726,18 @@ def _build_hsn_gst_order_report_rows(
 ) -> list[dict[str, Any]]:
     """Build 49-column GST & HSN line-item rows for invoiced/delivered orders in [d_from, d_to]."""
     ist = ZoneInfo("Asia/Kolkata")
+    # Effective date = first of delivered/dispatched/placed/created (IST). Bound it in SQL with a 1-day
+    # safety margin each side (exact IST check below) so only the range's orders are loaded.
+    eff_ts = func.coalesce(Order.delivered_at, Order.dispatched_at, Order.placed_at, Order.created_at)
+    lo_utc = datetime.combine(d_from - timedelta(days=1), datetime.min.time(), tzinfo=ist).astimezone(UTC)
+    hi_utc = datetime.combine(d_to + timedelta(days=2), datetime.min.time(), tzinfo=ist).astimezone(UTC)
     stmt = select(Order).where(
         Order.organization_id == org_id,
         Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed"]),
+        or_(
+            and_(eff_ts >= lo_utc, eff_ts < hi_utc),
+            and_(eff_ts.is_(None), Order.order_date.between(d_from, d_to)),
+        ),
     )
     if branch_id:
         stmt = stmt.where(Order.branch_id == branch_id)
@@ -13204,8 +13937,7 @@ def _build_hsn_gst_order_report_rows(
             qty = float(oi.quantity or 0)
             net_amt = round(float(oi.total_amount or (qty * float(oi.unit_price or 0))), 2)
 
-            raw_gst = float(tc.tax_rate) if (tc and tc.tax_rate is not None) else float(oi.tax_rate or 0)
-            gst_rate = raw_gst / 100.0 if raw_gst > 100 else raw_gst
+            gst_rate = gst_percent(tc.tax_rate if (tc and tc.tax_rate is not None) else oi.tax_rate)
             cess_rate = float(tc.cess_rate or 0) if tc else 0.0
             taxable_val = round(net_amt / (1.0 + gst_rate / 100.0), 2) if gst_rate > 0 else net_amt
             tax_amt = round(net_amt - taxable_val, 2)
@@ -13338,8 +14070,7 @@ def export_hsn_gst_workbook(
     def _norm_gst(raw_val: Any) -> float | None:
         if raw_val is None:
             return None
-        val = float(raw_val)
-        return round(val / 100.0 if val > 100 else val, 2)
+        return round(gst_percent(raw_val), 2)
 
     # 1. Fetch all authorized tax configurations (org-scoped + shared defaults if any)
     tax_configs = db.scalars(

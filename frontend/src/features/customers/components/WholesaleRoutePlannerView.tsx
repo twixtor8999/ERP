@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Plus, UserPlus, Eye, Check } from "lucide-react";
+import { ArrowLeft, Plus, UserPlus, Eye, Check, Pencil } from "lucide-react";
+import { apiClient } from "@/lib/api/client";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
@@ -198,20 +199,51 @@ export function WholesaleRoutePlannerView() {
     toast.success(`Beat day updated for route ${routeName}`);
   };
 
-  // Update village key
-  const handleVillageKeyChange = (routeName: string, villageName: string, newKey: string) => {
-    const updated = routes.map((r) => {
-      if (r.name === routeName) {
-        return {
-          ...r,
-          villages: r.villages.map((v) => (v.name === villageName ? { ...v, key: newKey } : v)),
-        };
-      }
-      return r;
-    });
+  const reloadRoutesFromServer = async () => {
+    const liveCust = await loadCustomersFromApi();
+    setCustomers(liveCust);
+    saveStoredCustomers(liveCust);
+    const next = buildRoutesFromCustomers(liveCust, []);
+    setRoutes(next);
+    saveStoredRoutes(next);
+    return next;
+  };
+
+  // Update village key: saved on the server; keys are V1..VN (N = villages on the route) and unique per route
+  const handleVillageKeyChange = async (routeName: string, villageName: string, newKey: string) => {
+    const route = routes.find((r) => r.name === routeName);
+    if (!route) return;
+    const clash = newKey && route.villages.find((v) => v.name !== villageName && v.key === newKey);
+    if (clash) {
+      toast.error(`${newKey} is already given to ${clash.name} on this route`);
+      return;
+    }
+    const villages = route.villages.map((v) => (v.name === villageName ? { ...v, key: newKey || "Nil" } : v));
+    const keys = Object.fromEntries(villages.filter((v) => v.key && v.key !== "Nil").map((v) => [v.name, v.key]));
+    try {
+      await apiClient.put("/api/v1/admin/customers/routes/village-keys", { route: routeName, keys });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Could not save the village key");
+      return;
+    }
+    const updated = routes.map((r) => (r.name === routeName ? { ...r, villages } : r));
     setRoutes(updated);
     saveStoredRoutes(updated);
     toast.success(`Key updated for village ${villageName} → ${newKey || "Nil"}`);
+  };
+
+  // Correct a wrong route name on all existing customers of that route
+  const handleRenameRoute = async (oldName: string) => {
+    const newName = window.prompt(`Rename route "${oldName}" to:`, oldName)?.trim();
+    if (!newName || newName === oldName) return;
+    try {
+      const res = await apiClient.post("/api/v1/admin/customers/routes/rename", { old_name: oldName, new_name: newName });
+      await reloadRoutesFromServer();
+      setSelectedRouteForVk((cur) => (cur === oldName ? newName : cur));
+      toast.success(`Route renamed to ${newName} (${res.data?.customers_updated ?? 0} customers updated)`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Could not rename the route");
+    }
   };
 
   // Create new route
@@ -664,7 +696,17 @@ export function WholesaleRoutePlannerView() {
                           rowSpan={rowSpan}
                           className="py-2.5 px-4 border-r border-slate-200 bg-slate-50/40 align-middle"
                         >
-                          <div className="font-bold text-slate-900 text-sm">{r.name}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-slate-900 text-sm">{r.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRenameRoute(r.name)}
+                              title="Rename route on all its customers"
+                              className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          </div>
                           <div className="text-[11px] text-slate-500 font-normal">
                             {r.totalCustomers} customer(s)
                             {r.crmName && (
@@ -682,16 +724,19 @@ export function WholesaleRoutePlannerView() {
                       {/* Village Key Dropdown */}
                       <td className="py-2 px-3 border-r border-slate-100">
                         <select
-                          value={v.key}
-                          onChange={(e) => handleVillageKeyChange(r.name, v.name, e.target.value)}
+                          value={v.key && v.key !== "Nil" ? v.key : ""}
+                          onChange={(e) => void handleVillageKeyChange(r.name, v.name, e.target.value)}
                           className="w-full text-xs font-semibold bg-white text-blue-700 rounded px-2 py-1 border border-slate-200 focus:ring-1 focus:ring-blue-500"
                         >
                           <option value="">Nil</option>
-                          {Array.from({ length: 8 }, (_, i) => `V${i + 1}`).map((k) => (
-                            <option key={k} value={k}>
-                              {k}
-                            </option>
-                          ))}
+                          {Array.from({ length: r.villages.length }, (_, i) => `V${i + 1}`).map((k) => {
+                            const takenBy = r.villages.find((o) => o.name !== v.name && o.key === k);
+                            return (
+                              <option key={k} value={k} disabled={Boolean(takenBy)}>
+                                {takenBy ? `${k} (${takenBy.name})` : k}
+                              </option>
+                            );
+                          })}
                         </select>
                       </td>
 
@@ -756,8 +801,9 @@ export function WholesaleRoutePlannerView() {
           </div>
 
           <p className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-200">
-            Give a key only to the villages you want (V1 = first village to visit). A village without a key shows{" "}
-            <b>Nil</b> in Callings and Place Order.
+            Give a key only to the villages you want (V1 = first village to visit). A route with N villages uses keys V1
+            to VN, and each key can be given to only one village of the route. Set keys in the Route tab. A village
+            without a key shows <b>Nil</b> in Callings and Place Order.
           </p>
 
           <div className="border border-slate-200 rounded-lg overflow-hidden max-h-[380px] overflow-y-auto">

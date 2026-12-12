@@ -1,3 +1,4 @@
+import { apiClient } from "@/lib/api/client";
 export interface ExpenseRecord {
   id: number;
   date: string;
@@ -1109,7 +1110,7 @@ export async function loadExpensesFromApi(dateFrom?: string, dateTo?: string): P
     cat: e.category,
     sub: e.sub_category,
     amt: e.amount,
-    paymentType: (e.payment_type as "Cash" | "Credit" | "Bank") || "Cash",
+    paymentType: String(e.payment_type || "Cash").toLowerCase() === "cash" ? "Cash" : "Credit",
     paidTo: e.paid_to,
     veh: e.vehicle_no,
     billNo: e.bill_no,
@@ -1145,4 +1146,25 @@ export async function addExpenseToApi(
 
 export async function approveExpenseInApi(id: number | string) {
   return _approveExpense(String(id));
+}
+
+export interface ExpenseBalanceRow {
+  opening: number;
+  today: number;
+  total: number;
+  approved: number;
+  closing: number;
+}
+export interface ExpenseSummary {
+  cash: ExpenseBalanceRow;
+  credit: ExpenseBalanceRow;
+  total: ExpenseBalanceRow;
+}
+
+/** Server-computed Cash / Credit balances: Closing = Opening + range expenses − approved. */
+export async function fetchExpenseSummary(dateFrom: string, dateTo: string): Promise<ExpenseSummary> {
+  const res = await apiClient.get<ExpenseSummary>("/api/v1/admin/expenses/summary", {
+    params: { date_from: dateFrom, date_to: dateTo },
+  });
+  return res.data;
 }

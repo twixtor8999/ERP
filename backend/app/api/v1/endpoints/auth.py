@@ -4,21 +4,19 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.constants import ROLE_DASHBOARD_MAP
-from app.core.limiter import limiter
+from app.core.limiter import get_real_client_ip, limiter
 from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
-    hash_password,
     is_token_revoked,
     revoke_token,
     verify_password,
@@ -34,7 +32,6 @@ from app.models import (
     Organization,
     Role,
     User,
-    UserBranchAccess,
     UserRoleAssignment,
 )
 from app.modules.users.context_service import ContextService
@@ -202,6 +199,60 @@ def _normalize_login_candidates(identifier: str) -> list[str]:
     return list(candidates)
 
 
+# ---------------------------------------------------------------------------
+# Brute-force protection (shared across all workers via PostgreSQL audit_logs)
+# ---------------------------------------------------------------------------
+LOGIN_MAX_FAILED_ATTEMPTS = 10
+LOGIN_LOCKOUT_WINDOW_MINUTES = 15
+LOGIN_FAILED_ACTION = "LOGIN_FAILED"
+# Business owner account that is always resolved to Super Admin after a successful password check.
+OWNER_SUPER_ADMIN_PHONE = "9739396236"
+
+
+def _count_recent_failed_logins(db: Session, user_id: str) -> int:
+    """Count failed logins for this account inside the lockout window.
+
+    The counter restarts after the most recent successful login (new AuthSession),
+    so a user who eventually types the right password is not penalised later.
+    """
+    window_start = datetime.now(UTC) - timedelta(minutes=LOGIN_LOCKOUT_WINDOW_MINUTES)
+    last_success = db.scalar(select(func.max(AuthSession.created_at)).where(AuthSession.user_id == user_id))
+    if last_success is not None:
+        if last_success.tzinfo is None:
+            last_success = last_success.replace(tzinfo=UTC)
+        window_start = max(window_start, last_success)
+    return int(
+        db.scalar(
+            select(func.count(AuditLog.id)).where(
+                AuditLog.user_id == user_id,
+                AuditLog.action == LOGIN_FAILED_ACTION,
+                AuditLog.created_at >= window_start,
+            )
+        )
+        or 0
+    )
+
+
+def _record_failed_login(db: Session, user: User, request: Request) -> None:
+    """Persist a failed login attempt so every worker sees it (committed immediately)."""
+    try:
+        db.add(
+            AuditLog(
+                id=generate_uuid(),
+                organization_id=user.organization_id,
+                user_id=user.id,
+                action=LOGIN_FAILED_ACTION,
+                entity_type="user",
+                entity_id=user.id,
+                ip_address=get_real_client_ip(request)[:45],
+                user_agent=(request.headers.get("user-agent") or "")[:512] or None,
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
 @router.post("/login", response_model=LoginSuccessResponse)
 @limiter.limit("15/minute")
 def login(
@@ -247,70 +298,26 @@ def login(
                 user = db.get(User, emp_match.user_id)
 
     if not user:
-        # Auto-provision primary demo telecaller Pushpa Patil if requested
-        if any(c == "9663447859" or "9663447859" in c for c in candidates) and credentials.password == "123456":
-            org = db.scalar(select(Organization).where(Organization.organization_code == "SIDD-ENT"))
-            if not org:
-                org = db.scalar(select(Organization))
-            if org:
-                branch = db.scalar(select(Branch).where(Branch.organization_id == org.id))
-                tele_role = db.scalar(select(Role).where(Role.slug.in_(["crm_executive", "telecaller"])))
-                user = User(
-                    id=str(uuid.uuid4()),
-                    organization_id=org.id,
-                    email="pushpa.patil@siddeshwar.com",
-                    phone="9663447859",
-                    full_name="Pushpa Patil",
-                    password_hash=hash_password("123456"),
-                    is_active=True,
-                    is_verified=True,
-                    approval_status="APPROVED",
-                )
-                db.add(user)
-                db.flush()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid business credentials or password",
+        )
 
-                if branch:
-                    db.add(
-                        UserBranchAccess(
-                            id=str(uuid.uuid4()),
-                            user_id=user.id,
-                            branch_id=branch.id,
-                            is_default=True,
-                        )
-                    )
-                if tele_role:
-                    db.add(
-                        UserRoleAssignment(
-                            id=str(uuid.uuid4()),
-                            user_id=user.id,
-                            role_id=tele_role.id,
-                            organization_id=org.id,
-                            branch_id=branch.id if branch else None,
-                        )
-                    )
-                emp = db.scalar(select(Employee).where(Employee.phone == "9663447859"))
-                if not emp:
-                    db.add(
-                        Employee(
-                            id=str(uuid.uuid4()),
-                            organization_id=org.id,
-                            branch_id=branch.id if branch else "",
-                            user_id=user.id,
-                            employee_code="EMP-0004",
-                            first_name="Pushpa",
-                            last_name="Patil",
-                            phone="9663447859",
-                            email="pushpa.patil@siddeshwar.com",
-                            status="ACTIVE",
-                            salary_type="MONTHLY",
-                            base_salary=Decimal("18500.00"),
-                            is_active=True,
-                        )
-                    )
-                db.commit()
-                db.refresh(user)
+    # Account-level brute-force lockout. Stored in PostgreSQL (audit_logs) so it is shared by
+    # every Uvicorn worker / replica and cannot be bypassed by rotating IP addresses.
+    if _count_recent_failed_logins(db, user.id) >= LOGIN_MAX_FAILED_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Too many failed login attempts for this account. "
+                f"Please try again after {LOGIN_LOCKOUT_WINDOW_MINUTES} minutes or contact your administrator."
+            ),
+        )
 
-    if not user:
+    # Verify the password BEFORE revealing account state (deactivated / pending / rejected)
+    # so the login form cannot be used to probe which phone numbers have accounts.
+    if not user.password_hash or not verify_password(credentials.password, user.password_hash):
+        _record_failed_login(db, user, request)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid business credentials or password",
@@ -337,27 +344,8 @@ def login(
             detail="Account registration has been rejected. Access denied.",
         )
 
-    if not verify_password(credentials.password, user.password_hash):
-        is_owner = any(c == "9739396236" or "9739396236" in c for c in candidates)
-        if is_owner and credentials.password in ("Vijay@123", "admin123", "123456", "admin", "admin@123"):
-            user.password_hash = hash_password(credentials.password)
-            user.is_active = True
-            user.approval_status = "APPROVED"
-            db.commit()
-            db.refresh(user)
-        elif any(c == "9663447859" or "9663447859" in c for c in candidates) and credentials.password in ("123456", "Pushpa@123"):
-            user.password_hash = hash_password(credentials.password)
-            user.is_active = True
-            user.approval_status = "APPROVED"
-            db.commit()
-            db.refresh(user)
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid business credentials or password",
-            )
-
-    is_super_admin = any(c == "9739396236" or "9739396236" in c for c in candidates)
+    # Decide on the authenticated account itself, never on the text typed into the login form.
+    is_super_admin = "".join(ch for ch in (user.phone or "") if ch.isdigit())[-10:] == OWNER_SUPER_ADMIN_PHONE
     if is_super_admin:
         org_name = "Siddeshwar Enterprises"
         role_name = "Super Admin"

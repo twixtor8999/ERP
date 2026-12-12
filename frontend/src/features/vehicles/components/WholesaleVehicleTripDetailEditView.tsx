@@ -5,7 +5,7 @@ import {
   getStoredVehicles,
   type VehicleTripRecord,
 } from "../data/mockVehicles";
-import { completeTrip, createExpense, fetchExpenses } from "@/lib/api/apiService";
+import { completeTrip, saveTripExpenses } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
@@ -45,7 +45,7 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
   const [startKm, setStartKm] = useState<number | string>(trip.startKm || 0);
   const [endKm, setEndKm] = useState<number | string>(trip.endKm || trip.startKm);
   const [fixedRent, setFixedRent] = useState<number | string>(trip.fixedRent || 0);
-  const [toll, setToll] = useState<number | string>(trip.otherCost || 0);
+  const [toll, setToll] = useState<number | string>((trip.tollCost || 0) + (trip.otherCost || 0));
   const [status, setStatus] = useState<"in_progress" | "closed">(trip.status);
   const [startKmPhoto, setStartKmPhoto] = useState<string>(
     (trip as any).startKmPhoto || trip.kmPhotos?.[0] || ""
@@ -84,8 +84,11 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
       : Math.round(totalKmCalc * perKmRate);
   const totalRentCalc = fixedRentNum + tollNum + mileageCost;
 
-  const handleSave = (e: React.FormEvent) => {
+  const [isSaving, setIsSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     if (endKmNum < startKmNum) {
       toast.error("End KM cannot be less than Start KM");
       return;
@@ -98,7 +101,8 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
       totalKm: totalKmCalc,
       fixedRent: fixedRentNum,
       dieselCost: mileageCost,
-      otherCost: tollNum,
+      tollCost: tollNum,
+      otherCost: 0,
       totalRent: totalRentCalc,
       status,
       kmPhotos,
@@ -106,81 +110,44 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
       ...(endKmPhoto ? { endKmPhoto } : { endKmPhoto: undefined }),
     } as VehicleTripRecord;
 
+    // Server trips have UUID ids; the backend saves KM + rent/diesel/toll and mirrors them into
+    // Expenses exactly once per trip (re-saving updates the same expense rows).
+    const isServerTrip = typeof trip.id === "string" && String(trip.id).length > 20;
+    if (isServerTrip) {
+      const expenses = {
+        fuel_expense: mileageCost,
+        toll_expense: tollNum,
+        driver_allowance: fixedRentNum,
+        start_odometer: startKmNum,
+        end_odometer: endKmNum,
+      };
+      setIsSaving(true);
+      try {
+        if (status === "closed") {
+          await completeTrip(trip.id, {
+            ...expenses,
+            cod_collected: Math.max(0, trip.invoiceAmt - trip.returns),
+            notes: `Trip closed (${startKmNum} to ${endKmNum} km)`,
+          });
+        } else {
+          await saveTripExpenses(trip.id, expenses);
+        }
+        const synced = fixedRentNum + mileageCost + tollNum;
+        toast.success(
+          synced > 0
+            ? `Trip saved · ₹${synced.toLocaleString("en-IN")} rent/diesel/toll synced to Expenses`
+            : "Trip saved"
+        );
+      } catch (err: any) {
+        toast.error(err?.response?.data?.detail || "Could not save trip on server. Please try again.");
+        return;
+      } finally {
+        setIsSaving(false);
+      }
+    }
     if (status === "closed") {
       window.dispatchEvent(new Event("settlements_updated"));
     }
-
-    // Sync Vehicle Rent to Railway Expenses (createExpense) if not already recorded for this trip/date
-    if (fixedRentNum > 0) {
-      void fetchExpenses(trip.date, trip.date)
-        .then((existing) => {
-          const alreadyExists = existing.some(
-            (ex) =>
-              (ex.category || "").toLowerCase() === "vehicle rent" &&
-              ((ex as any).vehicle_no === trip.vehNo ||
-                ((ex as any).remarks || (ex as any).description || "").includes(trip.vehNo) ||
-                ((ex as any).remarks || (ex as any).description || "").includes(`TRIP-${trip.id}`))
-          );
-          if (!alreadyExists) {
-            return createExpense({
-              date: trip.date,
-              category: "Vehicle Rent",
-              sub_category: "Trip Vehicle Rent",
-              amount: fixedRentNum,
-              payment_type: "Cash",
-              paid_to: matchedVehicle?.own || "Vehicle Owner",
-              vehicle_no: trip.vehNo,
-              bill_no: `TRIP-${trip.id}`,
-              remarks: `Vehicle rent for ${trip.vehNo} on ${trip.date} (${startKmNum}-${endKmNum} km)`,
-            }).then(() => {
-              toast.success(`Vehicle Rent ₹${fixedRentNum.toLocaleString("en-IN")} synced to Expenses`);
-            });
-          }
-        })
-        .catch(() => {});
-    }
-
-    // Sync Diesel / Fuel Expense to Expenses if mileage cost > 0
-    if (mileageCost > 0) {
-      void fetchExpenses(trip.date, trip.date)
-        .then((existing) => {
-          const fuelExists = existing.some(
-            (ex) =>
-              (ex.category || "").toLowerCase().includes("fuel") &&
-              ((ex as any).vehicle_no === trip.vehNo ||
-                ((ex as any).bill_no || "").includes(`TRIP-${trip.id}-FUEL`))
-          );
-          if (!fuelExists) {
-            return createExpense({
-              date: trip.date,
-              category: "Vehicle Fuel & Diesel",
-              sub_category: "Trip Diesel Expense",
-              amount: mileageCost,
-              payment_type: "Cash",
-              paid_to: "Petrol Pump / Fuel",
-              vehicle_no: trip.vehNo,
-              bill_no: `TRIP-${trip.id}-FUEL`,
-              remarks: `Diesel for ${trip.vehNo} · ${totalKmCalc} km @ ₹${perKmRate}/km · ${trip.date}`,
-            }).then(() => {
-              toast.success(`Trip Diesel ₹${mileageCost.toLocaleString("en-IN")} synced to Expenses`);
-            });
-          }
-        })
-        .catch(() => {});
-    }
-
-    // Persist trip completion to Railway backend when closed
-    if (status === "closed" && trip.id) {
-      void completeTrip(trip.id, {
-        fuel_expense: mileageCost,
-        toll_expense: tollNum,
-        driver_allowance: 0,
-        cod_collected: Math.max(0, trip.invoiceAmt - trip.returns),
-        end_odometer: endKmNum,
-        notes: `Trip closed (${startKmNum} to ${endKmNum} km)`,
-      }).catch(() => {});
-    }
-
     onSave(updated);
   };
 
@@ -370,6 +337,23 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
             </div>
           </div>
 
+          {matchedVehicle && (matchedVehicle.accNo || matchedVehicle.upi) && (
+            <div className="text-xs rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-0.5">
+              <div className="font-bold text-amber-900">
+                Pay vehicle rent on credit to{matchedVehicle.ownership ? ` (${matchedVehicle.ownership.toLowerCase()} vehicle)` : ""}:
+              </div>
+              <div className="text-slate-800">{matchedVehicle.accHolder || matchedVehicle.own}</div>
+              {matchedVehicle.accNo && (
+                <div className="font-mono text-slate-800">
+                  A/C {matchedVehicle.accNo}
+                  {matchedVehicle.ifsc ? ` · IFSC ${matchedVehicle.ifsc}` : ""}
+                  {matchedVehicle.bankName ? ` · ${matchedVehicle.bankName}` : ""}
+                </div>
+              )}
+              {matchedVehicle.upi && <div className="font-mono text-slate-800">UPI {matchedVehicle.upi}</div>}
+            </div>
+          )}
+
           <div className="text-xs">
             <label className="block text-slate-700 font-semibold mb-1">Trip Status</label>
             <select
@@ -456,10 +440,11 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
           {canTripsEdit && (
             <button
               type="submit"
-              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+              disabled={isSaving}
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              Save Trip Reconciliation
+              {isSaving ? "Saving..." : "Save Trip Reconciliation"}
             </button>
           )}
         </div>

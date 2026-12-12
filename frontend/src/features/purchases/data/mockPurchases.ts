@@ -1,3 +1,4 @@
+import { apiClient } from "@/lib/api/client";
 export interface VendorRecord {
   id: number;
   name: string;
@@ -256,4 +257,26 @@ export async function loadVendorsFromApi(): Promise<VendorRecord[]> {
     addr: "",
     createdAt: new Date().toISOString().slice(0, 10),
   }));
+}
+
+export interface PurchaseAttachment {
+  name: string;
+  data: string; // data URI (image or PDF)
+}
+
+/** Vendor invoice files attached to a purchase (looked up by backend id or invoice number). */
+export async function fetchPurchaseAttachments(purchaseKey: string | number): Promise<PurchaseAttachment[]> {
+  const res = await apiClient.get<{ files: PurchaseAttachment[] }>(
+    `/api/v1/admin/purchases/${encodeURIComponent(String(purchaseKey))}/attachments`
+  );
+  return Array.isArray(res.data?.files) ? res.data.files : [];
+}
+
+export async function savePurchaseAttachments(purchaseKey: string | number, files: PurchaseAttachment[]): Promise<void> {
+  await apiClient.put(`/api/v1/admin/purchases/${encodeURIComponent(String(purchaseKey))}/attachments`, { files });
+}
+
+/** Backend id when the record came from the server, otherwise its invoice number. */
+export function purchaseServerKey(p: Pick<PurchaseRecord, "id" | "invoiceNo">): string {
+  return typeof p.id === "string" ? p.id : p.invoiceNo;
 }

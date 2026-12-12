@@ -1,3 +1,4 @@
+import { rollPaperFitScript } from "@/lib/utilities/rollPaperPrint";
 /**
  * taxInvoicePrinter.ts
  * Generates and prints the exact Tax Invoice (Duplicate Copy / Original Copy)
@@ -457,6 +458,10 @@ export function generateTaxInvoiceDocument(
     .inv .wm img { max-height: 80%; object-fit: contain; }
 
     @page { size: 80mm auto; margin: 2mm; }
+    /* print-layout clone used only while measuring the receipt height (rollPaperFitScript) */
+    html.nx-measure .nxtb461 { display: none !important; }
+    html.nx-measure #pr { margin: 0 !important; box-shadow: none !important; padding: 0 !important; width: 76mm; }
+    html.nx-measure .inv { width: auto; max-width: 76mm; padding: 0; }
     @media print {
       .nxtb461 { display: none !important; }
       html, body { background: #ffffff !important; height: auto !important; min-height: 0 !important; }
@@ -477,6 +482,7 @@ export function generateTaxInvoiceDocument(
   </div>
 
   <script>
+${rollPaperFitScript({ widthMm: 80, marginMm: 2, contentSelector: "#pr" })}
     async function nxL(u) {
       return new Promise(function(resolve, reject) {
         var s = document.createElement('script');
@@ -515,7 +521,7 @@ ${autoPrint ? `    var printed = false;
       try { window.focus(); } catch(e) {}
       try { window.print(); } catch(e) {}
     }
-    setTimeout(triggerAutoPrint, 60);` : `    setTimeout(function() {
+    window.nxFontsReady().then(function () { setTimeout(triggerAutoPrint, 30); });` : `    setTimeout(function() {
       try { window.focus(); } catch(e) {}
     }, 50);`}
   </script>
