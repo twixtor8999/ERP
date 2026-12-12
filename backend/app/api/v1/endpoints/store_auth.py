@@ -1,15 +1,22 @@
 """Customer storefront authentication endpoints."""
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.api.v1.endpoints.auth import (
+    LOGIN_LOCKOUT_WINDOW_MINUTES,
+    LOGIN_MAX_FAILED_ATTEMPTS,
+    _count_recent_failed_logins,
+    _record_failed_login,
+)
 from app.core.config import settings
 from app.core.constants import Environment
+from app.core.limiter import limiter
 from app.core.security import decode_token, revoke_token
 from app.database.session import get_db
-from app.models import AuthSession
+from app.models import AuthSession, User
 from app.modules.customers.dependencies import CustomerAuthContext, get_current_customer
 from app.modules.customers.schemas import (
     CustomerAuthResponse,
@@ -17,7 +24,7 @@ from app.modules.customers.schemas import (
     CustomerProfileResponse,
     CustomerRegisterRequest,
 )
-from app.modules.customers.service import CustomerService
+from app.modules.customers.service import CustomerService, get_default_organization_id
 
 router = APIRouter(prefix="/store/auth", tags=["Storefront Customer Authentication"])
 
@@ -40,6 +47,7 @@ def _is_secure_cookie(request: Request) -> bool:
     status_code=status.HTTP_201_CREATED,
     summary="Register new customer",
 )
+@limiter.limit("15/minute")
 def register_customer(
     req: CustomerRegisterRequest,
     request: Request,
@@ -64,14 +72,32 @@ def register_customer(
     response_model=CustomerAuthResponse,
     summary="Customer mobile login",
 )
+@limiter.limit("15/minute")
 def login_customer(
     req: CustomerLoginRequest,
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ) -> CustomerAuthResponse:
-    """Log in customer with registered mobile number and password, setting persistent session."""
-    res = CustomerService.login(db, req)
+    """Log in customer with registered mobile number and password, setting persistent session.
+
+    Same brute-force protection as staff login: per-IP rate limit plus an account lockout after
+    LOGIN_MAX_FAILED_ATTEMPTS wrong passwords, stored in the database so every worker sees it.
+    """
+    account = db.scalar(
+        select(User).where(User.organization_id == get_default_organization_id(db), User.phone == req.phone)
+    )
+    if account is not None and _count_recent_failed_logins(db, account.id) >= LOGIN_MAX_FAILED_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed login attempts. Please try again after {LOGIN_LOCKOUT_WINDOW_MINUTES} minutes.",
+        )
+    try:
+        res = CustomerService.login(db, req)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED and account is not None:
+            _record_failed_login(db, account, request)
+        raise
     response.set_cookie(
         key=COOKIE_NAME,
         value=res.access_token,
@@ -100,6 +126,7 @@ def get_current_customer_profile(
     "/change-password",
     summary="Change customer password",
 )
+@limiter.limit("15/minute")
 def change_customer_password(
     req: CustomerChangePasswordRequest,
     request: Request,

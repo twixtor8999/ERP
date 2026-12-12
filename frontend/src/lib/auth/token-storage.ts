@@ -12,7 +12,10 @@ export const tokenStorage = {
   getAccessToken(): string | null {
     if (!inMemoryAccessToken && typeof window !== "undefined") {
       try {
-        inMemoryAccessToken = sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY);
+        // Tab-scoped only. A token left in localStorage by old builds is never read (it would be
+        // shared by every tab and survive browser restarts) and is deleted.
+        inMemoryAccessToken = sessionStorage.getItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_KEY);
       } catch {
         inMemoryAccessToken = null;
       }
