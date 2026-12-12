@@ -4596,13 +4596,7 @@ def list_admin_vehicles(
             "status": v.status or "AVAILABLE",
             "branch_name": branches.get(v.branch_id, "Central HQ"),
             "is_active": v.is_active,
-            "owner_name": (meta_map.get(v.id) or {}).get("owner_name", ""),
-            "owner_address": (meta_map.get(v.id) or {}).get("owner_address", ""),
-            "owner_phone": (meta_map.get(v.id) or {}).get("owner_phone", ""),
-            "policy_number": (meta_map.get(v.id) or {}).get("policy_number", ""),
-            "insurance_expiry": (meta_map.get(v.id) or {}).get("insurance_expiry", ""),
-            "driver_name": (meta_map.get(v.id) or {}).get("driver_name", ""),
-            "driver_phone": (meta_map.get(v.id) or {}).get("driver_phone", ""),
+            **{k: (meta_map.get(v.id) or {}).get(k, "") for k in VEHICLE_META_KEYS},
         }
         for v in vehicles
     ]
@@ -4623,18 +4617,38 @@ class UpsertVehiclePayload(BaseModel):
     insurance_expiry: str | None = None
     driver_name: str | None = None
     driver_phone: str | None = None
+    ownership_type: str | None = None  # OWN / RENT / LEASE
+    account_holder: str | None = None
+    bank_name: str | None = None
+    account_number: str | None = None
+    ifsc_code: str | None = None
+    upi_id: str | None = None
+
+
+VEHICLE_META_KEYS = (
+    "owner_name", "owner_address", "owner_phone", "policy_number", "insurance_expiry", "driver_name", "driver_phone",
+    "ownership_type", "account_holder", "bank_name", "account_number", "ifsc_code", "upi_id",
+)
+VEHICLE_OWNERSHIP_TYPES = ("OWN", "RENT", "LEASE")
+_IFSC_RE = re.compile(r"^[A-Z]{4}0[A-Z0-9]{6}$")
+
+
+def _normalise_vehicle_meta(payload: UpsertVehiclePayload) -> dict[str, str]:
+    meta = {k: (getattr(payload, k) or "").strip() for k in VEHICLE_META_KEYS}
+    meta["ownership_type"] = meta["ownership_type"].upper()
+    if meta["ownership_type"] and meta["ownership_type"] not in VEHICLE_OWNERSHIP_TYPES:
+        raise HTTPException(status_code=400, detail="Ownership type must be Own, Rent or Lease")
+    meta["ifsc_code"] = meta["ifsc_code"].upper().replace(" ", "")
+    if meta["ifsc_code"] and not _IFSC_RE.match(meta["ifsc_code"]):
+        raise HTTPException(status_code=400, detail="Invalid IFSC code (e.g. SBIN0001234)")
+    meta["account_number"] = re.sub(r"\s+", "", meta["account_number"])
+    if meta["account_number"] and not re.fullmatch(r"\d{6,20}", meta["account_number"]):
+        raise HTTPException(status_code=400, detail="Bank account number must be 6-20 digits")
+    return meta
 
 
 def _save_vehicle_metadata(db: Session, org_id: str, vehicle_id: str, payload: UpsertVehiclePayload) -> None:
-    meta_fields = {
-        "owner_name": (payload.owner_name or "").strip(),
-        "owner_address": (payload.owner_address or "").strip(),
-        "owner_phone": (payload.owner_phone or "").strip(),
-        "policy_number": (payload.policy_number or "").strip(),
-        "insurance_expiry": (payload.insurance_expiry or "").strip(),
-        "driver_name": (payload.driver_name or "").strip(),
-        "driver_phone": (payload.driver_phone or "").strip(),
-    }
+    meta_fields = _normalise_vehicle_meta(payload)
     if not any(meta_fields.values()):
         return
     row = db.scalar(
@@ -4666,6 +4680,92 @@ def _save_vehicle_metadata(db: Session, org_id: str, vehicle_id: str, payload: U
                 setting_value=serialized,
             )
         )
+
+
+VEHICLE_DOCUMENT_KEYS = ("vehicle_photo", "rc_document", "driving_licence", "id_proof")
+_VEHICLE_DOC_MIMES = ("data:image/jpeg", "data:image/png", "data:image/webp", "data:application/pdf")
+_VEHICLE_DOC_MAX_CHARS = 1_500_000  # ~1.1 MB file per document
+
+
+class VehicleDocumentsPayload(BaseModel):
+    """Data-URI per document; "" removes it, omitted (None) keeps the stored one."""
+
+    vehicle_photo: str | None = None
+    rc_document: str | None = None
+    driving_licence: str | None = None
+    id_proof: str | None = None
+
+
+def _get_org_vehicle(db: Session, vehicle_id: str, org_id: str) -> Vehicle:
+    v = db.scalar(select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.organization_id == org_id))
+    if not v:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    return v
+
+
+def _vehicle_docs_row(db: Session, org_id: str, vehicle_id: str) -> OrganizationSetting | None:
+    return db.scalar(
+        select(OrganizationSetting).where(
+            OrganizationSetting.organization_id == org_id,
+            OrganizationSetting.setting_key == f"vehicle_docs:{vehicle_id}",
+        )
+    )
+
+
+def _load_json_setting(row: OrganizationSetting | None) -> dict[str, Any]:
+    if not row or not row.setting_value:
+        return {}
+    val = row.setting_value
+    if isinstance(val, str):
+        try:
+            val = json.loads(val)
+        except ValueError:
+            return {}
+    return val if isinstance(val, dict) else {}
+
+
+@router.get("/vehicles/{vehicle_id}/documents", dependencies=[Depends(require_admin_user)])
+def get_vehicle_documents(
+    vehicle_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    _get_org_vehicle(db, vehicle_id, current_user.organization_id)
+    stored = _load_json_setting(_vehicle_docs_row(db, current_user.organization_id, vehicle_id))
+    return {k: stored.get(k, "") for k in VEHICLE_DOCUMENT_KEYS}
+
+
+@router.put("/vehicles/{vehicle_id}/documents", dependencies=[Depends(require_admin_user)])
+def save_vehicle_documents(
+    vehicle_id: str,
+    payload: VehicleDocumentsPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Vehicle photo, RC, driving licence and ID proof (image or PDF), stored per vehicle."""
+    org_id = current_user.organization_id
+    _get_org_vehicle(db, vehicle_id, org_id)
+    row = _vehicle_docs_row(db, org_id, vehicle_id)
+    docs = _load_json_setting(row)
+    for key in VEHICLE_DOCUMENT_KEYS:
+        val = getattr(payload, key)
+        if val is None:
+            continue
+        val = val.strip()
+        if val and not val.startswith(_VEHICLE_DOC_MIMES):
+            raise HTTPException(status_code=400, detail=f"{key.replace('_', ' ').title()}: only JPG, PNG, WEBP or PDF allowed")
+        if len(val) > _VEHICLE_DOC_MAX_CHARS:
+            raise HTTPException(status_code=400, detail=f"{key.replace('_', ' ').title()} is too large (max ~1 MB)")
+        if val:
+            docs[key] = val
+        else:
+            docs.pop(key, None)
+    if row:
+        row.setting_value = json.dumps(docs)
+    else:
+        db.add(OrganizationSetting(id=str(uuid.uuid4()), organization_id=org_id, setting_key=f"vehicle_docs:{vehicle_id}", setting_value=json.dumps(docs)))
+    db.commit()
+    return {"message": "Vehicle documents saved", "documents": sorted(docs)}
 
 
 @router.post("/vehicles", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])

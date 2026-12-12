@@ -337,6 +337,23 @@ export const WholesaleVehicleTripDetailEditView: React.FC<Props> = ({
             </div>
           </div>
 
+          {matchedVehicle && (matchedVehicle.accNo || matchedVehicle.upi) && (
+            <div className="text-xs rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-0.5">
+              <div className="font-bold text-amber-900">
+                Pay vehicle rent on credit to{matchedVehicle.ownership ? ` (${matchedVehicle.ownership.toLowerCase()} vehicle)` : ""}:
+              </div>
+              <div className="text-slate-800">{matchedVehicle.accHolder || matchedVehicle.own}</div>
+              {matchedVehicle.accNo && (
+                <div className="font-mono text-slate-800">
+                  A/C {matchedVehicle.accNo}
+                  {matchedVehicle.ifsc ? ` · IFSC ${matchedVehicle.ifsc}` : ""}
+                  {matchedVehicle.bankName ? ` · ${matchedVehicle.bankName}` : ""}
+                </div>
+              )}
+              {matchedVehicle.upi && <div className="font-mono text-slate-800">UPI {matchedVehicle.upi}</div>}
+            </div>
+          )}
+
           <div className="text-xs">
             <label className="block text-slate-700 font-semibold mb-1">Trip Status</label>
             <select

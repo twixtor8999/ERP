@@ -7,6 +7,9 @@ import {
   getStoredVehicles,
   saveStoredVehicles,
   loadVehiclesFromApi,
+  saveVehicleDocuments,
+  toVehicleApiPayload,
+  type VehicleDocuments,
   type VehicleRecord,
 } from "../data/mockVehicles";
 import { WholesaleVehicleDetailEditView } from "./WholesaleVehicleDetailEditView";
@@ -51,22 +54,10 @@ export function WholesaleVehiclesListView() {
     }
   };
 
-  const handleSaveVehicle = async (updated: VehicleRecord) => {
+  const handleSaveVehicle = async (updated: VehicleRecord, docChanges: VehicleDocuments = {}) => {
     try {
-      await apiClient.put(`/api/v1/admin/vehicles/${updated.id}`, {
-        vehicle_number: updated.no,
-        make: updated.brand || "Mahindra",
-        model: updated.model || "Pickup",
-        vehicle_type: updated.type || "MINI_TRUCK",
-        status: "AVAILABLE",
-        owner_name: updated.own || "",
-        owner_address: updated.addr || "",
-        owner_phone: updated.oph || "",
-        policy_number: updated.pol || undefined,
-        insurance_expiry: updated.insx || undefined,
-        driver_name: updated.dr || undefined,
-        driver_phone: updated.ph || undefined,
-      });
+      await apiClient.put(`/api/v1/admin/vehicles/${updated.id}`, toVehicleApiPayload(updated));
+      await saveVehicleDocuments(updated.id, docChanges);
       const next = vehicles.map((v) => (v.id === updated.id ? updated : v));
       setVehicles(next);
       saveStoredVehicles(next);

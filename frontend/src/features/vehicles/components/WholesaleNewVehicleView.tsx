@@ -9,8 +9,12 @@ import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 import {
   getStoredVehicles,
   saveStoredVehicles,
+  saveVehicleDocuments,
+  toVehicleApiPayload,
+  type VehicleDocuments,
   type VehicleRecord,
 } from "../data/mockVehicles";
+import { VehicleOwnershipDocsFields, type VehicleExtras } from "./VehicleOwnershipDocsFields";
 
 const VEHICLE_BRANDS = [
   "Choose Brand",
@@ -53,6 +57,9 @@ export function WholesaleNewVehicleView() {
   const [insuranceTill, setInsuranceTill] = useState("");
   const [driverName, setDriverName] = useState("");
   const [driverPhone, setDriverPhone] = useState("");
+  const [extras, setExtras] = useState<VehicleExtras>({ ownership: "RENT" });
+  const [docs, setDocs] = useState<VehicleDocuments>({});
+  const [isSaving, setIsSaving] = useState(false);
 
   const [aiScanStatus, setAiScanStatus] = useState("");
   const [isAiScanning, setIsAiScanning] = useState(false);
@@ -127,42 +134,41 @@ export function WholesaleNewVehicleView() {
       return;
     }
 
-    try {
-      const res = await apiClient.post("/api/v1/admin/vehicles", {
-        vehicle_number: cleanNo,
-        make: brand,
-        model: model.trim() || `${brand} ${vehicleType}`,
-        vehicle_type: vehicleType,
-        status: "AVAILABLE",
-        owner_name: ownerName.trim(),
-        owner_address: ownerAddress.trim(),
-        owner_phone: cleanPhone,
-        policy_number: policyNo.trim() || undefined,
-        insurance_expiry: insuranceTill || "2027-12-31",
-        driver_name: driverName.trim() || undefined,
-        driver_phone: driverPhone.trim() || undefined,
-      });
-      const newVeh: VehicleRecord = {
-        id: res.data?.id || Date.now(),
-        no: cleanNo,
-        brand: brand,
-        type: vehicleType,
-        model: model.trim() || `${brand} ${vehicleType}`,
-        own: ownerName.trim(),
-        addr: ownerAddress.trim(),
-        oph: cleanPhone,
-        pol: policyNo.trim() || undefined,
-        insx: insuranceTill || "2027-12-31",
-        dr: driverName.trim() || undefined,
-        ph: driverPhone.trim() || undefined,
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
+    const newVeh: VehicleRecord = {
+      id: Date.now(),
+      no: cleanNo,
+      brand: brand,
+      type: vehicleType,
+      model: model.trim() || `${brand} ${vehicleType}`,
+      own: ownerName.trim(),
+      addr: ownerAddress.trim(),
+      oph: cleanPhone,
+      pol: policyNo.trim() || undefined,
+      insx: insuranceTill || "2027-12-31",
+      dr: driverName.trim() || undefined,
+      ph: driverPhone.trim() || undefined,
+      createdAt: new Date().toISOString().slice(0, 10),
+      ...extras,
+    };
 
+    setIsSaving(true);
+    try {
+      const res = await apiClient.post("/api/v1/admin/vehicles", toVehicleApiPayload(newVeh));
+      if (res.data?.id) newVeh.id = res.data.id;
+      if (res.data?.id && Object.keys(docs).length > 0) {
+        try {
+          await saveVehicleDocuments(res.data.id, docs);
+        } catch (docErr: any) {
+          toast.error(docErr?.response?.data?.detail || "Vehicle saved, but documents failed to upload. Re-upload from Edit vehicle.");
+        }
+      }
       saveStoredVehicles([newVeh, ...currentList]);
       toast.success(`Vehicle ${newVeh.no} added successfully!`);
       navigate("/vehicles?tab=list");
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to register vehicle on server");
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -442,6 +448,20 @@ export function WholesaleNewVehicleView() {
             </div>
           </div>
 
+          <VehicleOwnershipDocsFields
+            extras={extras}
+            onExtrasChange={setExtras}
+            docs={docs}
+            onDocChange={(key, value) =>
+              setDocs((prev) => {
+                const next = { ...prev };
+                if (value) next[key] = value;
+                else delete next[key];
+                return next;
+              })
+            }
+          />
+
           {/* Action Button */}
           <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
             <button
@@ -454,9 +474,10 @@ export function WholesaleNewVehicleView() {
             {canAddVehicle && (
               <button
                 type="submit"
-                className="px-6 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors"
+                disabled={isSaving}
+                className="px-6 py-2.5 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg shadow-sm transition-colors"
               >
-                Add vehicle
+                {isSaving ? "Saving..." : "Add vehicle"}
               </button>
             )}
           </div>

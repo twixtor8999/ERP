@@ -1,3 +1,4 @@
+import { apiClient } from "@/lib/api/client";
 export interface VehicleRecord {
   id: number;
   no: string;          // e.g. "KA28AA6256"
@@ -12,6 +13,58 @@ export interface VehicleRecord {
   dr?: string;         // Driver name
   ph?: string;         // Driver mobile
   createdAt: string;
+  ownership?: VehicleOwnership; // Own / Rent / Lease
+  accHolder?: string;  // Owner bank account holder (shown on trip closing for credit rent)
+  bankName?: string;
+  accNo?: string;
+  ifsc?: string;
+  upi?: string;
+}
+
+export type VehicleOwnership = "OWN" | "RENT" | "LEASE";
+
+export const VEHICLE_DOCUMENT_FIELDS = [
+  { key: "vehicle_photo", label: "Vehicle photo" },
+  { key: "rc_document", label: "RC (Registration Certificate)" },
+  { key: "driving_licence", label: "Driving licence" },
+  { key: "id_proof", label: "ID proof (Aadhaar / PAN)" },
+] as const;
+export type VehicleDocumentKey = (typeof VEHICLE_DOCUMENT_FIELDS)[number]["key"];
+export type VehicleDocuments = Partial<Record<VehicleDocumentKey, string>>;
+
+/** Backend payload for POST/PUT /admin/vehicles (single mapping used by New + Edit vehicle). */
+export function toVehicleApiPayload(v: VehicleRecord) {
+  return {
+    vehicle_number: v.no,
+    make: v.brand || "Mahindra",
+    model: v.model || "Pickup",
+    vehicle_type: v.type || "MINI_TRUCK",
+    status: "AVAILABLE",
+    owner_name: v.own || "",
+    owner_address: v.addr || "",
+    owner_phone: v.oph || "",
+    policy_number: v.pol || undefined,
+    insurance_expiry: v.insx || undefined,
+    driver_name: v.dr || undefined,
+    driver_phone: v.ph || undefined,
+    ownership_type: v.ownership || undefined,
+    account_holder: v.accHolder || undefined,
+    bank_name: v.bankName || undefined,
+    account_number: v.accNo || undefined,
+    ifsc_code: v.ifsc || undefined,
+    upi_id: v.upi || undefined,
+  };
+}
+
+export async function fetchVehicleDocuments(vehicleId: string | number): Promise<VehicleDocuments> {
+  const res = await apiClient.get<VehicleDocuments>(`/api/v1/admin/vehicles/${vehicleId}/documents`);
+  return res.data || {};
+}
+
+/** Only changed keys are sent; "" removes a document. */
+export async function saveVehicleDocuments(vehicleId: string | number, docs: VehicleDocuments): Promise<void> {
+  if (Object.keys(docs).length === 0) return;
+  await apiClient.put(`/api/v1/admin/vehicles/${vehicleId}/documents`, docs);
 }
 
 export interface VehicleTripRecord {
@@ -527,6 +580,12 @@ export async function loadVehiclesFromApi(): Promise<VehicleRecord[]> {
       dr: v.driver_name || undefined,
       ph: v.driver_phone || undefined,
       createdAt: new Date().toISOString().slice(0, 10),
+      ownership: (String(v.ownership_type || "").toUpperCase() as VehicleOwnership) || undefined,
+      accHolder: v.account_holder || undefined,
+      bankName: v.bank_name || undefined,
+      accNo: v.account_number || undefined,
+      ifsc: v.ifsc_code || undefined,
+      upi: v.upi_id || undefined,
     }));
 }
 
