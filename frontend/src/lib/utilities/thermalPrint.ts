@@ -5,6 +5,7 @@
 
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { useAuthStore } from "@/stores/auth.store";
+import { rollPaperFitScript } from "./rollPaperPrint";
 
 export interface PrintSlipData {
   orderNo: string;
@@ -83,10 +84,12 @@ export function printThermalSlip(data: PrintSlipData) {
           .dash { border-top: 1px dashed #000; margin: 6px 0; }
           table { width: 100%; border-collapse: collapse; }
           th { border-bottom: 1px dashed #000; padding: 3px 0; font-size: 11px; }
+          html.nx-measure body { width: 74mm; margin: 0; padding: 2px; }
           @media print {
             body { width: 74mm; margin: 0; padding: 2px; }
           }
         </style>
+        <script>${rollPaperFitScript({ widthMm: 80, marginMm: 2, contentSelector: "body" })}</script>
       </head>
       <body>
         <div class="center bold" style="font-size: 15px; letter-spacing: 0.5px;">${companyName}</div>
