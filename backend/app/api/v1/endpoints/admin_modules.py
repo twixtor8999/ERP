@@ -1071,12 +1071,17 @@ def list_product_last_received(
         if is_pg
         else func.date(StockMovement.created_at)
     )
-    receipt_date_expr = func.coalesce(PurchaseOrder.order_date, mv_date_expr)
+    receipt_date_expr = func.coalesce(PurchaseOrder.po_date, mv_date_expr)
     stmt = (
         select(StockMovement.product_variant_id, func.max(receipt_date_expr))
         .outerjoin(
             PurchaseOrder,
-            (StockMovement.reference_id == PurchaseOrder.id) & (StockMovement.movement_type == "PURCHASE"),
+            (PurchaseOrder.organization_id == current_user.organization_id)
+            & (StockMovement.movement_type == "PURCHASE")
+            & or_(
+                StockMovement.reference_id == PurchaseOrder.id,
+                StockMovement.reference_id == PurchaseOrder.po_number,
+            ),
         )
         .where(
             StockMovement.organization_id == current_user.organization_id,
@@ -3580,7 +3585,7 @@ class CustomerRoutePayload(BaseModel):
     village: str | None = Field(default=None, max_length=100)
 
 
-def _effective_route_filter(route_name: str):
+def _effective_route_filter(route_name: str) -> Any:
     """Match CustomerAddress rows whose effective route (address_line2 or fallback city) equals route_name."""
     r_low = route_name.strip().lower()
     return or_(
