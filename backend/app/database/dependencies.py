@@ -120,9 +120,11 @@ def get_current_user(
         if not session_id or not isinstance(session_id, str) or not session_id.strip():
             raise AuthenticationError("Authentication token is missing required session identifier")
 
+        live_branch_ids: list[str] | None = None
+
         # Live verification against DB session, user state, and role assignment status in a single roundtrip
         if db is not None:
-            from app.models import AuthSession, User, UserRoleAssignment
+            from app.models import AuthSession, Branch, User, UserBranchAccess, UserRoleAssignment
 
             row = db.execute(
                 select(
@@ -172,6 +174,20 @@ def get_current_user(
                 if not assignment_id:
                     raise PermissionDeniedError("Active role assignment has been revoked or is no longer valid")
 
+            # Resolve live branch access so newly created/granted branches take effect without re-login
+            live_rows = db.scalars(
+                select(UserBranchAccess.branch_id)
+                .join(Branch, Branch.id == UserBranchAccess.branch_id)
+                .where(
+                    UserBranchAccess.user_id == user_id,
+                    UserBranchAccess.is_active.is_(True),
+                    Branch.organization_id == org_id,
+                    Branch.is_active.is_(True),
+                )
+            ).all()
+            if live_rows:
+                live_branch_ids = list(dict.fromkeys(str(bid) for bid in live_rows))
+
         return AuthContext(
             user_id=user_id,
             email=payload.get("email", ""),
@@ -181,7 +197,7 @@ def get_current_user(
             organization_id=org_id,
             active_branch_id=branch_id,
             session_id=session_id,
-            allowed_branch_ids=payload.get("allowed_branches", []),
+            allowed_branch_ids=live_branch_ids if live_branch_ids is not None else payload.get("allowed_branches", []),
             permissions=payload.get("permissions", []),
         )
     except (AuthenticationError, PermissionDeniedError):

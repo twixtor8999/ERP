@@ -18,6 +18,7 @@ import { apiClient } from "@/lib/api/client";
 import { getIstDateString } from "@/lib/utilities/istTime";
 import { fetchRealtimeInventory } from "@/lib/api/apiService";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
 import { FireworksOverlay } from "@/features/crm/components/FireworksOverlay";
 import realCustomersData from "@/data/realCustomers.json";
 
@@ -182,54 +183,63 @@ export function PlaceOrderWholesaleView() {
       }));
   }, []);
 
-  const [customersList, setCustomersList] = useState<CustomerOption[]>(initialCustomers);
+  const activeBranch = useBranchStore((s) => s.activeBranch);
+  const isMainBranch = !activeBranch || activeBranch.code === "BR-MAIN";
+  const [customersList, setCustomersList] = useState<CustomerOption[]>(isMainBranch ? initialCustomers : []);
 
   useEffect(() => {
+    let cancelled = false;
     apiClient
       .get("/api/v1/admin/customers")
       .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          const map = new Map<string, CustomerOption>();
-          const normKey = (c: { phone?: string; name?: string; village?: string; id?: string }) => {
-            const ph = (c.phone || "").replace(/\D/g, "");
-            if (ph.length >= 10) return `ph:${ph.slice(-10)}`;
-            const nm = (c.name || "").trim().toLowerCase();
-            const vil = (c.village || "").trim().toLowerCase();
-            return `nv:${nm}|${vil}`;
-          };
+        if (cancelled || !Array.isArray(res.data)) return;
+        if (isMainBranch && res.data.length === 0) return;
 
+        const map = new Map<string, CustomerOption>();
+        const normKey = (c: { phone?: string; name?: string; village?: string; id?: string }) => {
+          const ph = (c.phone || "").replace(/\D/g, "");
+          if (ph.length >= 10) return `ph:${ph.slice(-10)}`;
+          const nm = (c.name || "").trim().toLowerCase();
+          const vil = (c.village || "").trim().toLowerCase();
+          return `nv:${nm}|${vil}`;
+        };
+
+        if (isMainBranch) {
           for (const ic of initialCustomers) {
             map.set(normKey(ic), ic);
           }
-          for (const c of res.data) {
-            const name = c.display_name || c.name || c.full_name || "Customer";
-            if (!isValidCustomerRecord(name, c.phone)) continue;
-
-            const id = String(c.id);
-            const shop = c.company_name || c.shop_name || c.display_name || name;
-            const village = c.village || "Bijapur";
-            const route = c.route || "Bijapur";
-            const phone = c.phone || "";
-            const status = c.is_active === false ? "Inactive" : "Active";
-
-            const opt: CustomerOption = {
-              id,
-              name,
-              shop,
-              village,
-              phone,
-              route,
-              status,
-            };
-            map.set(normKey(opt), opt);
-          }
-          setCustomersList(Array.from(map.values()));
         }
+        for (const c of res.data) {
+          const name = c.display_name || c.name || c.full_name || "Customer";
+          if (!isValidCustomerRecord(name, c.phone)) continue;
+
+          const id = String(c.id);
+          const shop = c.company_name || c.shop_name || c.display_name || name;
+          const village = c.village || "Bijapur";
+          const route = c.route || "Bijapur";
+          const phone = c.phone || "";
+          const status = c.is_active === false ? "Inactive" : "Active";
+
+          const opt: CustomerOption = {
+            id,
+            name,
+            shop,
+            village,
+            phone,
+            route,
+            status,
+          };
+          map.set(normKey(opt), opt);
+        }
+        setCustomersList(Array.from(map.values()));
       })
       .catch(() => {
-        // Fallback preloaded customers remain active
+        if (!cancelled && !isMainBranch) setCustomersList([]);
       });
-  }, [initialCustomers]);
+    return () => {
+      cancelled = true;
+    };
+  }, [initialCustomers, activeBranch?.id, isMainBranch]);
 
   // Active Customer selected to place order for
   const [activeCustomerForOrder, setActiveCustomerForOrder] = useState<CustomerOption | null>(null);

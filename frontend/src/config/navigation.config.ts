@@ -20,6 +20,7 @@ export interface NavSection {
 export const navigationItems: NavItem[] = [
   { title: "Home Page", href: "/home" },
   { title: "Dashboard", href: "/dashboard" },
+  { title: "Branches", href: "/branches" },
   { title: "Place Order", href: "/pos" },
   { title: "Callings", href: "/callings" },
   {
