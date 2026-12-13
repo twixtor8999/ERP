@@ -3556,6 +3556,7 @@ def list_admin_customers(
             "route": route,
             "phone": c.phone,
             "email": c.email,
+            "gstin": c.gstin or "",
             "credit_limit": float(c.credit_limit),
             "current_balance": float(c.current_balance),
             "is_active": c.is_active,
@@ -3726,6 +3727,101 @@ def move_village_to_route(
             _upsert_org_setting(db, org_id, ROUTE_VILLAGE_KEYS_SETTING, row, all_keys)
     db.commit()
     return {"old_route": old_r, "village": vil, "new_route": new_r, "customers_updated": updated}
+
+
+class CustomerUpdatePayload(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    shop_name: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=50)
+    email: str | None = Field(default=None, max_length=255)
+    gstin: str | None = Field(default=None, max_length=30)
+    village: str | None = Field(default=None, max_length=150)
+    route: str | None = Field(default=None, max_length=255)
+    credit_limit: float | None = Field(default=None, ge=0)
+
+
+@router.put("/customers/{customer_id}", dependencies=[Depends(require_admin_user)])
+def update_admin_customer(
+    customer_id: str,
+    payload: CustomerUpdatePayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Update editable customer profile and address fields for an existing customer."""
+    c = db.scalar(
+        select(Customer)
+        .options(joinedload(Customer.addresses))
+        .where(Customer.id == customer_id, Customer.organization_id == current_user.organization_id)
+    )
+    if not c:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Customer name cannot be empty")
+        parts = clean_name.split(None, 1)
+        c.first_name = parts[0][:100]
+        c.last_name = (parts[1] if len(parts) > 1 else "")[:100] or None
+        c.display_name = clean_name[:200]
+    if payload.shop_name is not None:
+        clean_shop = payload.shop_name.strip()
+        c.company_name = clean_shop[:200] if clean_shop else None
+    if payload.phone is not None:
+        clean_phone = payload.phone.strip()
+        if not clean_phone:
+            raise HTTPException(status_code=400, detail="Mobile number cannot be empty")
+        c.phone = clean_phone[:50]
+    if payload.email is not None:
+        c.email = payload.email.strip()[:255] or None
+    if payload.gstin is not None:
+        c.gstin = payload.gstin.strip().upper()[:30] or None
+    if payload.credit_limit is not None:
+        c.credit_limit = Decimal(str(round(payload.credit_limit, 2)))
+
+    new_village_in = payload.village.strip() if payload.village is not None else None
+    new_route_in = payload.route.strip() if payload.route is not None else None
+    if new_village_in is not None or new_route_in is not None:
+        if not c.addresses:
+            v_val = new_village_in or ""
+            r_val = new_route_in or ""
+            db.add(
+                CustomerAddress(
+                    id=str(uuid.uuid4()),
+                    customer_id=c.id,
+                    address_type="shipping",
+                    address_line1=v_val or r_val or "—",
+                    address_line2=r_val,
+                    landmark=r_val,
+                    city=v_val or r_val,
+                    state="Karnataka",
+                    postal_code="",
+                    country="India",
+                    is_default=True,
+                )
+            )
+        else:
+            for addr in c.addresses:
+                if new_village_in is not None and new_village_in:
+                    addr.city = new_village_in[:150]
+                if new_route_in is not None and new_route_in:
+                    addr.address_line2 = new_route_in[:255]
+                    addr.landmark = new_route_in[:255]
+
+    db.commit()
+    db.refresh(c)
+    _, new_village, new_route = _customer_village_route(c)
+    return {
+        "id": c.id,
+        "name": c.display_name or c.first_name,
+        "shop_name": c.company_name or c.display_name or c.first_name,
+        "phone": c.phone,
+        "email": c.email or "",
+        "gstin": c.gstin or "",
+        "credit_limit": float(c.credit_limit or 0),
+        "village": new_village,
+        "route": new_route,
+    }
 
 
 @router.put("/customers/{customer_id}/route", dependencies=[Depends(require_admin_user)])
