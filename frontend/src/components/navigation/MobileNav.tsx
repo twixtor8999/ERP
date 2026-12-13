@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { SidebarNav } from "./SidebarNav";
 import { hasVisibleSidebar } from "@/lib/permissions/screenAccess";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
+import { clearApiRamCache } from "@/lib/api/client";
 import { getInvoiceTemplateConfig } from "@/features/orders/utils/invoiceTemplateConfig";
 import { useNavigate } from "react-router-dom";
 
@@ -12,6 +14,7 @@ export function MobileNav() {
   const [isOpen, setIsOpen] = useState(false);
   const [mobileSearch, setMobileSearch] = useState("");
   const { user, logout } = useAuthStore();
+  const { activeBranch, availableBranches, setActiveBranch } = useBranchStore();
   const navigate = useNavigate();
 
   if (!hasVisibleSidebar(user)) {
@@ -106,6 +109,29 @@ export function MobileNav() {
               {orgFormatted}
             </span>
           </div>
+
+          {/* Branch Switcher below Organization Name */}
+          {availableBranches.length > 0 && (
+            <select
+              value={activeBranch?.id || availableBranches[0]?.id || ""}
+              onChange={(e) => {
+                const found = availableBranches.find((b) => b.id === e.target.value);
+                if (found) {
+                  clearApiRamCache();
+                  setActiveBranch(found);
+                  window.dispatchEvent(new CustomEvent("branch_changed", { detail: found }));
+                }
+              }}
+              aria-label="Select branch"
+              className="w-full bg-[#101b2e] border border-[#2c4470] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-100 focus:outline-none focus:border-cyan-400 cursor-pointer truncate"
+            >
+              {availableBranches.map((b) => (
+                <option key={b.id} value={b.id} className="bg-[#1c2b47] text-white">
+                  {b.name} ({b.code})
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Search menu input with cyan dot */}
           <div className="flex items-center gap-2 bg-[#101b2e] border border-[#23385c] rounded-lg px-2.5 py-1.5 shadow-inner">
