@@ -6044,7 +6044,12 @@ class PurchaseAttachmentsPayload(BaseModel):
     files: list[PurchaseAttachmentFile] = Field(default_factory=list, max_length=MAX_PURCHASE_ATTACHMENTS)
 
 
-def _get_org_purchase(db: Session, org_id: str, purchase_id: str) -> PurchaseOrder:
+def _get_org_purchase(
+    db: Session,
+    org_id: str,
+    purchase_id: str,
+    current_user: AuthContext | None = None,
+) -> PurchaseOrder:
     """Find a purchase by id or invoice (po) number, newest first."""
     po = db.scalar(
         select(PurchaseOrder)
@@ -6058,7 +6063,7 @@ def _get_org_purchase(db: Session, org_id: str, purchase_id: str) -> PurchaseOrd
     )
     if not po:
         raise HTTPException(status_code=404, detail="Purchase invoice not found")
-    if po.branch_id and not current_user.can_access_branch(po.branch_id):
+    if current_user and po.branch_id and not current_user.can_access_branch(po.branch_id):
         raise HTTPException(status_code=403, detail="Access denied to requested branch")
     return po
 
@@ -6069,7 +6074,7 @@ def get_purchase_attachments(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    po = _get_org_purchase(db, current_user.organization_id, purchase_id)
+    po = _get_org_purchase(db, current_user.organization_id, purchase_id, current_user=current_user)
     stored = _load_json_setting(_org_setting_row(db, current_user.organization_id, f"purchase_attachments:{po.id}"))
     return {"purchase_id": po.id, "files": stored.get("files", [])}
 
@@ -6083,7 +6088,7 @@ def save_purchase_attachments(
 ) -> dict[str, Any]:
     """Replace the vendor invoice files (image / PDF) attached to a purchase."""
     org_id = current_user.organization_id
-    po = _get_org_purchase(db, org_id, purchase_id)
+    po = _get_org_purchase(db, org_id, purchase_id, current_user=current_user)
     files = []
     for f in payload.files:
         data = f.data.strip()
