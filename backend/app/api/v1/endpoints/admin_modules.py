@@ -281,22 +281,31 @@ def list_admin_products(
         (ProductTaxConfiguration.organization_id == current_user.organization_id) | (ProductTaxConfiguration.organization_id.is_(None))
     )).all()}
 
-    # Preload shared organization stock balances aggregated by product_variant_id
-    # (Stock & Realtime Inventory are shared across branches while Orders/Billing/GST stay per-branch)
-    # Summed in SQL (one row per variant) instead of loading every stock row as an ORM object
+    # Scope StockBalance strictly to the active branch (or permitted branches for non-admins)
+    is_secondary_branch = bool(
+        effective_branch_id
+        and not db.scalar(
+            select(Branch.id).where(Branch.id == effective_branch_id, Branch.branch_code == "BR-MAIN")
+        )
+    )
     stocks_on_hand: dict[str, float] = {}
     stocks_reserved: dict[str, float] = {}
-    for vid, on_hand, reserved in db.execute(
-        select(
-            StockBalance.product_variant_id,
-            func.sum(StockBalance.quantity_on_hand),
-            func.sum(StockBalance.quantity_reserved),
-        )
-        .where(StockBalance.organization_id == current_user.organization_id)
-        .group_by(StockBalance.product_variant_id)
-    ).all():
+    sb_stmt = select(
+        StockBalance.product_variant_id,
+        func.sum(StockBalance.quantity_on_hand),
+        func.sum(StockBalance.quantity_reserved),
+    ).where(StockBalance.organization_id == current_user.organization_id)
+    if effective_branch_id:
+        sb_stmt = sb_stmt.where(StockBalance.branch_id == effective_branch_id)
+    elif not current_user.is_org_admin:
+        if current_user.allowed_branch_ids:
+            sb_stmt = sb_stmt.where(StockBalance.branch_id.in_(current_user.allowed_branch_ids))
+        else:
+            sb_stmt = sb_stmt.where(StockBalance.branch_id == "__NO_BRANCH__")
+    for vid, on_hand, reserved in db.execute(sb_stmt.group_by(StockBalance.product_variant_id)).all():
         stocks_on_hand[vid] = float(on_hand or 0)
         stocks_reserved[vid] = float(reserved or 0)
+    branch_variant_ids = set(stocks_on_hand.keys())
 
     # Alternate barcodes of THIS organisation only (was: every barcode in the database)
     alt_barcodes: dict[str, list[str]] = {}
@@ -330,6 +339,8 @@ def list_admin_products(
 
     for p in products:
         variants = variants_by_prod.get(p.id, [])
+        if is_secondary_branch and not any(v.id in branch_variant_ids for v in variants):
+            continue
         prod_stock = sum(stocks_on_hand.get(v.id, 0.0) for v in variants)
         prod_reserved = sum(stocks_reserved.get(v.id, 0.0) for v in variants)
         prod_available = max(0.0, round(prod_stock - prod_reserved, 4))
@@ -1473,6 +1484,7 @@ def import_product_batch(
         db.flush()
 
     # Load categories, uoms, taxes
+    is_secondary_import = bool(branch and branch.branch_code != "BR-MAIN")
     cats = {c.name.lower(): c.id for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == current_user.organization_id)).all()}
     uoms = {u.code.upper(): u.id for u in db.scalars(select(UnitOfMeasure).where(UnitOfMeasure.organization_id == current_user.organization_id)).all()}
     def_uom_id = next(iter(uoms.values()), None)
@@ -1546,11 +1558,11 @@ def import_product_batch(
                 variant_name="Standard",
                 sku=p_sku,
                 barcode=p_bc,
-                cost_price=cost_val,
-                selling_price=price_val,
-                mrp=mrp_val,
-                wholesale_price=ws_val,
-                min_selling_price=cost_val,
+                cost_price=Decimal("0.00") if is_secondary_import else cost_val,
+                selling_price=Decimal("0.00") if is_secondary_import else price_val,
+                mrp=Decimal("0.00") if is_secondary_import else mrp_val,
+                wholesale_price=Decimal("0.00") if is_secondary_import else ws_val,
+                min_selling_price=Decimal("0.00") if is_secondary_import else cost_val,
                 is_active=True,
             )
             db.add(variant)
@@ -1575,10 +1587,11 @@ def import_product_batch(
                 prod.category_id = cat_id
             variant = db.scalar(select(ProductVariant).where(ProductVariant.product_id == prod.id))
             if variant:
-                variant.cost_price = cost_val
-                variant.selling_price = price_val
-                variant.mrp = mrp_val
-                variant.wholesale_price = ws_val
+                if not is_secondary_import:
+                    variant.cost_price = cost_val
+                    variant.selling_price = price_val
+                    variant.mrp = mrp_val
+                    variant.wholesale_price = ws_val
                 if warehouse and branch:
                     existing_sb = db.scalar(
                         select(StockBalance.id).where(
