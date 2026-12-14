@@ -1563,8 +1563,9 @@ def import_product_batch(
                     warehouse_id=warehouse.id,
                     branch_id=branch.id,
                     product_variant_id=variant.id,
-                    quantity_on_hand=Decimal(str(row.stock or 0.0)),
+                    quantity_on_hand=Decimal("0.0000"),
                     quantity_reserved=Decimal("0.0000"),
+                    quantity_available=Decimal("0.0000"),
                 ))
             created_count += 1
         else:
@@ -1578,6 +1579,25 @@ def import_product_batch(
                 variant.selling_price = price_val
                 variant.mrp = mrp_val
                 variant.wholesale_price = ws_val
+                if warehouse and branch:
+                    existing_sb = db.scalar(
+                        select(StockBalance.id).where(
+                            StockBalance.organization_id == current_user.organization_id,
+                            StockBalance.warehouse_id == warehouse.id,
+                            StockBalance.product_variant_id == variant.id,
+                        )
+                    )
+                    if not existing_sb:
+                        db.add(StockBalance(
+                            id=str(uuid.uuid4()),
+                            organization_id=current_user.organization_id,
+                            warehouse_id=warehouse.id,
+                            branch_id=branch.id,
+                            product_variant_id=variant.id,
+                            quantity_on_hand=Decimal("0.0000"),
+                            quantity_reserved=Decimal("0.0000"),
+                            quantity_available=Decimal("0.0000"),
+                        ))
             updated_count += 1
 
     db.commit()
