@@ -8,7 +8,6 @@ import { useAuthStore } from "@/stores/auth.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { PRODUCT_ACTION_CODES } from "@/features/roles/constants";
 import {
-  getStoredSkuProducts,
   saveStoredSkuProducts,
   type SkuProduct,
 } from "../data/mockProducts";
@@ -18,7 +17,7 @@ export function WholesaleSkuListView() {
   const currentUser = useAuthStore((s) => s.user);
   const canSaveSku = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.SAVE_SKU);
   const canExportSkus = hasActionPermission(currentUser, PRODUCT_ACTION_CODES.LIST_EXPORT);
-  const [skus, setSkus] = useState<SkuProduct[]>(() => getStoredSkuProducts());
+  const [skus, setSkus] = useState<SkuProduct[]>([]);
   const backendIdByNumRef = useRef<Map<number, string>>(new Map());
 
   const loadProductsFromApi = useCallback(() => {
@@ -26,7 +25,7 @@ export function WholesaleSkuListView() {
     apiClient
       .get<any[]>("/api/v1/admin/products")
       .then((res) => {
-        if (cancelled || !Array.isArray(res.data) || res.data.length === 0) return;
+        if (cancelled || !Array.isArray(res.data)) return;
         const mapped: SkuProduct[] = [];
         res.data.forEach((p: any, idx: number) => {
           const v = Array.isArray(p.variants) && p.variants.length > 0 ? p.variants[0] : null;
