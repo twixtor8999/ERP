@@ -75,19 +75,61 @@ export function WholesaleBulkAddSkuView() {
         toast.error("CSV file is empty");
         return;
       }
+      const splitCsvLine = (line: string): string[] => {
+        const out: string[] = [];
+        let cur = "";
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+              cur += '"';
+              i++;
+            } else {
+              inQuotes = !inQuotes;
+            }
+          } else if (ch === "," && !inQuotes) {
+            out.push(cur.trim());
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur.trim());
+        return out;
+      };
+      const cleanNum = (v: string | undefined, fallback = "0"): string => {
+        const s = (v || "").replace(/[₹,%]/g, "").trim();
+        return s || fallback;
+      };
+
+      const firstCols = splitCsvLine(lines[0]).map((c) => c.toLowerCase().replace(/\s+/g, " "));
+      const findCol = (aliases: string[]): number =>
+        firstCols.findIndex((h) => aliases.some((a) => h === a || h.startsWith(`${a} `)));
+
+      const idxName = findCol(["sku name", "sku", "name", "item name", "product name"]);
+      const hasHeader = idxName >= 0;
+      const idxCat = hasHeader ? findCol(["category", "main category"]) : 1;
+      const idxCost = hasHeader ? findCol(["grn price", "cost price", "cost"]) : 2;
+      const idxSell = hasHeader ? findCol(["selling price", "price", "rate"]) : 3;
+      const idxHsn = hasHeader ? findCol(["hsn", "hsn code"]) : 4;
+      const idxGst = hasHeader ? findCol(["gst %", "gst", "gst rate"]) : 5;
+      const idxStock = hasHeader ? findCol(["stock", "qty", "opening stock"]) : 6;
+
       const parsed: BulkSkuDraftRow[] = [];
       lines.forEach((line, i) => {
-        const cols = line.split(",").map((c) => c.replace(/^"|"$/g, "").trim());
-        if (i === 0 && cols[0]?.toLowerCase().includes("name")) return;
-        if (!cols[0]) return;
+        if (hasHeader && i === 0) return;
+        const cols = splitCsvLine(line);
+        const name = (cols[hasHeader ? idxName : 0] || "").trim();
+        if (!name || name.toLowerCase() === "total") return;
         parsed.push({
-          name: cols[0] || "",
-          category: cols[1] || "",
-          cost_price: cols[2] || "0",
-          selling_price: cols[3] || "0",
-          hsn: cols[4] || "",
-          gst: cols[5] || "5",
-          stock: cols[6] || "0",
+          name,
+          category: idxCat >= 0 ? cols[idxCat] || "" : "",
+          cost_price: idxCost >= 0 ? cleanNum(cols[idxCost], "0") : "0",
+          selling_price: idxSell >= 0 ? cleanNum(cols[idxSell], "0") : "0",
+          hsn: idxHsn >= 0 ? cols[idxHsn] || "" : "",
+          gst: idxGst >= 0 ? cleanNum(cols[idxGst], "5") : "5",
+          stock: isSecondaryBranch ? "0" : idxStock >= 0 ? cleanNum(cols[idxStock], "0") : "0",
         });
       });
       if (parsed.length === 0) {
@@ -107,10 +149,12 @@ export function WholesaleBulkAddSkuView() {
       toast.error("Enter at least one SKU Name");
       return;
     }
-    const invalidPrice = validRows.find((r) => !(Number(r.selling_price) > 0));
-    if (invalidPrice) {
-      toast.error(`Enter Selling Price > 0 for "${invalidPrice.name}"`);
-      return;
+    if (!isSecondaryBranch) {
+      const invalidPrice = validRows.find((r) => !(Number(r.selling_price) > 0));
+      if (invalidPrice) {
+        toast.error(`Enter Selling Price > 0 for "${invalidPrice.name}"`);
+        return;
+      }
     }
 
     setSaving(true);
@@ -120,10 +164,10 @@ export function WholesaleBulkAddSkuView() {
           name: r.name.trim(),
           category: r.category.trim() || undefined,
           cost_price: Number(r.cost_price) || 0,
-          selling_price: Number(r.selling_price),
+          selling_price: Math.max(0, Number(r.selling_price) || 0),
           hsn: r.hsn.trim() || undefined,
           gst: Number(r.gst) || 5,
-          stock: Number(r.stock) || 0,
+          stock: isSecondaryBranch ? 0 : Number(r.stock) || 0,
         })),
       };
       const res = await apiClient.post<{

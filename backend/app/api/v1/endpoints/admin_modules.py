@@ -1636,14 +1636,15 @@ async def import_products_excel(
 
     def _f(val: str, default: float = 0.0) -> float:
         try:
-            return float(str(val).replace(",", "").strip()) if str(val).strip() else default
+            cleaned = str(val).replace(",", "").replace("₹", "").replace("%", "").strip()
+            return float(cleaned) if cleaned else default
         except ValueError:
             return default
 
     import_rows: list[ImportProductRow] = []
     for r in parsed:
-        name = r.get("sku name") or r.get("name") or r.get("item name") or r.get("product name") or ""
-        if not name:
+        name = r.get("sku name") or r.get("sku") or r.get("name") or r.get("item name") or r.get("product name") or ""
+        if not name or name.strip().lower() == "total":
             continue
         import_rows.append(
             ImportProductRow(
