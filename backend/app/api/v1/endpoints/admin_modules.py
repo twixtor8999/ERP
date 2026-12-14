@@ -3093,16 +3093,38 @@ def restore_deleted_record(
                 select(Warehouse).where(Warehouse.organization_id == org_id, Warehouse.branch_id == po.branch_id)
             ) or db.scalar(select(Warehouse).where(Warehouse.organization_id == org_id))
             touched_branch_id = po.branch_id or (warehouse.branch_id if warehouse else None)
+            if warehouse:
+                db.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+                    {"lock_key": f"po-receive:{po.id}:{warehouse.id}"},
+                )
+            already_restored = (
+                warehouse is not None
+                and db.scalar(
+                    select(StockMovement.id).where(
+                        StockMovement.organization_id == org_id,
+                        StockMovement.warehouse_id == warehouse.id,
+                        StockMovement.reference_type == "PURCHASE_INVOICE",
+                        StockMovement.reference_id == po.po_number,
+                    ).limit(1)
+                )
+                is not None
+            )
             for item in po.items:
+                if already_restored:
+                    break
                 qty = abs(Decimal(str(item.quantity or 0)))
                 if qty <= Decimal("0"):
                     continue
+                sb_filters = [
+                    StockBalance.organization_id == org_id,
+                    StockBalance.product_variant_id == item.product_variant_id,
+                ]
+                if warehouse:
+                    sb_filters.append(StockBalance.warehouse_id == warehouse.id)
                 sb = db.scalar(
                     select(StockBalance)
-                    .where(
-                        StockBalance.organization_id == org_id,
-                        StockBalance.product_variant_id == item.product_variant_id,
-                    )
+                    .where(*sb_filters)
                     .with_for_update()
                     .limit(1)
                 )
