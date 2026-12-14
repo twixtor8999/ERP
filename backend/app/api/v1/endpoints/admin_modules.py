@@ -6479,8 +6479,12 @@ def receive_purchase_stock(
     """Increment StockBalance in DB when Admin approves a purchase invoice."""
     org_id = current_user.organization_id
     eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    warehouse = _get_or_create_branch_warehouse(db, org_id, eff_branch_id)
     inv_num_check = (payload.invoice_no or "").strip()
     if inv_num_check:
+        if db.bind is not None and db.bind.dialect.name == "postgresql":
+            lock_key = f"pur_recv:{org_id}:{eff_branch_id or ''}:{inv_num_check.lower()}"
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
         already_stmt = select(StockMovement.id).where(
             StockMovement.organization_id == org_id,
             StockMovement.movement_type.in_(["PURCHASE", "IN"]),
@@ -6493,7 +6497,6 @@ def receive_purchase_stock(
         if already_received:
             return {"updated": 0, "already_received": True, "invoice_no": inv_num_check}
 
-    warehouse = _get_or_create_branch_warehouse(db, org_id, eff_branch_id)
     updated_count = 0
     touched_variant_ids: list[str] = []
     touched_branch_id: str | None = warehouse.branch_id if warehouse else None
@@ -6516,15 +6519,13 @@ def receive_purchase_stock(
         if not variant:
             continue
 
-        sb = db.scalar(
-            select(StockBalance)
-            .where(
-                StockBalance.organization_id == org_id,
-                StockBalance.product_variant_id == variant.id,
-            )
-            .with_for_update()
-            .limit(1)
+        sb_stmt = select(StockBalance).where(
+            StockBalance.organization_id == org_id,
+            StockBalance.product_variant_id == variant.id,
         )
+        if warehouse:
+            sb_stmt = sb_stmt.where(StockBalance.warehouse_id == warehouse.id)
+        sb = db.scalar(sb_stmt.with_for_update().limit(1))
         eff_cost = item.cost_price if item.cost_price > Decimal("0.00") else Decimal(str(variant.cost_price or 0))
         if sb:
             opening_on_hand = Decimal(str(sb.quantity_on_hand or 0))
@@ -6588,12 +6589,13 @@ def receive_purchase_stock(
     # Ensure PurchaseOrder and items are recorded in DB for list retrieval and persistence
     inv_num = (payload.invoice_no or "").strip()
     if inv_num:
-        existing_po = db.scalar(
-            select(PurchaseOrder).where(
-                PurchaseOrder.organization_id == org_id,
-                PurchaseOrder.po_number == inv_num,
-            )
+        po_exist_stmt = select(PurchaseOrder).where(
+            PurchaseOrder.organization_id == org_id,
+            PurchaseOrder.po_number == inv_num,
         )
+        if warehouse and warehouse.branch_id:
+            po_exist_stmt = po_exist_stmt.where(PurchaseOrder.branch_id == warehouse.branch_id)
+        existing_po = db.scalar(po_exist_stmt)
         if existing_po and (existing_po.status or "").upper() == "DELETED":
             existing_po.po_number = f"{inv_num[:38]}__DEL_{existing_po.id[:6]}"
             db.flush()
@@ -6760,15 +6762,13 @@ def return_purchase_stock(
         if not variant:
             continue
 
-        sb = db.scalar(
-            select(StockBalance)
-            .where(
-                StockBalance.organization_id == org_id,
-                StockBalance.product_variant_id == variant.id,
-            )
-            .with_for_update()
-            .limit(1)
+        sb_stmt = select(StockBalance).where(
+            StockBalance.organization_id == org_id,
+            StockBalance.product_variant_id == variant.id,
         )
+        if warehouse:
+            sb_stmt = sb_stmt.where(StockBalance.warehouse_id == warehouse.id)
+        sb = db.scalar(sb_stmt.with_for_update().limit(1))
         avail = Decimal(str(sb.quantity_available if sb and sb.quantity_available is not None else 0))
         if not sb or avail < item.qty:
             raise HTTPException(
