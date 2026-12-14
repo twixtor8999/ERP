@@ -5785,6 +5785,8 @@ def approve_admin_expense(
     exp = db.scalar(select(Expense).where(Expense.id == expense_id, Expense.organization_id == current_user.organization_id))
     if not exp:
         raise HTTPException(status_code=404, detail="Expense not found")
+    if exp.branch_id and not current_user.can_access_branch(exp.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
     if (exp.status or "").upper() != "APPROVED":
         exp.status = "APPROVED"
         db.add(ExpenseApproval(id=str(uuid.uuid4()), expense_id=exp.id, approver_id=current_user.user_id, action="APPROVED"))
@@ -6937,12 +6939,15 @@ def get_inventory_ledger(
     variant_id: str | None = None,
     movement_type: str | None = None,
     limit: int = 200,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     """Return permanent StockMovement ledger entries with opening/in/out/closing snapshots."""
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     stmt = select(StockMovement).where(StockMovement.organization_id == org_id)
+    stmt = _apply_branch_filter(stmt, StockMovement, eff_branch_id, allowed_branches)
     if variant_id and variant_id != "all":
         stmt = stmt.where(StockMovement.product_variant_id == variant_id)
     if movement_type and movement_type != "all":
@@ -7626,6 +7631,8 @@ def save_admin_trip_expenses(
 ) -> dict[str, Any]:
     """Save KM / rent / diesel / toll on an open or closed trip and sync them to Expenses."""
     trip = _get_org_trip(db, trip_id, current_user.organization_id)
+    if trip.branch_id and not current_user.can_access_branch(trip.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
     _apply_trip_expenses(trip, payload)
     _sync_trip_expenses(db, trip)
     db.commit()
@@ -7821,6 +7828,8 @@ def dispatch_admin_trip(
     )
     if not trip:
         raise HTTPException(status_code=404, detail="Trip not found")
+    if trip.branch_id and not current_user.can_access_branch(trip.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
     trip.status = "DISPATCHED"
     db.commit()
     return {"message": f"Trip {trip.trip_number} dispatched", "status": "DISPATCHED"}
@@ -7834,6 +7843,8 @@ def complete_admin_trip(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     trip = _get_org_trip(db, trip_id, current_user.organization_id)
+    if trip.branch_id and not current_user.can_access_branch(trip.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
     _apply_trip_expenses(trip, payload)
     trip.status = "COMPLETED"
     trip.cod_collected = payload.cod_collected
@@ -8761,11 +8772,13 @@ def log_crm_telecaller_call(
 @router.get("/crm/customer-360/{customer_id}")
 def get_crm_customer_360(
     customer_id: str,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Fast grouped SQL Customer 360 summary for Smart Callings (no udhaar/pending dues)."""
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     customer = db.scalar(
         select(Customer).where(
             Customer.id == customer_id,
@@ -8776,19 +8789,18 @@ def get_crm_customer_360(
         raise HTTPException(status_code=404, detail="Customer not found")
 
     now_utc = datetime.now(UTC)
-    stat_row = db.execute(
-        select(
-            func.count(Order.id),
-            func.coalesce(func.sum(Order.total_amount), 0),
-            func.coalesce(func.avg(Order.total_amount), 0),
-            func.max(Order.created_at),
-            func.min(Order.created_at),
-        ).where(
-            Order.organization_id == org_id,
-            Order.customer_id == customer_id,
-            func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
-        )
-    ).one()
+    stat_stmt = select(
+        func.count(Order.id),
+        func.coalesce(func.sum(Order.total_amount), 0),
+        func.coalesce(func.avg(Order.total_amount), 0),
+        func.max(Order.created_at),
+        func.min(Order.created_at),
+    ).where(
+        Order.organization_id == org_id,
+        Order.customer_id == customer_id,
+        func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
+    )
+    stat_row = db.execute(_apply_branch_filter(stat_stmt, Order, eff_branch_id, allowed_branches)).one()
     order_count = int(stat_row[0] or 0)
     total_spend = round(float(stat_row[1] or 0), 2)
     avg_order_value = round(float(stat_row[2] or 0), 2)
@@ -8801,7 +8813,7 @@ def get_crm_customer_360(
         days_since = max(0, (now_utc - max_dt_tz).days)
         avg_cycle_days = max(1, round(max(1, (max_dt_tz - min_dt_tz).days) / (order_count - 1))) if order_count >= 2 else 10
 
-    top_items_rows = db.execute(
+    top_items_stmt = (
         select(
             OrderItem.product_variant_id,
             func.max(OrderItem.product_name),
@@ -8818,7 +8830,8 @@ def get_crm_customer_360(
         .group_by(OrderItem.product_variant_id)
         .order_by(func.sum(OrderItem.quantity).desc())
         .limit(5)
-    ).all()
+    )
+    top_items_rows = db.execute(_apply_branch_filter(top_items_stmt, Order, eff_branch_id, allowed_branches)).all()
 
     bought_variant_ids = [r[0] for r in top_items_rows if r[0]]
     top_items = [
@@ -8832,7 +8845,7 @@ def get_crm_customer_360(
         for r in top_items_rows
     ]
 
-    recent_orders_rows = db.execute(
+    recent_orders_stmt = (
         select(Order.id, Order.order_number, Order.order_date, Order.total_amount, Order.status)
         .where(
             Order.organization_id == org_id,
@@ -8841,7 +8854,8 @@ def get_crm_customer_360(
         )
         .order_by(Order.created_at.desc())
         .limit(3)
-    ).all()
+    )
+    recent_orders_rows = db.execute(_apply_branch_filter(recent_orders_stmt, Order, eff_branch_id, allowed_branches)).all()
     recent_orders = [
         {
             "id": r[0],
@@ -12077,11 +12091,13 @@ def get_stock_movements(
 @router.get("/inventory/sku-journey/{variant_id}", dependencies=[Depends(require_admin_user)])
 def get_sku_journey(
     variant_id: str,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return full chronological journey (Purchase -> Sales -> Returns -> Adjustments) for a clicked SKU."""
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     variant = db.scalar(
         select(ProductVariant)
         .join(Product, ProductVariant.product_id == Product.id)
@@ -12090,12 +12106,11 @@ def get_sku_journey(
     if not variant:
         raise HTTPException(status_code=404, detail="SKU not found")
 
-    sb = db.scalar(
-        select(StockBalance).where(
-            StockBalance.organization_id == org_id,
-            StockBalance.product_variant_id == variant_id,
-        )
+    sb_stmt = select(StockBalance).where(
+        StockBalance.organization_id == org_id,
+        StockBalance.product_variant_id == variant_id,
     )
+    sb = db.scalar(_apply_branch_filter(sb_stmt, StockBalance, eff_branch_id, allowed_branches))
     closing = float(sb.quantity_on_hand) if sb else 0.0
     cost = float(sb.average_unit_cost) if sb and sb.average_unit_cost else float(variant.cost_price or 0)
     price = float(variant.selling_price or 0)
@@ -12103,14 +12118,15 @@ def get_sku_journey(
     events: list[dict[str, Any]] = []
 
     # 1. Orders containing this SKU
-    order_rows = db.execute(
+    ord_j_stmt = (
         select(Order, OrderItem, Customer)
         .join(OrderItem, OrderItem.order_id == Order.id)
         .outerjoin(Customer, Order.customer_id == Customer.id)
         .where(Order.organization_id == org_id, OrderItem.product_variant_id == variant_id)
         .order_by(Order.order_date.desc(), Order.created_at.desc())
         .limit(200)
-    ).all()
+    )
+    order_rows = db.execute(_apply_branch_filter(ord_j_stmt, Order, eff_branch_id, allowed_branches)).all()
 
     for ord_obj, item_obj, cust_obj in order_rows:
         st = (ord_obj.status or "").upper()
@@ -12139,12 +12155,13 @@ def get_sku_journey(
 
     # 2. StockMovement logs (Purchases, Adjustments, Splits, Return Restocks)
     ist_tz = ZoneInfo("Asia/Kolkata")
-    mv_rows = db.scalars(
+    mv_stmt = (
         select(StockMovement)
         .where(StockMovement.organization_id == org_id, StockMovement.product_variant_id == variant_id)
         .order_by(StockMovement.created_at.desc())
         .limit(200)
-    ).all()
+    )
+    mv_rows = db.scalars(_apply_branch_filter(mv_stmt, StockMovement, eff_branch_id, allowed_branches)).all()
 
     for mv in mv_rows:
         dt = mv.created_at
