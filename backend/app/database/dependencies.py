@@ -174,19 +174,21 @@ def get_current_user(
                 if not assignment_id:
                     raise PermissionDeniedError("Active role assignment has been revoked or is no longer valid")
 
-            # Resolve live branch access so newly created/granted branches take effect without re-login
-            live_rows = db.scalars(
-                select(UserBranchAccess.branch_id)
-                .join(Branch, Branch.id == UserBranchAccess.branch_id)
-                .where(
-                    UserBranchAccess.user_id == user_id,
-                    UserBranchAccess.is_active.is_(True),
-                    Branch.organization_id == org_id,
-                    Branch.is_active.is_(True),
-                )
-            ).all()
-            if live_rows:
-                live_branch_ids = list(dict.fromkeys(str(bid) for bid in live_rows))
+            # Resolve live branch access for non-CRM roles; CRM keeps Option B all-active-branches from login token
+            role_low = (payload.get("role") or "").lower()
+            if "crm" not in role_low and "telecaller" not in role_low:
+                live_rows = db.scalars(
+                    select(UserBranchAccess.branch_id)
+                    .join(Branch, Branch.id == UserBranchAccess.branch_id)
+                    .where(
+                        UserBranchAccess.user_id == user_id,
+                        UserBranchAccess.is_active.is_(True),
+                        Branch.organization_id == org_id,
+                        Branch.is_active.is_(True),
+                    )
+                ).all()
+                if live_rows:
+                    live_branch_ids = list(dict.fromkeys(str(bid) for bid in live_rows))
 
         return AuthContext(
             user_id=user_id,

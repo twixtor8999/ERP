@@ -639,6 +639,7 @@ def get_payment_summary(
         or (current_user.role or "").lower() in ["business_owner", "super_admin"]
     )
     if branch_id:
+        _check_branch_access(current_user, branch_id, db)
         tx_filter.append(PaymentTransaction.branch_id == branch_id)
         inv_filter.append(Invoice.branch_id == branch_id)
         ord_filter.append(StoreOrder.branch_id == branch_id)

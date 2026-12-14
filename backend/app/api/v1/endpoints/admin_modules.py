@@ -2172,6 +2172,23 @@ def list_admin_roles(
             )
             .order_by(User.full_name)
         ).all()
+        # Batch-load active branch IDs per assigned user in one query
+        assigned_uids = list({uid for _, uid, *_ in assign_rows})
+        branch_ids_by_user: dict[str, list[str]] = {}
+        if assigned_uids:
+            uba_rows = db.execute(
+                select(UserBranchAccess.user_id, UserBranchAccess.branch_id)
+                .join(Branch, Branch.id == UserBranchAccess.branch_id)
+                .where(
+                    UserBranchAccess.user_id.in_(assigned_uids),
+                    UserBranchAccess.is_active.is_(True),
+                    Branch.organization_id == org_id,
+                    Branch.is_active.is_(True),
+                )
+            ).all()
+            for buid, bid in uba_rows:
+                branch_ids_by_user.setdefault(buid, []).append(bid)
+
         seen_per_role: dict[str, set[str]] = {}
         for rid, uid, fname, uphone, uemail, uactive in assign_rows:
             seen = seen_per_role.setdefault(rid, set())
@@ -2184,6 +2201,7 @@ def list_admin_roles(
                 "phone": uphone,
                 "email": uemail,
                 "is_active": bool(uactive),
+                "branch_ids": branch_ids_by_user.get(uid, []),
             })
 
     res = []
@@ -2407,6 +2425,76 @@ def update_user_role_assignment(
         "role_name": target_role.name,
         "role_slug": target_role.slug,
     }
+
+
+class UpdateUserBranchesPayload(BaseModel):
+    branch_ids: list[str] = Field(default_factory=list)
+
+
+@router.put("/roles/users/{user_id}/branches", dependencies=[Depends(require_admin_user)])
+def update_user_branch_access(
+    user_id: str,
+    payload: UpdateUserBranchesPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Grant or revoke multi-branch access for a staff user in this organization."""
+    org_id = current_user.organization_id
+    target_user = db.scalar(
+        select(User).where(User.id == user_id, User.organization_id == org_id)
+    )
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    requested_ids = list(dict.fromkeys(bid.strip() for bid in payload.branch_ids if bid and bid.strip()))
+    valid_ids = list(
+        db.scalars(
+            select(Branch.id).where(
+                Branch.id.in_(requested_ids),
+                Branch.organization_id == org_id,
+                Branch.is_active.is_(True),
+            )
+        ).all()
+    ) if requested_ids else []
+    if not valid_ids:
+        raise HTTPException(status_code=400, detail="Select at least one active branch")
+
+    valid_set = set(valid_ids)
+    existing_rows = db.scalars(
+        select(UserBranchAccess)
+        .join(Branch, Branch.id == UserBranchAccess.branch_id)
+        .where(
+            UserBranchAccess.user_id == target_user.id,
+            Branch.organization_id == org_id,
+        )
+    ).all()
+    existing_by_branch = {row.branch_id: row for row in existing_rows}
+
+    for bid, row in existing_by_branch.items():
+        row.is_active = bid in valid_set
+        if bid not in valid_set:
+            row.is_default = False
+
+    has_default = any(row.is_active and row.is_default for row in existing_rows)
+    for idx, bid in enumerate(valid_ids):
+        if bid not in existing_by_branch:
+            db.add(
+                UserBranchAccess(
+                    id=str(uuid.uuid4()),
+                    user_id=target_user.id,
+                    branch_id=bid,
+                    is_default=(not has_default and idx == 0),
+                    is_active=True,
+                )
+            )
+            has_default = True
+        elif not has_default and idx == 0:
+            existing_by_branch[bid].is_default = True
+            has_default = True
+
+    db.commit()
+    _invalidate_roles_cache(org_id)
+    return {"user_id": target_user.id, "branch_ids": valid_ids}
 
 
 @router.get("/users/{user_id}/password-status", dependencies=[Depends(require_admin_user)])
@@ -5950,6 +6038,8 @@ def _get_org_purchase(db: Session, org_id: str, purchase_id: str) -> PurchaseOrd
     )
     if not po:
         raise HTTPException(status_code=404, detail="Purchase invoice not found")
+    if po.branch_id and not current_user.can_access_branch(po.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
     return po
 
 
@@ -6003,6 +6093,8 @@ def get_admin_purchase_voucher(
     )
     if not po:
         raise HTTPException(status_code=404, detail="Purchase invoice not found")
+    if po.branch_id and not current_user.can_access_branch(po.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
 
     sup = db.scalar(select(Supplier).where(Supplier.id == po.supplier_id)) if po.supplier_id else None
     sup_addr = (
@@ -7250,10 +7342,12 @@ def create_accounts_manual_entry(
 def get_admin_daybook(
     target_date: str | None = None,
     branch_id: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, branch_id, x_branch_id)
     if target_date:
         try:
             day_d = date.fromisoformat(target_date)
@@ -7266,8 +7360,7 @@ def get_admin_daybook(
         Settlement.organization_id == org_id,
         Settlement.settlement_date == day_d,
     )
-    if branch_id:
-        shift_query = shift_query.where(Settlement.branch_id == branch_id)
+    shift_query = _apply_branch_filter(shift_query, Settlement, eff_branch_id, allowed_branches)
     shifts = db.scalars(shift_query).all()
 
     users_map = {u.id: u.full_name for u in db.scalars(select(User).where(User.organization_id == org_id)).all()}
@@ -11136,6 +11229,7 @@ class SaveVehicleDenominationPayload(BaseModel):
 def get_vehicle_settlement_summary(
     date_from: str | None = None,
     date_to: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -11146,6 +11240,7 @@ def get_vehicle_settlement_summary(
       diff = net_amount - (cash_received + qr_payment + bank_payment)
     """
     org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
     now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
     today_iso = now_ist.date().isoformat()
     d_from_str = date_from or today_iso
@@ -11156,28 +11251,27 @@ def get_vehicle_settlement_summary(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date_from or date_to format")
 
-    vehicles = db.scalars(
+    veh_stmt = (
         select(Vehicle)
         .where(Vehicle.organization_id == org_id, Vehicle.is_active == True)
         .order_by(Vehicle.vehicle_number.asc())
-    ).all()
+    )
+    vehicles = db.scalars(_apply_branch_filter(veh_stmt, Vehicle, eff_branch_id, allowed_branches)).all()
     
     # Query all orders in range that are dispatched, delivered, completed or returned
-    orders = db.scalars(
-        select(Order).where(
-            Order.organization_id == org_id,
-            Order.status.in_(["DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "COMPLETED", "RETURNED", "CANCELLED"]),
-        )
-    ).all()
+    ord_stmt = select(Order).where(
+        Order.organization_id == org_id,
+        Order.status.in_(["DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "COMPLETED", "RETURNED", "CANCELLED"]),
+    )
+    orders = db.scalars(_apply_branch_filter(ord_stmt, Order, eff_branch_id, allowed_branches)).all()
 
     # Preload existing denomination entries for the date range
-    denoms = db.scalars(
-        select(VehicleSettlementDenomination).where(
-            VehicleSettlementDenomination.organization_id == org_id,
-            VehicleSettlementDenomination.settlement_date >= d_from,
-            VehicleSettlementDenomination.settlement_date <= d_to,
-        )
-    ).all()
+    denom_stmt = select(VehicleSettlementDenomination).where(
+        VehicleSettlementDenomination.organization_id == org_id,
+        VehicleSettlementDenomination.settlement_date >= d_from,
+        VehicleSettlementDenomination.settlement_date <= d_to,
+    )
+    denoms = db.scalars(_apply_branch_filter(denom_stmt, VehicleSettlementDenomination, eff_branch_id, allowed_branches)).all()
     denom_map = {f"{d.settlement_date.isoformat()}_{d.vehicle_number}": d for d in denoms}
 
     rows = []
@@ -11298,15 +11392,18 @@ def get_vehicle_settlement_summary(
 
 @router.get("/vehicles/denominations", dependencies=[Depends(require_admin_user)])
 def list_vehicle_denominations(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    rows = db.scalars(
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    stmt = (
         select(VehicleSettlementDenomination)
         .where(VehicleSettlementDenomination.organization_id == current_user.organization_id)
         .order_by(VehicleSettlementDenomination.settlement_date.desc(), VehicleSettlementDenomination.created_at.desc())
         .limit(500)
-    ).all()
+    )
+    rows = db.scalars(_apply_branch_filter(stmt, VehicleSettlementDenomination, eff_branch_id, allowed_branches)).all()
     return [
         {
             "id": d.id,
@@ -11335,6 +11432,7 @@ def list_vehicle_denominations(
 @router.post("/vehicles/denomination", status_code=status.HTTP_200_OK, dependencies=[Depends(require_admin_user)])
 def save_vehicle_denomination(
     payload: SaveVehicleDenominationPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -11345,9 +11443,11 @@ def save_vehicle_denomination(
       difference = (cash_total + qr_total) - net_amount
     """
     org_id = current_user.organization_id
-    branch_id = current_user.active_branch_id or (
+    branch_id = (x_branch_id or "").strip() or current_user.active_branch_id or (
         current_user.allowed_branch_ids[0] if current_user.allowed_branch_ids else None
     )
+    if branch_id and not current_user.can_access_branch(branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
     if not branch_id:
         first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
         branch_id = first_b.id if first_b else None
@@ -11491,12 +11591,13 @@ def _resolve_inventory_branch_scope(
     """Validate and resolve requested branch_id / X-Branch-ID against AuthContext."""
     raw = (branch_id or x_branch_id or "").strip()
     if raw and raw.lower() != "all":
-        role_slug = (current_user.role or "").strip().lower()
-        if not current_user.can_access_branch(raw) and "crm" not in role_slug and "telecaller" not in role_slug:
+        if not current_user.can_access_branch(raw):
             raise HTTPException(status_code=403, detail="Access denied to requested branch")
         return raw, None
-    if not current_user.is_org_admin and current_user.allowed_branch_ids:
-        return None, list(current_user.allowed_branch_ids)
+    if not current_user.is_org_admin:
+        if current_user.allowed_branch_ids:
+            return None, list(current_user.allowed_branch_ids)
+        return "__NO_BRANCH__", []
     return None, None
 
 
@@ -14489,7 +14590,7 @@ def export_hsn_gst_workbook(
     branch_scope_label = (
         "All Branches (Super Admin)"
         if current_user.is_super_admin
-        else f"Permitted Branches ({len(current_user.branch_ids)})"
+        else f"Permitted Branches ({len(current_user.allowed_branch_ids)})"
     )
     if raw_branch and raw_branch.lower() != "all":
         if not current_user.can_access_branch(raw_branch):
