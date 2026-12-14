@@ -483,6 +483,25 @@ def login(
             ContextService.calculate_effective_permissions(db, user.id, active_role_id) if active_role_id else []
         )
 
+        if "crm" in (role_slug or "").lower() or "telecaller" in (role_slug or "").lower():
+            org_branches = db.scalars(
+                select(Branch)
+                .where(Branch.organization_id == user.organization_id, Branch.is_active.is_(True))
+                .order_by(Branch.branch_code)
+            ).all()
+            if org_branches:
+                if not active_branch_id:
+                    active_branch_id = org_branches[0].id
+                authorized_branches = [
+                    AvailableBranchSummary(
+                        branch_id=b.id,
+                        branch_code=b.branch_code,
+                        branch_name=b.branch_name,
+                        is_default=(b.id == active_branch_id),
+                    )
+                    for b in org_branches
+                ]
+
     # Create persistent AuthSession in database
     session_id = generate_uuid()
     now = datetime.now(UTC)

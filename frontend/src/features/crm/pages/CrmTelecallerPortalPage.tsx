@@ -1111,7 +1111,7 @@ export function CrmTelecallerPortalPage() {
   }, []);
 
   useRealtimeStream({
-    branchId: (user as any)?.active_branch_id || (user as any)?.branch_id || null,
+    branchId: activeBranch?.id || (user as any)?.active_branch_id || (user as any)?.branch_id || null,
     onReconnect: () => {
       void loadDashboardData(false);
     },
@@ -2780,8 +2780,10 @@ export function CrmTelecallerPortalPage() {
                       if (nextB) {
                         setActiveBranch(nextB);
                         clearApiRamCache();
-                        void loadDashboardData(false);
+                        callingsFetchedRef.current = false;
+                        void loadDashboardData(true);
                         void loadReportsAndOrders(reportStartDate, reportEndDate);
+                        void loadTeamReports(reportStartDate, reportEndDate);
                         void loadOrderStatus(orderStatusStartDate, orderStatusEndDate);
                         toast.success(`Switched to ${nextB.name}`);
                       }

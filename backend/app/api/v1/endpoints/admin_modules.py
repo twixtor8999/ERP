@@ -8280,10 +8280,12 @@ def get_crm_callings_sheet(
     village_key: str | None = Query(None),
     search: str | None = Query(None),
     limit: int = Query(5000, ge=1, le=10000),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
 
     DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -8294,7 +8296,7 @@ def get_crm_callings_sheet(
     now_utc = datetime.now(UTC)
     today_ist = now_utc.astimezone(ZoneInfo("Asia/Kolkata")).date()
     try:
-        order_rows = db.execute(
+        order_stmt = (
             select(
                 Order.customer_id,
                 func.max(Order.created_at),
@@ -8307,8 +8309,10 @@ def get_crm_callings_sheet(
                 Order.customer_id.isnot(None),
                 func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
             )
-            .group_by(Order.customer_id)
-        ).all()
+        )
+        if eff_branch_id:
+            order_stmt = order_stmt.where(Order.branch_id == eff_branch_id)
+        order_rows = db.execute(order_stmt.group_by(Order.customer_id)).all()
         for cid, max_dt, min_dt, cnt, avg_amt in order_rows:
             if cid and max_dt:
                 last_orders[cid] = max_dt.strftime("%d-%m-%Y")
@@ -8319,13 +8323,18 @@ def get_crm_callings_sheet(
                     "avg_amt": float(avg_amt or 0),
                 }
 
-        latest_rows = db.execute(
+        latest_stmt = (
             select(Order.customer_id, Order.total_amount)
             .where(
                 Order.organization_id == org_id,
                 Order.customer_id.isnot(None),
                 func.upper(Order.status).notin_(("CANCELLED", "REJECTED")),
             )
+        )
+        if eff_branch_id:
+            latest_stmt = latest_stmt.where(Order.branch_id == eff_branch_id)
+        latest_rows = db.execute(
+            latest_stmt
             .order_by(Order.customer_id, Order.created_at.desc())
             .distinct(Order.customer_id)
         ).all()
@@ -8341,11 +8350,9 @@ def get_crm_callings_sheet(
     except (TypeError, ValueError):
         lim = 5000
 
-    # 2. Query real customers with eagerly loaded customer addresses
+    # 2. Query real customers scoped to active branch with eagerly loaded customer addresses
     q = (
-        select(Customer)
-        .options(joinedload(Customer.addresses))
-        .where(Customer.organization_id == org_id)
+        _scoped_customers_stmt(db, current_user, x_branch_id)
         .order_by(Customer.display_name.asc())
         .limit(lim)
     )

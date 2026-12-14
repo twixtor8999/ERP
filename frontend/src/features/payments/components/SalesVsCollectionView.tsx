@@ -101,6 +101,26 @@ export function SalesVsCollectionView() {
               const key = `${dateStr}::${vehicleNumber.toUpperCase()}`;
               const prev = byKey.get(key);
 
+              const parseDenoms = (raw: unknown): Record<string, number> | null => {
+                if (!raw) return null;
+                let obj: unknown = raw;
+                if (typeof raw === "string") {
+                  try {
+                    obj = JSON.parse(raw);
+                  } catch {
+                    return null;
+                  }
+                }
+                if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+                const cleaned: Record<string, number> = {};
+                for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+                  const cnt = Number(v || 0);
+                  const noteKey = k.replace(/^note_/i, "").trim();
+                  if (cnt > 0 && noteKey) cleaned[noteKey] = cnt;
+                }
+                return Object.keys(cleaned).length > 0 ? cleaned : null;
+              };
+
               byKey.set(key, {
                 sl: prev?.sl ?? idx + 1,
                 date: dateStr,
@@ -117,7 +137,7 @@ export function SalesVsCollectionView() {
                 cashReceived: countedCash,
                 countedCash,
                 diff,
-                denominations: meta.denominations || prev?.denominations || null,
+                denominations: parseDenoms(meta.denominations) || parseDenoms(prev?.denominations) || null,
                 remarks: String(
                   meta.remarks ||
                     (typeof ds.notes === "string" && !ds.notes.startsWith("{") ? ds.notes : "") ||
@@ -245,13 +265,18 @@ export function SalesVsCollectionView() {
           </p>
         </div>
 
-        {/* 3 KPI Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* 4 KPI Summary Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-2xs space-y-1">
-            <span className="text-xs font-bold text-slate-500 block">Net Sales</span>
+            <span className="text-xs font-bold text-slate-500 block">Net Sales (Inv: ₹{selectedRecord.invoiceAmt.toLocaleString("en-IN")})</span>
             <p className="text-2xl font-black text-slate-900 font-mono">
               ₹{selectedRecord.netSales.toLocaleString("en-IN")}
             </p>
+            {selectedRecord.returns > 0 && (
+              <span className="text-[11px] font-semibold text-rose-600 block">
+                Returns: -₹{selectedRecord.returns.toLocaleString("en-IN")}
+              </span>
+            )}
           </div>
           <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-2xs space-y-1">
             <span className="text-xs font-bold text-slate-500 block">Counted Cash</span>
@@ -263,6 +288,27 @@ export function SalesVsCollectionView() {
             <span className="text-xs font-bold text-slate-500 block">QR + Bank</span>
             <p className="text-2xl font-black text-blue-600 font-mono">
               ₹{(selectedRecord.qr + selectedRecord.bank).toLocaleString("en-IN")}
+            </p>
+            <span className="text-[11px] font-medium text-slate-500 block">
+              QR: ₹{selectedRecord.qr.toLocaleString("en-IN")} · Bank: ₹{selectedRecord.bank.toLocaleString("en-IN")}
+            </span>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-2xs space-y-1">
+            <span className="text-xs font-bold text-slate-500 block">Difference</span>
+            <p
+              className={`text-2xl font-black font-mono ${
+                selectedRecord.diff === 0
+                  ? "text-emerald-600"
+                  : selectedRecord.diff < 0
+                  ? "text-rose-600"
+                  : "text-amber-600"
+              }`}
+            >
+              {selectedRecord.diff === 0
+                ? "₹0"
+                : selectedRecord.diff < 0
+                ? `-₹${Math.abs(selectedRecord.diff).toLocaleString("en-IN")}`
+                : `+₹${selectedRecord.diff.toLocaleString("en-IN")}`}
             </p>
           </div>
         </div>
@@ -531,7 +577,11 @@ export function SalesVsCollectionView() {
               </tr>
             ) : (
               filteredRecords.map((r) => (
-                <tr key={r.id} className="hover:bg-slate-50/80 transition-colors whitespace-nowrap">
+                <tr
+                  key={r.id}
+                  onClick={() => setSelectedRecord(r)}
+                  className="hover:bg-slate-50/80 transition-colors whitespace-nowrap cursor-pointer"
+                >
                   <td className="py-3 px-3 text-slate-700 font-mono">{r.date}</td>
                   <td className="py-3 px-3 font-mono font-bold text-slate-900">{r.vehicle}</td>
                   <td className="py-3 px-3 text-center font-bold text-slate-800">{r.orders}</td>
@@ -566,7 +616,11 @@ export function SalesVsCollectionView() {
                   <td className="py-3 px-3 text-slate-500">{r.enteredBy}</td>
                   <td className="py-3 px-2 text-center">
                     <button
-                      onClick={() => setSelectedRecord(r)}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedRecord(r);
+                      }}
                       className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-bold px-2 py-1 rounded-md shadow-2xs cursor-pointer"
                     >
                       View
