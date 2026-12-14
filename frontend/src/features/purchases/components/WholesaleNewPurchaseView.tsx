@@ -251,6 +251,8 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
 export function WholesaleNewPurchaseView() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   const todayIso = getIstDateString();
 
   const [vendors, setVendors] = useState<
@@ -572,6 +574,7 @@ export function WholesaleNewPurchaseView() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
 
     if (!selectedVendorObj) {
       toast.error("Please select a vendor first");
@@ -639,6 +642,8 @@ export function WholesaleNewPurchaseView() {
       isInterState,
     };
 
+    savingRef.current = true;
+    setSaving(true);
     try {
       await apiClient.post("/api/v1/admin/purchases/receive-stock", {
         invoice_no: newPurchase.invoiceNo,
@@ -657,6 +662,8 @@ export function WholesaleNewPurchaseView() {
         })),
       });
     } catch (err: any) {
+      savingRef.current = false;
+      setSaving(false);
       toast.error(err?.response?.data?.detail || "Failed to save purchase to server");
       return;
     }
@@ -1246,9 +1253,10 @@ export function WholesaleNewPurchaseView() {
 
                 <button
                   type="submit"
-                  className="px-6 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-full shadow-sm transition-colors cursor-pointer"
+                  disabled={saving}
+                  className="px-6 py-2 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] disabled:opacity-60 disabled:cursor-not-allowed rounded-full shadow-sm transition-colors cursor-pointer"
                 >
-                  Save Purchase
+                  {saving ? "Saving..." : "Save Purchase"}
                 </button>
               </div>
             </>

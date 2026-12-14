@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -38,6 +38,7 @@ export function WholesalePurchaseListView() {
   const canDeletePurchase = hasActionPermission(currentUser, PURCHASE_ACTION_CODES.LIST_DELETE);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => getStoredPurchases());
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
+  const approvingRef = useRef<Set<number>>(new Set());
 
   // Dynamic today (IST)
   const todayIso = getIstDateString();
@@ -95,43 +96,49 @@ export function WholesalePurchaseListView() {
   }, [filteredPurchases]);
 
   const handleApprove = async (id: number) => {
-    const target = purchases.find((p) => p.id === id);
-    const updated = purchases.map((p) => {
-      if (p.id === id) {
-        return { ...p, status: "approved" as const };
+    if (approvingRef.current.has(id)) return;
+    approvingRef.current.add(id);
+    try {
+      const target = purchases.find((p) => p.id === id);
+      const updated = purchases.map((p) => {
+        if (p.id === id) {
+          return { ...p, status: "approved" as const };
+        }
+        return p;
+      });
+      setPurchases(updated);
+      saveStoredPurchases(updated);
+      if (selectedPurchase?.id === id) {
+        setSelectedPurchase({ ...selectedPurchase, status: "approved" });
       }
-      return p;
-    });
-    setPurchases(updated);
-    saveStoredPurchases(updated);
-    if (selectedPurchase?.id === id) {
-      setSelectedPurchase({ ...selectedPurchase, status: "approved" });
-    }
 
-    if (target && target.status !== "approved" && Array.isArray(target.lines) && target.lines.length > 0) {
-      try {
-        await apiClient.post("/api/v1/admin/purchases/receive-stock", {
-          invoice_no: target.invoiceNo,
-          vendor_name: target.vendorName,
-          po_date: target.date,
-          round_up: Number(target.roundUp) || 0,
-          items: target.lines.map((l) => ({
-            sku_name: l.skuName,
-            qty: Number(l.qty) || 0,
-            cost_price: Number(l.grnPrice) || 0,
-            rate_excl_gst: Number(l.rateExclGst) || 0,
-            tax_rate: Number(l.gstPercent) || 0,
-            tax_amount: Number(((l.cgst || 0) + (l.sgst || 0) + (l.igst || 0)).toFixed(2)),
-            net_amount: Number(l.netAmount) || 0,
-          })),
-        });
-      } catch (err: any) {
-        toast.error(err?.response?.data?.detail || "Failed to sync purchase approval to server");
-        return;
+      if (target && target.status !== "approved" && Array.isArray(target.lines) && target.lines.length > 0) {
+        try {
+          await apiClient.post("/api/v1/admin/purchases/receive-stock", {
+            invoice_no: target.invoiceNo,
+            vendor_name: target.vendorName,
+            po_date: target.date,
+            round_up: Number(target.roundUp) || 0,
+            items: target.lines.map((l) => ({
+              sku_name: l.skuName,
+              qty: Number(l.qty) || 0,
+              cost_price: Number(l.grnPrice) || 0,
+              rate_excl_gst: Number(l.rateExclGst) || 0,
+              tax_rate: Number(l.gstPercent) || 0,
+              tax_amount: Number(((l.cgst || 0) + (l.sgst || 0) + (l.igst || 0)).toFixed(2)),
+              net_amount: Number(l.netAmount) || 0,
+            })),
+          });
+        } catch (err: any) {
+          toast.error(err?.response?.data?.detail || "Failed to sync purchase approval to server");
+          return;
+        }
       }
+      window.dispatchEvent(new Event("inventory_updated"));
+      toast.success("Purchase approved! Stock updated in Inventory & CRM.");
+    } finally {
+      approvingRef.current.delete(id);
     }
-    window.dispatchEvent(new Event("inventory_updated"));
-    toast.success("Purchase approved! Stock updated in Inventory & CRM.");
   };
 
   const handleDelete = async (id: number, inv: string) => {
