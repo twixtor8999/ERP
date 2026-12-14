@@ -210,7 +210,7 @@ export function PlaceOrderWholesaleView() {
           }
         }
         for (const c of res.data) {
-          const name = c.display_name || c.name || c.full_name || "Customer";
+          const name = c.full_name || c.name || c.display_name || "Customer";
           if (!isValidCustomerRecord(name, c.phone)) continue;
 
           const id = String(c.id);
