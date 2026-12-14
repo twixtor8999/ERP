@@ -11927,16 +11927,23 @@ def get_realtime_inventory(
     ).all()
 
     categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
-    # Realtime Inventory & Stock are shared across all branches of the organization
-    balances = _load_branch_scoped_balances(db, org_id, None, None)
+    balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
     maps = _aggregate_daily_order_and_movement_maps(
         db,
         org_id,
         start_date=today_ist,
         end_date=today_ist,
-        branch_id=None,
-        allowed_branch_ids=None,
+        branch_id=eff_branch_id,
+        allowed_branch_ids=allowed_branches,
     )
+    is_secondary_branch = bool(
+        eff_branch_id
+        and not db.scalar(
+            select(Branch.id).where(Branch.id == eff_branch_id, Branch.branch_code == "BR-MAIN")
+        )
+    )
+    if is_secondary_branch:
+        variant_rows = [(v, p) for (v, p) in variant_rows if v.id in balances]
 
     rows = []
     for idx, (v, p) in enumerate(variant_rows, start=1):
@@ -12043,6 +12050,16 @@ def get_stock_movements(
         return []
 
     balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
+    is_secondary_branch = bool(
+        eff_branch_id
+        and not db.scalar(
+            select(Branch.id).where(Branch.id == eff_branch_id, Branch.branch_code == "BR-MAIN")
+        )
+    )
+    if is_secondary_branch:
+        variant_rows = [row for row in variant_rows if row[0] in balances]
+        if not variant_rows:
+            return []
 
     # Fetch movements from start_date up to today so we can walk backwards accurately from live StockBalance
     maps = _aggregate_daily_order_and_movement_maps(
