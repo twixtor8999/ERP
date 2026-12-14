@@ -114,7 +114,7 @@ export function WholesaleBulkAddSkuView() {
       const idxSell = hasHeader ? findCol(["selling price", "price", "rate"]) : 3;
       const idxHsn = hasHeader ? findCol(["hsn", "hsn code"]) : 4;
       const idxGst = hasHeader ? findCol(["gst %", "gst", "gst rate"]) : 5;
-      const idxStock = hasHeader ? findCol(["stock", "qty", "opening stock"]) : 6;
+      const idxStock = hasHeader ? findCol(["stock", "current stock", "qty", "opening stock"]) : 6;
 
       const parsed: BulkSkuDraftRow[] = [];
       lines.forEach((line, i) => {
@@ -149,12 +149,10 @@ export function WholesaleBulkAddSkuView() {
       toast.error("Enter at least one SKU Name");
       return;
     }
-    if (!isSecondaryBranch) {
-      const invalidPrice = validRows.find((r) => !(Number(r.selling_price) > 0));
-      if (invalidPrice) {
-        toast.error(`Enter Selling Price > 0 for "${invalidPrice.name}"`);
-        return;
-      }
+    const invalidPrice = validRows.find((r) => Number(r.selling_price) < 0);
+    if (invalidPrice) {
+      toast.error(`Selling Price cannot be negative for "${invalidPrice.name}"`);
+      return;
     }
 
     setSaving(true);
