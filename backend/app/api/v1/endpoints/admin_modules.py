@@ -4157,24 +4157,39 @@ async def import_customers_excel(
 
     org_id = current_user.organization_id
     eff_bid, _is_hq = _resolve_customer_branch_scope(db, org_id, x_branch_id)
-    code_seq = db.scalar(select(func.count(Customer.id)).where(Customer.organization_id == org_id)) or 0
+    phone_stmt = select(Customer.phone).where(Customer.organization_id == org_id)
+    if eff_bid:
+        phone_stmt = phone_stmt.where(Customer.branch_id == eff_bid)
+    existing_phones: set[str] = {
+        (p or "").strip().replace(" ", "")
+        for p in db.scalars(phone_stmt).all()
+        if p
+    }
+    existing_codes: set[str] = {
+        c for c in db.scalars(select(Customer.customer_code).where(Customer.organization_id == org_id)).all() if c
+    }
+    code_seq = len(existing_codes)
 
     created = 0
     skipped = 0
     for r in parsed:
-        name = (r.get("name") or r.get("customer name") or "").strip()
+        name = (r.get("name") or r.get("customer name") or r.get("shop name") or r.get("shop") or "").strip()
         phone = (r.get("phone") or r.get("mobile") or "").strip().replace(" ", "")
         if not name or not phone:
             skipped += 1
             continue
-        exists_stmt = select(Customer).where(Customer.organization_id == org_id, Customer.phone == phone)
-        if eff_bid:
-            exists_stmt = exists_stmt.where(Customer.branch_id == eff_bid)
-        if db.scalar(exists_stmt):
+        if phone in existing_phones:
             skipped += 1
             continue
+        existing_phones.add(phone)
 
         code_seq += 1
+        cust_code = f"CUST-{code_seq:04d}"
+        while cust_code in existing_codes:
+            code_seq += 1
+            cust_code = f"CUST-{code_seq:04d}"
+        existing_codes.add(cust_code)
+
         shop = (r.get("shop name") or r.get("shop") or r.get("company name") or name).strip()
         village = (r.get("village") or r.get("city") or "Bijapur").strip()
         route = (r.get("route") or village or "Main").strip()
@@ -4185,7 +4200,7 @@ async def import_customers_excel(
             id=str(uuid.uuid4()),
             organization_id=org_id,
             branch_id=eff_bid,
-            customer_code=f"CUST-{code_seq:04d}",
+            customer_code=cust_code,
             customer_type="RETAIL",
             company_name=shop,
             first_name=parts[0],
