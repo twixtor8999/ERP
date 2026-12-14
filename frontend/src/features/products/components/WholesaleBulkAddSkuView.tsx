@@ -103,7 +103,7 @@ export function WholesaleBulkAddSkuView() {
         return s || fallback;
       };
 
-      const firstCols = splitCsvLine(lines[0]).map((c) => c.toLowerCase().replace(/\s+/g, " "));
+      const firstCols = splitCsvLine(lines[0] ?? "").map((c) => c.toLowerCase().replace(/\s+/g, " "));
       const findCol = (aliases: string[]): number =>
         firstCols.findIndex((h) => aliases.some((a) => h === a || h.startsWith(`${a} `)));
 
