@@ -66,7 +66,7 @@ export function WholesaleBulkAddSkuView() {
     e.target.value = "";
     if (!file) return;
     try {
-      const text = await file.text();
+      const text = (await file.text()).replace(/^\uFEFF/, "");
       const lines = text
         .split(/\r?\n/)
         .map((l) => l.trim())
