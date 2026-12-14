@@ -3642,7 +3642,34 @@ def list_admin_customers(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    stmt = _scoped_customers_stmt(db, current_user, x_branch_id)
+    org_id = current_user.organization_id
+    eff_bid, is_hq = _resolve_customer_branch_scope(db, org_id, x_branch_id)
+    stmt = select(
+        Customer.id,
+        Customer.customer_code,
+        Customer.first_name,
+        Customer.last_name,
+        Customer.display_name,
+        Customer.company_name,
+        Customer.phone,
+        Customer.email,
+        Customer.gstin,
+        Customer.credit_limit,
+        Customer.current_balance,
+        Customer.is_active,
+        Customer.created_at,
+    ).where(Customer.organization_id == org_id)
+    if is_hq:
+        if eff_bid:
+            stmt = stmt.where(or_(Customer.branch_id.is_(None), Customer.branch_id == eff_bid))
+        else:
+            stmt = stmt.where(Customer.branch_id.is_(None))
+    elif eff_bid:
+        stmt = stmt.where(Customer.branch_id == eff_bid)
+    deleted_customer_ids = _active_deleted_ids(db, org_id, ("customer",))
+    if deleted_customer_ids:
+        stmt = stmt.where(Customer.id.not_in(deleted_customer_ids))
+
     if search and search.strip():
         s = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -3655,15 +3682,25 @@ def list_admin_customers(
                 Customer.customer_code.ilike(s),
             )
         )
-    stmt = stmt.order_by(Customer.created_at.desc()).limit(limit)
-    customers = db.scalars(stmt).unique().all()
+    cust_rows = db.execute(stmt.order_by(Customer.created_at.desc()).limit(limit)).all()
+    if not cust_rows:
+        return []
 
-    vkey_lookup = _route_village_key_lookup(db, current_user.organization_id)
+    cust_ids = [r[0] for r in cust_rows]
+    addr_by_cid: dict[str, tuple[str | None, str | None]] = {}
+    for cid, city, line2 in db.execute(
+        select(CustomerAddress.customer_id, CustomerAddress.city, CustomerAddress.address_line2)
+        .where(CustomerAddress.customer_id.in_(cust_ids))
+        .order_by(CustomerAddress.is_default.desc())
+    ).all():
+        addr_by_cid.setdefault(cid, (city, line2))
+
+    vkey_lookup = _route_village_key_lookup(db, org_id)
 
     kname_by_phone: dict[str, str] = {}
     kname_setting = db.scalar(
         select(OrganizationSetting).where(
-            OrganizationSetting.organization_id == current_user.organization_id,
+            OrganizationSetting.organization_id == org_id,
             OrganizationSetting.setting_key == "customer_kannada_names",
         )
     )
@@ -3676,19 +3713,38 @@ def list_admin_customers(
             pass
 
     res = []
-    for c in customers:
-        full_name = f"{c.first_name} {c.last_name or ''}".strip()
-        disp_name = c.display_name or c.first_name or full_name or "Customer"
-        if not is_valid_real_customer(disp_name, c.phone):
+    for (
+        c_id,
+        c_code,
+        c_first,
+        c_last,
+        c_disp,
+        c_comp,
+        c_phone,
+        c_email,
+        c_gstin,
+        c_credit_limit,
+        c_balance,
+        c_active,
+        c_created_at,
+    ) in cust_rows:
+        full_name = f"{c_first} {c_last or ''}".strip()
+        disp_name = c_disp or c_first or full_name or "Customer"
+        if not is_valid_real_customer(disp_name, c_phone):
             continue
-        company = c.company_name or disp_name
-        addr, village, route = _customer_village_route(c)
+        company = c_comp or disp_name
+        raw_city, raw_line2 = addr_by_cid.get(c_id, (None, None))
+        village = (raw_city or "Bijapur").strip()
+        if "http" in village or "maps" in village:
+            village = "Bijapur"
+        raw_route = (raw_line2 or "").strip()
+        route = raw_route if raw_route and raw_route.lower() != "main" else village
         village_key = vkey_lookup.get((route.lower(), village.lower())) or "Nil"
-        phone_key = (c.phone or "").strip().replace(" ", "")
+        phone_key = (c_phone or "").strip().replace(" ", "")
 
         res.append({
-            "id": c.id,
-            "customer_code": c.customer_code,
+            "id": c_id,
+            "customer_code": c_code,
             "name": disp_name,
             "display_name": disp_name,
             "full_name": full_name,
@@ -3698,13 +3754,13 @@ def list_admin_customers(
             "village": village,
             "village_key": village_key,
             "route": route,
-            "phone": c.phone,
-            "email": c.email,
-            "gstin": c.gstin or "",
-            "credit_limit": float(c.credit_limit),
-            "current_balance": float(c.current_balance),
-            "is_active": c.is_active,
-            "created_at": c.created_at.isoformat() if c.created_at else None,
+            "phone": c_phone,
+            "email": c_email,
+            "gstin": c_gstin or "",
+            "credit_limit": float(c_credit_limit),
+            "current_balance": float(c_balance),
+            "is_active": c_active,
+            "created_at": c_created_at.isoformat() if c_created_at else None,
         })
     return res
 
