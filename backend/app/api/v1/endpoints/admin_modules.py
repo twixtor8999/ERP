@@ -10627,13 +10627,14 @@ def update_crm_order_stage(
 
             # Check if this vehicle has an unclosed trip from a previous day (skip when rolling back to Dispatch)
             today_ist_date = (now_utc + timedelta(hours=5, minutes=30)).date()
-            veh_obj = None if is_rollback_to_dispatch else db.scalar(
+            v_no_norm = "".join(v_no.split()).upper()
+            veh_obj = db.scalar(
                 select(Vehicle).where(
                     Vehicle.organization_id == org_id,
-                    Vehicle.vehicle_number == v_no,
+                    func.upper(func.replace(Vehicle.vehicle_number, " ", "")) == v_no_norm,
                 )
             )
-            if veh_obj:
+            if veh_obj and not is_rollback_to_dispatch:
                 unclosed_prior_trip = db.scalar(
                     select(DeliveryTrip).where(
                         DeliveryTrip.organization_id == org_id,
@@ -10656,17 +10657,11 @@ def update_crm_order_stage(
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
 
             # Auto-create or update today's DeliveryTrip + DeliveryTripStop for the assigned vehicle
-            trip_veh = veh_obj or db.scalar(
-                select(Vehicle).where(
-                    Vehicle.organization_id == org_id,
-                    Vehicle.vehicle_number == v_no,
-                )
-            )
-            if trip_veh and not is_rollback_to_dispatch:
+            if veh_obj:
                 trip = db.scalar(
                     select(DeliveryTrip).where(
                         DeliveryTrip.organization_id == org_id,
-                        DeliveryTrip.vehicle_id == trip_veh.id,
+                        DeliveryTrip.vehicle_id == veh_obj.id,
                         DeliveryTrip.trip_date == today_ist_date,
                         DeliveryTrip.status != "COMPLETED",
                     )
@@ -10678,7 +10673,7 @@ def update_crm_order_stage(
                         organization_id=org_id,
                         branch_id=order.branch_id,
                         trip_number=trip_num,
-                        vehicle_id=trip_veh.id,
+                        vehicle_id=veh_obj.id,
                         driver_id=None,
                         trip_date=today_ist_date,
                         route_name=(order.shipping_city or "Bijapur")[:100],

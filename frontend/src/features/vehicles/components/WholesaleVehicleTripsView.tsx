@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { VEHICLE_ACTION_CODES } from "@/features/roles/constants";
 import {
@@ -25,6 +26,7 @@ import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 export function WholesaleVehicleTripsView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
+  const activeBranchId = useBranchStore((s) => s.activeBranch?.id);
   const canTripsEdit = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_EDIT);
   const canTripsExport = hasActionPermission(currentUser, VEHICLE_ACTION_CODES.TRIPS_EXPORT);
   const [trips, setTrips] = useState<VehicleTripRecord[]>(() => getStoredTrips());
@@ -39,29 +41,39 @@ export function WholesaleVehicleTripsView() {
   const [selectedTripToEdit, setSelectedTripToEdit] = useState<VehicleTripRecord | null>(null);
   const [selectedTripForDetails, setSelectedTripForDetails] = useState<VehicleTripRecord | null>(null);
 
-  // Sync trips from Railway backend + storage when trips are created or updated
-  useEffect(() => {
-    loadTripsFromApi().then((data) => {
-      if (data && data.trips && data.trips.length > 0) {
-        setTrips(data.trips);
-        const dates = data.trips.map((t) => t.date).filter(Boolean).sort();
-        const firstDate = dates[0];
-        if (firstDate) {
-          setFromDate((prev) => (firstDate < prev ? firstDate : prev));
+  const refreshTrips = () => {
+    loadTripsFromApi()
+      .then((data) => {
+        if (data && data.trips) {
+          setTrips(data.trips);
+          if (data.trips.length > 0) {
+            const dates = data.trips.map((t) => t.date).filter(Boolean).sort();
+            const firstDate = dates[0];
+            if (firstDate) {
+              setFromDate((prev) => (firstDate < prev ? firstDate : prev));
+            }
+          }
         }
-      }
-      if (data?.inProgressAlert) setInProgressAlert(data.inProgressAlert);
-    }).catch(() => { /* keep local */ });
+        if (data?.inProgressAlert) setInProgressAlert(data.inProgressAlert);
+      })
+      .catch(() => { /* keep local */ });
+  };
+
+  // Sync trips from Railway backend + storage when trips are created, updated, or branch changes
+  useEffect(() => {
+    refreshTrips();
     const handleTripsUpdated = () => {
-      setTrips(getStoredTrips());
+      refreshTrips();
     };
     window.addEventListener("vehicle_trips_updated", handleTripsUpdated);
+    window.addEventListener("settlements_updated", handleTripsUpdated);
     window.addEventListener("storage", handleTripsUpdated);
     return () => {
       window.removeEventListener("vehicle_trips_updated", handleTripsUpdated);
+      window.removeEventListener("settlements_updated", handleTripsUpdated);
       window.removeEventListener("storage", handleTripsUpdated);
     };
-  }, []);
+  }, [activeBranchId]);
 
   const filteredTrips = useMemo(() => {
     return trips.filter((t) => {
@@ -224,7 +236,10 @@ export function WholesaleVehicleTripsView() {
             />
             <button
               type="button"
-              onClick={() => toast.success("Filtered vehicle trips")}
+              onClick={() => {
+                refreshTrips();
+                toast.success("Filtered vehicle trips");
+              }}
               className="px-3 py-1 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded transition-colors"
             >
               Submit
