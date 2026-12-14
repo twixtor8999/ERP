@@ -834,3 +834,36 @@ def switch_branch(
         access_token=new_context.access_token or "",
         context=new_context,
     )
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+@router.post("/change-password")
+def change_own_password(
+    payload: ChangePasswordRequest,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Allow an authenticated user to change their own password."""
+    user = db.get(User, current_user.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not user.password_hash or not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+
+    user.password_hash = hash_password(payload.new_password.strip())
+    db.add(
+        AuditLog(
+            id=generate_uuid(),
+            organization_id=current_user.organization_id,
+            user_id=current_user.user_id,
+            action="SELF_PASSWORD_CHANGE",
+            entity_type="user",
+            entity_id=user.id,
+        )
+    )
+    db.commit()
+    return {"message": "Password updated successfully"}

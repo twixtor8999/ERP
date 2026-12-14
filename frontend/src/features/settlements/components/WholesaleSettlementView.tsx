@@ -1087,7 +1087,23 @@ export function WholesaleSettlementView() {
             Back
           </button>
           <button
-            onClick={() => toast.info("Move back action requested")}
+            onClick={async () => {
+              const targetOrder = selectedInvoiceOrder as SettlementInvoiceOrder & { id?: string };
+              const orderId = targetOrder?.id || targetOrder?.orderNo;
+              if (!orderId) return;
+              try {
+                await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
+                  stage: "dispatch",
+                  order_no: selectedInvoiceOrder.orderNo,
+                });
+                toast.success(`Order ${selectedInvoiceOrder.orderNo} moved back to Dispatch`);
+                setSelectedInvoiceOrder(null);
+                window.dispatchEvent(new Event("settlements_updated"));
+                window.dispatchEvent(new Event("crm_order_placed"));
+              } catch (err: any) {
+                toast.error(err?.response?.data?.detail || "Failed to move order back to Dispatch");
+              }
+            }}
             className="px-5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
           >
             Move back

@@ -6609,16 +6609,32 @@ export function CrmTelecallerPortalPage() {
                           className="h-8 text-xs rounded-xl"
                         />
                         <Button
-                          onClick={() => {
-                            if (!newPassword || newPassword !== confirmPassword) {
-                              toast.error("Passwords do not match or are empty");
+                          onClick={async () => {
+                            if (!oldPassword) {
+                              toast.error("Please enter your current password");
                               return;
                             }
-                            toast.success("Password Updated Successfully");
-                            setOldPassword("");
-                            setNewPassword("");
-                            setConfirmPassword("");
-                            setShowResetPassword(false);
+                            if (!newPassword || newPassword.trim().length < 6) {
+                              toast.error("New password must be at least 6 characters");
+                              return;
+                            }
+                            if (newPassword !== confirmPassword) {
+                              toast.error("Passwords do not match");
+                              return;
+                            }
+                            try {
+                              await apiClient.post("/api/v1/auth/change-password", {
+                                current_password: oldPassword,
+                                new_password: newPassword.trim(),
+                              });
+                              toast.success("Password Updated Successfully");
+                              setOldPassword("");
+                              setNewPassword("");
+                              setConfirmPassword("");
+                              setShowResetPassword(false);
+                            } catch (err: any) {
+                              toast.error(err?.response?.data?.detail || "Failed to update password");
+                            }
                           }}
                           className="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold py-2 rounded-xl text-xs cursor-pointer active:scale-95"
                         >
