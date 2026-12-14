@@ -1,11 +1,18 @@
 import { Suspense, lazy, useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package, Pencil } from "lucide-react";
+import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package, Pencil, Building2, X } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { useAuthStore } from "@/stores/auth.store";
-import { getCachedRoles, setCachedRoles, type RoleItem } from "../constants";
+import { getCachedRoles, setCachedRoles, type RoleItem, type AssignedUserSummary } from "../constants";
 import { toast } from "sonner";
+
+interface BranchOption {
+  id: string;
+  branch_code: string;
+  branch_name: string;
+  is_active?: boolean;
+}
 
 const LazyRollManagementPage = lazy(() =>
   import("@/features/rolls").then((m) => ({ default: m.RollManagementPage }))
@@ -22,6 +29,45 @@ export function RolesManagementPage() {
   const [loading, setLoading] = useState(!initialCached);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [savingRoleUserId, setSavingRoleUserId] = useState<string | null>(null);
+  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [branchModalUser, setBranchModalUser] = useState<AssignedUserSummary | null>(null);
+  const [draftBranchIds, setDraftBranchIds] = useState<string[]>([]);
+  const [savingBranches, setSavingBranches] = useState(false);
+
+  const openBranchModal = (user: AssignedUserSummary) => {
+    setBranchModalUser(user);
+    setDraftBranchIds(Array.isArray(user.branch_ids) ? [...user.branch_ids] : []);
+  };
+
+  const toggleDraftBranch = (branchId: string) => {
+    setDraftBranchIds((prev) =>
+      prev.includes(branchId) ? prev.filter((id) => id !== branchId) : [...prev, branchId]
+    );
+  };
+
+  const handleSaveUserBranches = async () => {
+    if (!branchModalUser) return;
+    if (draftBranchIds.length === 0) {
+      toast.error("Select at least one branch");
+      return;
+    }
+    setSavingBranches(true);
+    try {
+      await apiClient.put(`/api/v1/admin/roles/users/${branchModalUser.id}/branches`, {
+        branch_ids: draftBranchIds,
+      });
+      const res = await apiClient.get("/api/v1/admin/roles");
+      const list: RoleItem[] = Array.isArray(res.data) ? res.data : [];
+      setRoles(list);
+      setCachedRoles(orgId, list);
+      toast.success(`Updated branch access for ${branchModalUser.full_name}`);
+      setBranchModalUser(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to update branch access");
+    } finally {
+      setSavingBranches(false);
+    }
+  };
 
   const handleChangeUserRole = async (userId: string, userName: string, newRoleId: string, currentRoleId: string) => {
     if (!newRoleId || newRoleId === currentRoleId) {
@@ -52,11 +98,16 @@ export function RolesManagementPage() {
       const hasCached = Boolean(getCachedRoles(orgId));
       try {
         if (!hasCached) setLoading(true);
-        const res = await apiClient.get("/api/v1/admin/roles");
+        const [res, brRes] = await Promise.all([
+          apiClient.get("/api/v1/admin/roles"),
+          apiClient.get("/api/v1/admin/branches").catch(() => ({ data: [] })),
+        ]);
         if (cancelled) return;
         const list: RoleItem[] = Array.isArray(res.data) ? res.data : [];
         setRoles(list);
         setCachedRoles(orgId, list);
+        const brList: BranchOption[] = Array.isArray(brRes.data) ? brRes.data : [];
+        setBranches(brList.filter((b) => b.is_active !== false));
       } catch {
         if (!cancelled && !hasCached) toast.error("Failed to load roles");
       } finally {
@@ -221,6 +272,17 @@ export function RolesManagementPage() {
                                     {u.phone}
                                   </span>
                                 )}
+                                {!isLockedAdmin && branches.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openBranchModal(u)}
+                                    title={`Manage branch access for ${u.full_name} (${u.branch_ids?.length || 0} branches)`}
+                                    className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-indigo-600 hover:bg-indigo-50 cursor-pointer text-[10px] font-bold"
+                                  >
+                                    <Building2 className="w-3 h-3" />
+                                    {u.branch_ids && u.branch_ids.length > 0 ? u.branch_ids.length : ""}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -275,6 +337,73 @@ export function RolesManagementPage() {
             )}
           </div>
         </>
+      )}
+
+      {branchModalUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-indigo-600" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Branch Access</h3>
+                  <p className="text-xs text-slate-500">{branchModalUser.full_name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBranchModalUser(null)}
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2 max-h-72 overflow-y-auto">
+              {branches.map((b) => {
+                const checked = draftBranchIds.includes(b.id);
+                return (
+                  <label
+                    key={b.id}
+                    className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition ${
+                      checked
+                        ? "border-indigo-300 bg-indigo-50/60"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleDraftBranch(b.id)}
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span className="text-xs font-semibold text-slate-800">{b.branch_name}</span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-500">{b.branch_code}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBranchModalUser(null)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingBranches || draftBranchIds.length === 0}
+                onClick={handleSaveUserBranches}
+                className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#132038] hover:bg-[#1c2e4f] disabled:opacity-50 text-white cursor-pointer inline-flex items-center gap-1.5"
+              >
+                {savingBranches && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Save Branches
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

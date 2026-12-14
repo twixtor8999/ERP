@@ -6,6 +6,7 @@ export interface AssignedUserSummary {
   phone?: string | null;
   email?: string | null;
   is_active: boolean;
+  branch_ids?: string[];
 }
 
 export interface RoleItem {
