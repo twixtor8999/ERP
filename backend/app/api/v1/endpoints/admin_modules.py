@@ -1483,11 +1483,37 @@ def import_product_batch(
         db.add(warehouse)
         db.flush()
 
-    # Load categories, uoms, taxes
+    # Preload org-wide lookup maps in bulk (avoids N+1 queries & duplicate inserts across 250+ row imports)
+    org_id = current_user.organization_id
     is_secondary_import = bool(branch and branch.branch_code != "BR-MAIN")
-    cats = {c.name.lower(): c.id for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == current_user.organization_id)).all()}
-    uoms = {u.code.upper(): u.id for u in db.scalars(select(UnitOfMeasure).where(UnitOfMeasure.organization_id == current_user.organization_id)).all()}
+    cats = {c.name.lower(): c.id for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
+    uoms = {u.code.upper(): u.id for u in db.scalars(select(UnitOfMeasure).where(UnitOfMeasure.organization_id == org_id)).all()}
     def_uom_id = next(iter(uoms.values()), None)
+    taxes_by_hsn = {
+        t.hsn_sac_code.strip(): t.id
+        for t in db.scalars(select(ProductTaxConfiguration).where(ProductTaxConfiguration.organization_id == org_id)).all()
+        if t.hsn_sac_code
+    }
+    org_products = db.scalars(select(Product).where(Product.organization_id == org_id)).all()
+    products_by_name: dict[str, Product] = {p.name: p for p in org_products if p.name}
+    products_by_code: dict[str, Product] = {p.code: p for p in org_products if p.code}
+    variants_by_prod: dict[str, ProductVariant] = {}
+    for v in db.scalars(
+        select(ProductVariant).join(Product, ProductVariant.product_id == Product.id).where(Product.organization_id == org_id)
+    ).all():
+        variants_by_prod.setdefault(v.product_id, v)
+    existing_sb_variant_ids: set[str] = (
+        set(
+            db.scalars(
+                select(StockBalance.product_variant_id).where(
+                    StockBalance.organization_id == org_id,
+                    StockBalance.warehouse_id == warehouse.id,
+                )
+            ).all()
+        )
+        if warehouse
+        else set()
+    )
 
     created_count = 0
     updated_count = 0
@@ -1501,32 +1527,11 @@ def import_product_batch(
         p_sku = (row.sku or p_code).strip().upper()
         p_bc = (row.barcode or p_sku).strip()
 
-        # Category
         cat_id = cats.get(row.category.strip().lower()) if row.category else None
-
-        # UOM
         uom_id = uoms.get((row.uom or "PCS").strip().upper(), def_uom_id)
+        tax_id = taxes_by_hsn.get(row.hsn.strip()) if row.hsn else None
 
-        # Tax
-        tax_id = None
-        if row.hsn:
-            tax_match = db.scalar(select(ProductTaxConfiguration).where(
-                ProductTaxConfiguration.organization_id == current_user.organization_id,
-                ProductTaxConfiguration.hsn_sac_code == row.hsn.strip(),
-            ))
-            if tax_match:
-                tax_id = tax_match.id
-
-        if has_explicit_code:
-            prod = db.scalar(select(Product).where(
-                Product.organization_id == current_user.organization_id,
-                (Product.code == p_code) | (Product.name == p_name),
-            ))
-        else:
-            prod = db.scalar(select(Product).where(
-                Product.organization_id == current_user.organization_id,
-                Product.name == p_name,
-            ))
+        prod = (products_by_code.get(p_code) or products_by_name.get(p_name)) if has_explicit_code else products_by_name.get(p_name)
 
         cost_val = Decimal(str(row.cost_price or 0.0))
         price_val = Decimal(str(row.selling_price))
@@ -1536,7 +1541,7 @@ def import_product_batch(
         if not prod:
             prod = Product(
                 id=str(uuid.uuid4()),
-                organization_id=current_user.organization_id,
+                organization_id=org_id,
                 name=p_name,
                 code=p_code,
                 display_name=row.display_name or p_name,
@@ -1550,7 +1555,8 @@ def import_product_batch(
                 is_active=True,
             )
             db.add(prod)
-            db.flush()
+            products_by_name[p_name] = prod
+            products_by_code[p_code] = prod
 
             variant = ProductVariant(
                 id=str(uuid.uuid4()),
@@ -1566,12 +1572,12 @@ def import_product_batch(
                 is_active=True,
             )
             db.add(variant)
-            db.flush()
+            variants_by_prod[prod.id] = variant
 
-            if warehouse and branch:
+            if warehouse and branch and variant.id not in existing_sb_variant_ids:
                 db.add(StockBalance(
                     id=str(uuid.uuid4()),
-                    organization_id=current_user.organization_id,
+                    organization_id=org_id,
                     warehouse_id=warehouse.id,
                     branch_id=branch.id,
                     product_variant_id=variant.id,
@@ -1579,38 +1585,32 @@ def import_product_batch(
                     quantity_reserved=Decimal("0.0000"),
                     quantity_available=Decimal("0.0000"),
                 ))
+                existing_sb_variant_ids.add(variant.id)
             created_count += 1
         else:
             if row.display_name:
                 prod.display_name = row.display_name
             if cat_id:
                 prod.category_id = cat_id
-            variant = db.scalar(select(ProductVariant).where(ProductVariant.product_id == prod.id))
+            variant = variants_by_prod.get(prod.id)
             if variant:
                 if not is_secondary_import:
                     variant.cost_price = cost_val
                     variant.selling_price = price_val
                     variant.mrp = mrp_val
                     variant.wholesale_price = ws_val
-                if warehouse and branch:
-                    existing_sb = db.scalar(
-                        select(StockBalance.id).where(
-                            StockBalance.organization_id == current_user.organization_id,
-                            StockBalance.warehouse_id == warehouse.id,
-                            StockBalance.product_variant_id == variant.id,
-                        )
-                    )
-                    if not existing_sb:
-                        db.add(StockBalance(
-                            id=str(uuid.uuid4()),
-                            organization_id=current_user.organization_id,
-                            warehouse_id=warehouse.id,
-                            branch_id=branch.id,
-                            product_variant_id=variant.id,
-                            quantity_on_hand=Decimal("0.0000"),
-                            quantity_reserved=Decimal("0.0000"),
-                            quantity_available=Decimal("0.0000"),
-                        ))
+                if warehouse and branch and variant.id not in existing_sb_variant_ids:
+                    db.add(StockBalance(
+                        id=str(uuid.uuid4()),
+                        organization_id=org_id,
+                        warehouse_id=warehouse.id,
+                        branch_id=branch.id,
+                        product_variant_id=variant.id,
+                        quantity_on_hand=Decimal("0.0000"),
+                        quantity_reserved=Decimal("0.0000"),
+                        quantity_available=Decimal("0.0000"),
+                    ))
+                    existing_sb_variant_ids.add(variant.id)
             updated_count += 1
 
     db.commit()
