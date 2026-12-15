@@ -7745,60 +7745,90 @@ class CompleteTripPayload(TripExpensesPayload):
     notes: str | None = None
 
 
-# (kind, amount attribute, expense category, sub category, paid_to); BILL tag = TRIP-<trip id>[-KIND]
+# Consolidated trip expense tag = [BILL:TRIP-<trip id>]
 _TRIP_EXPENSE_KINDS = (
-    ("", "driver_allowance", "Vehicle Rent", "Trip Vehicle Rent", None),
-    ("-FUEL", "fuel_expense", "Vehicle Fuel & Diesel", "Trip Diesel Expense", "Petrol Pump / Fuel"),
-    ("-TOLL", "toll_expense", "Vehicle Toll & Other", "Trip Toll / Loading / Other", "Toll / Loading / Other"),
+    ("", "driver_allowance", "Vehicle Rent", "Trip Vehicle Expense", None),
 )
 
 
 def _sync_trip_expenses(db: Session, trip: DeliveryTrip) -> None:
-    """Mirror a trip's rent / diesel / toll into Expenses exactly once per trip (update in place on re-save)."""
+    """Mirror a trip's combined rent + diesel + toll into a single Expense row per trip (update in place on re-save)."""
     vehicle = db.get(Vehicle, trip.vehicle_id) if trip.vehicle_id else None
     veh_no = vehicle.vehicle_number if vehicle else (trip.route_name or "")
-    for suffix, attr, cat_name, sub_name, paid_to in _TRIP_EXPENSE_KINDS:
-        amount = Decimal(str(getattr(trip, attr) or 0)).quantize(Decimal("0.01"))
-        bill = f"TRIP-{trip.id}{suffix}"
-        existing = db.scalars(
-            select(Expense).where(
-                Expense.organization_id == trip.organization_id,
+
+    rent = Decimal(str(trip.driver_allowance or 0)).quantize(Decimal("0.01"))
+    fuel = Decimal(str(trip.fuel_expense or 0)).quantize(Decimal("0.01"))
+    toll = Decimal(str(trip.toll_expense or 0)).quantize(Decimal("0.01"))
+    total = (rent + fuel + toll).quantize(Decimal("0.01"))
+
+    bill = f"TRIP-{trip.id}"
+    existing = db.scalars(
+        select(Expense).where(
+            Expense.organization_id == trip.organization_id,
+            or_(
                 Expense.description.like(f"%[BILL:{bill}]%"),
-            )
-        ).all()
-        if amount <= 0:
-            for e in existing:
-                db.delete(e)
-            continue
-        desc = (
-            f"[MODE:Cash] [CAT:{cat_name}] [SUB:{sub_name}] [VEH:{veh_no}] [BILL:{bill}] "
-            f"{sub_name} for {veh_no} on {trip.trip_date.isoformat()} ({trip.trip_number})"
+                Expense.description.like(f"%[BILL:{bill}-FUEL]%"),
+                Expense.description.like(f"%[BILL:{bill}-TOLL]%"),
+            ),
         )
-        if existing:
-            keep, *dupes = existing
-            for e in dupes:
+    ).all()
+
+    if total <= 0:
+        for e in existing:
+            db.delete(e)
+        return
+
+    def _fmt(val: Decimal) -> str:
+        return f"{int(val):,}" if val == val.to_integral_value() else f"{val:,.2f}"
+
+    parts = []
+    if rent > 0:
+        parts.append(f"Rent ₹{_fmt(rent)}")
+    if fuel > 0:
+        parts.append(f"Diesel ₹{_fmt(fuel)}")
+    if toll > 0:
+        parts.append(f"Toll ₹{_fmt(toll)}")
+    breakdown = " + ".join(parts)
+
+    cat_name = "Vehicle Rent"
+    sub_name = "Trip Vehicle Expense"
+    desc = (
+        f"[MODE:Cash] [CAT:{cat_name}] [SUB:{sub_name}] [VEH:{veh_no}] [BILL:{bill}] "
+        f"Trip Expense for {veh_no} on {trip.trip_date.isoformat()} ({trip.trip_number})"
+        + (f" · {breakdown}" if breakdown else "")
+    )
+    cat_id = _get_or_create_expense_category(db, trip.organization_id, cat_name).id
+    paid_to = f"Vehicle ({veh_no})" if veh_no else "Vehicle Expense"
+
+    if existing:
+        primary = next((e for e in existing if f"[BILL:{bill}]" in (e.description or "")), existing[0])
+        for e in existing:
+            if e.id != primary.id:
                 db.delete(e)
-            keep.amount = keep.total_amount = amount
-            keep.expense_date = trip.trip_date
-            keep.description = desc
-            continue
-        db.add(
-            Expense(
-                id=str(uuid.uuid4()),
-                organization_id=trip.organization_id,
-                branch_id=trip.branch_id,
-                category_id=_get_or_create_expense_category(db, trip.organization_id, cat_name).id,
-                expense_number=_next_expense_number(db, trip.organization_id),
-                expense_date=trip.trip_date,
-                amount=amount,
-                tax_amount=Decimal("0.00"),
-                total_amount=amount,
-                paid_to=paid_to or f"Vehicle Owner ({veh_no})",
-                description=desc,
-                status="APPROVED",
-            )
+        primary.category_id = cat_id
+        primary.amount = primary.total_amount = total
+        primary.expense_date = trip.trip_date
+        primary.paid_to = paid_to
+        primary.description = desc
+        return
+
+    db.add(
+        Expense(
+            id=str(uuid.uuid4()),
+            organization_id=trip.organization_id,
+            branch_id=trip.branch_id,
+            category_id=cat_id,
+            expense_number=_next_expense_number(db, trip.organization_id),
+            expense_date=trip.trip_date,
+            amount=total,
+            tax_amount=Decimal("0.00"),
+            total_amount=total,
+            paid_to=paid_to,
+            description=desc,
+            status="APPROVED",
         )
-        db.flush()
+    )
+    db.flush()
 
 
 def _apply_trip_expenses(trip: DeliveryTrip, payload: TripExpensesPayload) -> None:
