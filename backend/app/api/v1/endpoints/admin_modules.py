@@ -568,10 +568,23 @@ def _resolve_tax_config_id(
 @router.post("/products", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin_user)])
 def create_admin_product(
     payload: CreateProductPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     check_product_manage_permission(current_user)
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    branch = (
+        db.scalar(select(Branch).where(Branch.id == eff_branch_id, Branch.organization_id == current_user.organization_id))
+        if eff_branch_id
+        else db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
+    )
+    warehouse = (
+        _get_or_create_branch_warehouse(db, current_user.organization_id, branch.id)
+        if branch
+        else None
+    )
+    is_secondary_branch = bool(branch and branch.branch_code != "BR-MAIN")
 
     # Resolve product code if omitted
     prod_code = (payload.code or "").strip().upper()
@@ -611,6 +624,71 @@ def create_admin_product(
         min_selling_price=min_price_val,
     )
 
+    if is_secondary_branch and branch and warehouse:
+        existing_prod = db.scalar(
+            select(Product).where(
+                Product.organization_id == current_user.organization_id,
+                or_(
+                    func.lower(Product.name) == payload.name.strip().lower(),
+                    Product.code == prod_code,
+                ),
+            )
+        )
+        if existing_prod:
+            existing_var = db.scalar(select(ProductVariant).where(ProductVariant.product_id == existing_prod.id))
+            if existing_var:
+                already_in_branch = db.scalar(
+                    select(StockBalance.id).where(
+                        StockBalance.organization_id == current_user.organization_id,
+                        StockBalance.warehouse_id == warehouse.id,
+                        StockBalance.product_variant_id == existing_var.id,
+                    )
+                )
+                if already_in_branch:
+                    raise HTTPException(status_code=400, detail=f"SKU '{existing_prod.name}' is already in this branch")
+                db.add(
+                    StockBalance(
+                        id=str(uuid.uuid4()),
+                        organization_id=current_user.organization_id,
+                        warehouse_id=warehouse.id,
+                        branch_id=branch.id,
+                        product_variant_id=existing_var.id,
+                        quantity_on_hand=initial_variant.initial_stock,
+                        quantity_reserved=Decimal("0.0000"),
+                        quantity_available=initial_variant.initial_stock,
+                    )
+                )
+                if initial_variant.selling_price > Decimal("0.00"):
+                    bps = db.scalar(
+                        select(BranchProductSetting).where(
+                            BranchProductSetting.organization_id == current_user.organization_id,
+                            BranchProductSetting.branch_id == branch.id,
+                            BranchProductSetting.product_variant_id == existing_var.id,
+                        )
+                    )
+                    if bps:
+                        bps.branch_selling_price = initial_variant.selling_price
+                    else:
+                        db.add(
+                            BranchProductSetting(
+                                id=str(uuid.uuid4()),
+                                organization_id=current_user.organization_id,
+                                branch_id=branch.id,
+                                product_variant_id=existing_var.id,
+                                is_available=True,
+                                branch_selling_price=initial_variant.selling_price,
+                            )
+                        )
+                db.commit()
+                return {
+                    "message": "SKU linked to branch successfully",
+                    "product_id": existing_prod.id,
+                    "variant_id": existing_var.id,
+                    "id": existing_prod.id,
+                    "code": existing_prod.code,
+                    "sku": existing_var.sku,
+                }
+
     # Check for duplicate product code or variant SKU
     existing = db.scalar(
         select(Product).where(
@@ -630,10 +708,6 @@ def create_admin_product(
         if payload.initial_variant and payload.initial_variant.sku:
             raise HTTPException(status_code=400, detail=f"SKU '{clean_sku}' already exists")
         clean_sku = f"{clean_sku}-{str(uuid.uuid4())[:4].upper()}"
-
-    # Resolve default warehouse and branch
-    branch = db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
-    warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == current_user.organization_id)) if branch else None
 
     # Resolve category if category_name passed but category_id omitted
     category_id = payload.category_id
