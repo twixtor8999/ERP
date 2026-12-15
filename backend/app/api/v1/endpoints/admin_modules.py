@@ -290,10 +290,12 @@ def list_admin_products(
     )
     stocks_on_hand: dict[str, float] = {}
     stocks_reserved: dict[str, float] = {}
+    branch_cost_by_variant: dict[str, float] = {}
     sb_stmt = select(
         StockBalance.product_variant_id,
         func.sum(StockBalance.quantity_on_hand),
         func.sum(StockBalance.quantity_reserved),
+        func.max(StockBalance.average_unit_cost),
     ).where(StockBalance.organization_id == current_user.organization_id)
     if effective_branch_id:
         sb_stmt = sb_stmt.where(StockBalance.branch_id == effective_branch_id)
@@ -302,9 +304,10 @@ def list_admin_products(
             sb_stmt = sb_stmt.where(StockBalance.branch_id.in_(current_user.allowed_branch_ids))
         else:
             sb_stmt = sb_stmt.where(StockBalance.branch_id == "__NO_BRANCH__")
-    for vid, on_hand, reserved in db.execute(sb_stmt.group_by(StockBalance.product_variant_id)).all():
+    for vid, on_hand, reserved, avg_cost in db.execute(sb_stmt.group_by(StockBalance.product_variant_id)).all():
         stocks_on_hand[vid] = float(on_hand or 0)
         stocks_reserved[vid] = float(reserved or 0)
+        branch_cost_by_variant[vid] = float(avg_cost or 0)
     branch_variant_ids = set(stocks_on_hand.keys())
 
     # Alternate barcodes of THIS organisation only (was: every barcode in the database)
@@ -327,15 +330,22 @@ def list_admin_products(
     for v in all_variants:
         variants_by_prod.setdefault(v.product_id, []).append(v)
 
-    # Minimum stock alert level per variant (branch-scoped setting; highest across branches for "all")
-    min_stock_stmt = select(BranchProductSetting.product_variant_id, func.max(BranchProductSetting.branch_min_stock)).where(
+    # Minimum stock alert & branch selling price per variant
+    min_stock_stmt = select(
+        BranchProductSetting.product_variant_id,
+        func.max(BranchProductSetting.branch_min_stock),
+        func.max(BranchProductSetting.branch_selling_price),
+    ).where(
         BranchProductSetting.organization_id == current_user.organization_id
     )
     if effective_branch_id:
         min_stock_stmt = min_stock_stmt.where(BranchProductSetting.branch_id == effective_branch_id)
-    min_stock_by_variant: dict[str, Any] = dict(
-        db.execute(min_stock_stmt.group_by(BranchProductSetting.product_variant_id)).all()
-    )
+    min_stock_by_variant: dict[str, Any] = {}
+    branch_sell_by_variant: dict[str, float] = {}
+    for vid, b_min, b_sell in db.execute(min_stock_stmt.group_by(BranchProductSetting.product_variant_id)).all():
+        min_stock_by_variant[vid] = b_min
+        if b_sell is not None:
+            branch_sell_by_variant[vid] = float(b_sell)
 
     for p in products:
         variants = variants_by_prod.get(p.id, [])
@@ -405,11 +415,11 @@ def list_admin_products(
                     "sku": v.sku,
                     "barcode": v.barcode,
                     "alternate_barcodes": alt_barcodes.get(v.id, []),
-                    "cost_price": float(v.cost_price),
-                    "selling_price": float(v.selling_price),
-                    "mrp": float(v.mrp or v.selling_price),
-                    "wholesale_price": float(v.wholesale_price or 0.0),
-                    "min_selling_price": float(v.min_selling_price or 0.0),
+                    "cost_price": branch_cost_by_variant.get(v.id, 0.0) if is_secondary_branch else float(v.cost_price),
+                    "selling_price": branch_sell_by_variant.get(v.id, 0.0) if is_secondary_branch else float(v.selling_price),
+                    "mrp": branch_sell_by_variant.get(v.id, 0.0) if is_secondary_branch else float(v.mrp or v.selling_price),
+                    "wholesale_price": branch_sell_by_variant.get(v.id, 0.0) if is_secondary_branch else float(v.wholesale_price or 0.0),
+                    "min_selling_price": branch_cost_by_variant.get(v.id, 0.0) if is_secondary_branch else float(v.min_selling_price or 0.0),
                     "stock_on_hand": stocks_on_hand.get(v.id, 0.0),
                     "closing_stock": stocks_on_hand.get(v.id, 0.0),
                     "stock_reserved": stocks_reserved.get(v.id, 0.0),
@@ -777,10 +787,18 @@ def _resolve_category_id_by_name(db: Session, org_id: str, name: str) -> str | N
 def update_admin_product(
     product_id: str,
     payload: UpdateProductPayload,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     check_product_manage_permission(current_user)
+    eff_branch_id, _ = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    is_secondary_branch = bool(
+        eff_branch_id
+        and not db.scalar(
+            select(Branch.id).where(Branch.id == eff_branch_id, Branch.branch_code == "BR-MAIN")
+        )
+    )
 
     product = db.scalar(
         select(Product).where(
@@ -893,16 +911,52 @@ def update_admin_product(
                 min_selling_price=new_min,
             )
 
-        if payload.cost_price is not None:
-            variant.cost_price = payload.cost_price
-        if payload.selling_price is not None:
-            variant.selling_price = payload.selling_price
-        if payload.mrp is not None or auto_bump_mrp:
-            variant.mrp = new_mrp
-        if payload.wholesale_price is not None:
-            variant.wholesale_price = payload.wholesale_price
-        if payload.min_selling_price is not None:
-            variant.min_selling_price = payload.min_selling_price
+        if is_secondary_branch and eff_branch_id:
+            if payload.selling_price is not None:
+                bps = db.scalar(
+                    select(BranchProductSetting).where(
+                        BranchProductSetting.organization_id == current_user.organization_id,
+                        BranchProductSetting.branch_id == eff_branch_id,
+                        BranchProductSetting.product_variant_id == variant.id,
+                    )
+                )
+                if bps:
+                    bps.branch_selling_price = payload.selling_price
+                else:
+                    db.add(
+                        BranchProductSetting(
+                            id=str(uuid.uuid4()),
+                            organization_id=current_user.organization_id,
+                            branch_id=eff_branch_id,
+                            product_variant_id=variant.id,
+                            is_available=True,
+                            branch_selling_price=payload.selling_price,
+                        )
+                    )
+            if payload.cost_price is not None:
+                br_wh = _get_or_create_branch_warehouse(db, current_user.organization_id, eff_branch_id)
+                if br_wh:
+                    br_sb = db.scalar(
+                        select(StockBalance).where(
+                            StockBalance.organization_id == current_user.organization_id,
+                            StockBalance.warehouse_id == br_wh.id,
+                            StockBalance.product_variant_id == variant.id,
+                        )
+                    )
+                    if br_sb:
+                        br_sb.average_unit_cost = payload.cost_price
+                        br_sb.total_value = Decimal(str(br_sb.quantity_on_hand or 0)) * payload.cost_price
+        else:
+            if payload.cost_price is not None:
+                variant.cost_price = payload.cost_price
+            if payload.selling_price is not None:
+                variant.selling_price = payload.selling_price
+            if payload.mrp is not None or auto_bump_mrp:
+                variant.mrp = new_mrp
+            if payload.wholesale_price is not None:
+                variant.wholesale_price = payload.wholesale_price
+            if payload.min_selling_price is not None:
+                variant.min_selling_price = payload.min_selling_price
 
         # Alternate barcodes
         if payload.alternate_barcodes is not None:
@@ -925,8 +979,17 @@ def update_admin_product(
 
         # Auditable Stock adjustment (Phase 5)
         if payload.stock_adjustment is not None and payload.stock_adjustment != Decimal("0.00"):
-            branch = db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
-            warehouse = db.scalar(select(Warehouse).where(Warehouse.organization_id == current_user.organization_id))
+            target_bid = eff_branch_id or current_user.active_branch_id
+            branch = (
+                db.scalar(select(Branch).where(Branch.id == target_bid, Branch.organization_id == current_user.organization_id))
+                if target_bid
+                else db.scalar(select(Branch).where(Branch.organization_id == current_user.organization_id))
+            )
+            warehouse = (
+                _get_or_create_branch_warehouse(db, current_user.organization_id, branch.id)
+                if branch
+                else db.scalar(select(Warehouse).where(Warehouse.organization_id == current_user.organization_id))
+            )
             if branch and warehouse:
                 stock_bal = db.scalar(
                     select(StockBalance).where(
@@ -6591,6 +6654,12 @@ def receive_purchase_stock(
         if already_received:
             return {"updated": 0, "already_received": True, "invoice_no": inv_num_check}
 
+    is_secondary_receive = bool(
+        eff_branch_id
+        and not db.scalar(
+            select(Branch.id).where(Branch.id == eff_branch_id, Branch.branch_code == "BR-MAIN")
+        )
+    )
     updated_count = 0
     touched_variant_ids: list[str] = []
     touched_branch_id: str | None = warehouse.branch_id if warehouse else None
@@ -6652,11 +6721,34 @@ def receive_purchase_stock(
         else:
             opening_on_hand = Decimal("0.0000")
             closing_on_hand = item.qty
-        if item.cost_price > Decimal("0.00"):
-            variant.cost_price = item.cost_price
-        if item.selling_price is not None and item.selling_price > Decimal("0.00"):
-            variant.selling_price = item.selling_price
-            variant.wholesale_price = item.selling_price
+        if is_secondary_receive and warehouse and warehouse.branch_id:
+            if item.selling_price is not None and item.selling_price > Decimal("0.00"):
+                bps = db.scalar(
+                    select(BranchProductSetting).where(
+                        BranchProductSetting.organization_id == org_id,
+                        BranchProductSetting.branch_id == warehouse.branch_id,
+                        BranchProductSetting.product_variant_id == variant.id,
+                    )
+                )
+                if bps:
+                    bps.branch_selling_price = item.selling_price
+                else:
+                    db.add(
+                        BranchProductSetting(
+                            id=str(uuid.uuid4()),
+                            organization_id=org_id,
+                            branch_id=warehouse.branch_id,
+                            product_variant_id=variant.id,
+                            is_available=True,
+                            branch_selling_price=item.selling_price,
+                        )
+                    )
+        else:
+            if item.cost_price > Decimal("0.00"):
+                variant.cost_price = item.cost_price
+            if item.selling_price is not None and item.selling_price > Decimal("0.00"):
+                variant.selling_price = item.selling_price
+                variant.wholesale_price = item.selling_price
 
         if warehouse:
             record_stock_movement(

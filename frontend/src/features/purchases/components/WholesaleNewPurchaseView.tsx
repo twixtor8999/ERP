@@ -425,12 +425,13 @@ export function WholesaleNewPurchaseView() {
       // Convert stored cost (incl. GST) to excl. GST rate if > 0
       const rateExcl = sku.defaultCost > 0 ? Number((sku.defaultCost / (1 + gst / 100)).toFixed(2)) : "";
       const grnIncl = typeof rateExcl === "number" ? rateExcl * (1 + gst / 100) : 0;
+      const hasExistingSell = sku.defaultSell > 0;
       const autoSell = cur.sellingManuallyEdited
         ? cur.sellingRate
-        : sku.defaultSell > 0
+        : hasExistingSell
         ? sku.defaultSell
         : grnIncl > 0
-        ? Number((grnIncl * 1.05).toFixed(2))
+        ? Math.round(grnIncl * 1.05)
         : "";
       copy[index] = {
         ...cur,
@@ -439,6 +440,7 @@ export function WholesaleNewPurchaseView() {
         rateExclGst: rateExcl,
         gstPercent: gst,
         sellingRate: autoSell,
+        sellingManuallyEdited: cur.sellingManuallyEdited || hasExistingSell,
       };
       return copy;
     });
@@ -459,7 +461,7 @@ export function WholesaleNewPurchaseView() {
         if (!updated.sellingManuallyEdited) {
           const numRate = Number(rate) || 0;
           const grnIncl = numRate * (1 + updated.gstPercent / 100);
-          updated.sellingRate = numRate > 0 ? Number((grnIncl * 1.05).toFixed(2)) : "";
+          updated.sellingRate = numRate > 0 ? Math.round(grnIncl * 1.05) : "";
         }
       } else if (field === "gstPercent") {
         const gst = Math.max(0, Number(val) || 0);
@@ -467,7 +469,7 @@ export function WholesaleNewPurchaseView() {
         if (!updated.sellingManuallyEdited) {
           const numRate = Number(updated.rateExclGst) || 0;
           const grnIncl = numRate * (1 + gst / 100);
-          updated.sellingRate = numRate > 0 ? Number((grnIncl * 1.05).toFixed(2)) : "";
+          updated.sellingRate = numRate > 0 ? Math.round(grnIncl * 1.05) : "";
         }
       } else if (field === "unloadingPerUnit") {
         updated.unloadingPerUnit = val === "" ? "" : Math.max(0, Number(val) || 0);
