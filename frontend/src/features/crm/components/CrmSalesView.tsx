@@ -57,11 +57,8 @@ export function CrmSalesView() {
 
   const [selectedStaff, setSelectedStaff] = useState<CrmStaffMember | null>(null);
 
-  // Active CRM telecallers
-  const activeStaff = useMemo(() => {
-    const withOrders = staff.filter((s) => s.ordersCount > 0);
-    return withOrders.length > 0 ? withOrders : staff.slice(0, 3);
-  }, [staff]);
+  // Show all CRM telecallers, including staff with 0 orders in the selected range
+  const activeStaff = staff;
 
   const totalSales = useMemo(() => {
     return staff.reduce((sum, s) => sum + s.totalSales, 0);
