@@ -13188,6 +13188,7 @@ def get_admin_pnl_report(
         orders_by_date_veh.setdefault((po["deliveredAt"], (po["veh"] or "Unassigned").strip().upper()), []).append(po)
 
     share_map: dict[str, float] = {}
+    counted_trip_ids: set[str] = set()
     total_vehicle_exp = 0.0
     vehicle_trips_count = 0
     waiting_vehicle_exp = 0.0
@@ -13223,6 +13224,7 @@ def get_admin_pnl_report(
 
         total_vehicle_exp += trip_total
         vehicle_trips_count += 1
+        counted_trip_ids.add(trip.id)
         trip_cost_by_day[t_date] = trip_cost_by_day.get(t_date, 0.0) + trip_total
 
         trip_sales_sum = sum(max(0.0, o["_salesEx"]) for o in matching_orders)
@@ -13246,6 +13248,15 @@ def get_admin_pnl_report(
 
     for e in exp_rows:
         tags = _parse_expense_tags(e.description)
+        bill_tag = (tags.get("BILL") or "").strip()
+        if bill_tag.startswith("TRIP-"):
+            trip_ref = bill_tag[5:]
+            for sfx in ("-FUEL", "-TOLL"):
+                if trip_ref.endswith(sfx):
+                    trip_ref = trip_ref[: -len(sfx)]
+                    break
+            if trip_ref in counted_trip_ids:
+                continue
         cat = tags.get("CAT") or "Office Expenses"
         amt = float(e.total_amount or e.amount or 0)
         d_iso = e.expense_date.isoformat() if e.expense_date else d_from.isoformat()
