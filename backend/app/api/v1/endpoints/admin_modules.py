@@ -8748,7 +8748,8 @@ def get_crm_callings_sheet(
         except Exception:
             pass
 
-    all_routes_set = set(["Bijapur"])
+    vkey_lookup = _route_village_key_lookup(db, org_id)
+    all_routes_set: set[str] = set()
     customers_out = []
     smart_summary = {
         "call_today_count": 0,
@@ -8762,31 +8763,10 @@ def get_crm_callings_sheet(
         if not is_valid_real_customer(c_name, c.phone):
             continue
 
-        addr = c.addresses[0] if (hasattr(c, "addresses") and c.addresses) else None
-
-        # Route (normalized from city)
-        city_raw = (addr.city if addr and addr.city else "Bijapur").strip()
-        if "vijayapura" in city_raw.lower() or "bijapur" in city_raw.lower():
-            route_assigned = "Bijapur"
-        else:
-            route_assigned = city_raw or "Bijapur"
-        all_routes_set.add(route_assigned)
-
-        # Village (normalized from address_line1; strip leaked Google Maps URLs)
-        v_raw = (addr.address_line1 if addr and addr.address_line1 else "Bijapur (Rural)").strip()
-        if "http" in v_raw.lower() or "maps" in v_raw.lower() or ".com" in v_raw.lower():
-            if "query=" in v_raw:
-                q_part = urllib.parse.unquote_plus(v_raw.split("query=", 1)[1].split("&", 1)[0])
-                v_raw = q_part.split(",")[0].strip()
-            else:
-                v_raw = v_raw.split(",")[0].strip()
-        village_name = v_raw or "Bijapur (Rural)"
-
-        # Village Key (from address_line2 or landmark)
-        vk_raw = (addr.address_line2 if addr and addr.address_line2 else "Nil").strip()
-        if "http" in vk_raw or "maps" in vk_raw:
-            vk_raw = "Nil"
-        v_key = vk_raw or "Nil"
+        addr, village_name, route_assigned = _customer_village_route(c)
+        if route_assigned:
+            all_routes_set.add(route_assigned)
+        v_key = vkey_lookup.get((route_assigned.lower(), village_name.lower())) or "Nil"
 
         # Deterministic Beat Day assigned per village (so all shops in that village share the beat day)
         b_day = DAYS[abs(hash(village_name)) % len(DAYS)]
