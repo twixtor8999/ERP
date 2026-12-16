@@ -567,7 +567,7 @@ import { fetchEmployees as _fetchEmployees, createEmployee as _createEmployee, f
 
 export async function loadEmployeesFromApi(): Promise<Employee[]> {
   const apiData = await _fetchEmployees();
-  return apiData.map((e) => ({
+  const mapped: Employee[] = apiData.map((e) => ({
     id: e.id as unknown as number,
     code: e.employee_code,
     name: e.full_name,
@@ -583,6 +583,8 @@ export async function loadEmployeesFromApi(): Promise<Employee[]> {
     docs: {},
     added: e.joining_date ? e.joining_date.slice(0, 10) : new Date().toISOString().slice(0, 10),
   }));
+  saveStoredEmployees(mapped);
+  return mapped;
 }
 
 export async function addEmployeeToApi(emp: Omit<Employee, "id" | "code">): Promise<Employee | null> {

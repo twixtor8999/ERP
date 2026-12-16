@@ -4721,7 +4721,10 @@ def list_admin_employees(
 ) -> list[dict[str, Any]]:
     emps = db.scalars(
         select(Employee)
-        .where(Employee.organization_id == current_user.organization_id)
+        .where(
+            Employee.organization_id == current_user.organization_id,
+            Employee.is_active == True,  # noqa: E712
+        )
         .order_by(Employee.created_at.desc())
     ).all()
     deleted_emp_ids = _active_deleted_ids(db, current_user.organization_id, ("employee",))
@@ -4730,22 +4733,49 @@ def list_admin_employees(
 
     branches = {b.id: b.branch_name for b in db.scalars(select(Branch)).all()}
 
-    user_ids = [e.user_id for e in emps if e.user_id]
+    roles_map = {r.id: r.slug for r in db.scalars(select(Role)).all()}
+    org_users = db.scalars(
+        select(User).where(
+            User.organization_id == current_user.organization_id,
+            User.is_active == True,  # noqa: E712
+        )
+    ).all()
+    org_user_ids = [u.id for u in org_users]
     user_roles: dict[str, str] = {}
-    if user_ids:
+    if org_user_ids:
         assignments = db.scalars(
-            select(UserRoleAssignment).where(UserRoleAssignment.user_id.in_(user_ids))
+            select(UserRoleAssignment).where(
+                UserRoleAssignment.user_id.in_(org_user_ids),
+                UserRoleAssignment.organization_id == current_user.organization_id,
+                UserRoleAssignment.is_active == True,  # noqa: E712
+            )
         ).all()
-        roles_map = {r.id: r.slug for r in db.scalars(select(Role)).all()}
         for a in assignments:
             if a.user_id not in user_roles and a.role_id in roles_map:
                 user_roles[a.user_id] = roles_map[a.role_id]
 
+    role_by_phone: dict[str, str] = {}
+    role_by_name: dict[str, str] = {}
+    for u in org_users:
+        slug = user_roles.get(u.id)
+        if not slug:
+            continue
+        ph10 = re.sub(r"\D", "", u.phone or "")[-10:]
+        if ph10:
+            role_by_phone.setdefault(ph10, slug)
+        nm = (u.full_name or "").strip().lower()
+        if nm:
+            role_by_name.setdefault(nm, slug)
+
     results = []
     for e in emps:
-        r_slug = user_roles.get(
-            e.user_id or "",
-            "crm_executive" if "telecaller" in (e.first_name + (e.last_name or "")).lower() else "employee",
+        emp_name = f"{e.first_name} {e.last_name or ''}".strip()
+        emp_ph10 = re.sub(r"\D", "", e.phone or "")[-10:]
+        r_slug = (
+            user_roles.get(e.user_id or "")
+            or (role_by_phone.get(emp_ph10) if emp_ph10 else None)
+            or role_by_name.get(emp_name.lower())
+            or ("crm_executive" if "telecaller" in emp_name.lower() else "employee")
         )
         results.append({
             "id": e.id,
