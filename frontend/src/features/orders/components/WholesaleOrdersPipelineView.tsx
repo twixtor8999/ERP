@@ -1292,7 +1292,7 @@ export function WholesaleOrdersPipelineView() {
     return stages.map((s, idx) => {
       const stageOrders = orders.filter((o) => {
         if (o.stage !== s.key) return false;
-        return isDateInRange(extractIsoDate(o.orderTime), appliedFromDate, appliedToDate);
+        return isDateInRange(extractIsoDate(o.orderDate), appliedFromDate, appliedToDate);
       });
       const count = stageOrders.length;
       const amt = stageOrders.reduce((acc, o) => acc + o.total, 0);
@@ -1315,7 +1315,7 @@ export function WholesaleOrdersPipelineView() {
     return orders
       .filter((o) => {
         if (reportDrilldown.stageKey && o.stage !== reportDrilldown.stageKey) return false;
-        return isDateInRange(extractIsoDate(o.orderTime), appliedFromDate, appliedToDate);
+        return isDateInRange(extractIsoDate(o.orderDate), appliedFromDate, appliedToDate);
       })
       .sort(compareOrdersNewestFirst);
   }, [orders, reportDrilldown, appliedFromDate, appliedToDate]);
