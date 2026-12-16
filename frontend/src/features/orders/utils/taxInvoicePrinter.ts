@@ -164,7 +164,7 @@ export function generateTaxInvoiceInnerHtml(
       ${companyGstin ? `<div class="c">GSTIN : ${companyGstin}</div>` : ""}
       <div class="ad">
         ${companyAddress ? `<div>Address: ${companyAddress}</div>` : ""}
-        ${companyPhone ? `<div>Mobile : ${companyPhone}</div>` : ""}
+        ${cfg.showCompanyPhone === true && companyPhone ? `<div>Mobile : ${companyPhone}</div>` : ""}
       </div>
 
       <h4>${invoiceTitle}</h4>
@@ -180,11 +180,11 @@ export function generateTaxInvoiceInnerHtml(
             <div>M/s: ${custName}<br /><span class="knl">Name: ${custNameKn}</span></div>
             <div>Shop: ${custShop}</div>
             <div>Village: ${custVillage}<br /><span class="knl">Village: ${custVillageKn}</span></div>
-            <div>Mob: ${custPhone}</div>
+            ${cfg.showCustomerPhone === true && custPhone ? `<div>Mob: ${custPhone}</div>` : ""}
             ${cfg.showVehicle ? `
               <div>Vehicle No: ${vehicleNo}</div>
               <div>Order Taken By: ${orderTakenBy}</div>
-              <div>Mobile: ${takenByPhone}</div>
+              ${cfg.showStaffPhone === true && takenByPhone ? `<div>Mobile: ${takenByPhone}</div>` : ""}
             ` : ""}
             <div>GST No: ${custGst}</div>
           </div>

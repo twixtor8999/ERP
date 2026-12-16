@@ -610,6 +610,36 @@ export function CustomInvoiceTemplatePage() {
                 <span className="font-medium text-slate-800">Show GST Tax Split</span>
               </label>
 
+              <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.showCompanyPhone === true}
+                  onChange={(e) => setConfig({ ...config, showCompanyPhone: e.target.checked })}
+                  className="rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="font-medium text-slate-800">Show Store Mobile</span>
+              </label>
+
+              <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.showCustomerPhone === true}
+                  onChange={(e) => setConfig({ ...config, showCustomerPhone: e.target.checked })}
+                  className="rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="font-medium text-slate-800">Show Customer Mobile</span>
+              </label>
+
+              <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.showStaffPhone === true}
+                  onChange={(e) => setConfig({ ...config, showStaffPhone: e.target.checked })}
+                  className="rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span className="font-medium text-slate-800">Show Staff Mobile</span>
+              </label>
+
               <label className="flex items-center gap-2 p-2 bg-slate-50 rounded-lg border border-slate-200 cursor-pointer sm:col-span-2">
                 <input
                   type="checkbox"
@@ -839,7 +869,7 @@ export function CustomInvoiceTemplatePage() {
                       Address: {config.address}
                     </div>
                   )}
-                  {config.phone && (
+                  {config.showCompanyPhone === true && config.phone && (
                     <div className="text-[9.5px] text-slate-600 leading-tight">
                       Mobile : {config.phone}
                     </div>
@@ -878,7 +908,7 @@ export function CustomInvoiceTemplatePage() {
                       {previewTaxOrder.customerVillageKn && (
                         <span>Village : {previewTaxOrder.customerVillageKn}<br /></span>
                       )}
-                      {previewTaxOrder.customerPhone && (
+                      {config.showCustomerPhone === true && previewTaxOrder.customerPhone && (
                         <span>Mob : {previewTaxOrder.customerPhone}<br /></span>
                       )}
                       {config.showVehicle && (
@@ -889,7 +919,7 @@ export function CustomInvoiceTemplatePage() {
                           {previewTaxOrder.createdBy && (
                             <span>Order Taken By: {previewTaxOrder.createdBy}<br /></span>
                           )}
-                          {previewTaxOrder.creatorPhone && (
+                          {config.showStaffPhone === true && previewTaxOrder.creatorPhone && (
                             <span>Mobile: {previewTaxOrder.creatorPhone}<br /></span>
                           )}
                         </>

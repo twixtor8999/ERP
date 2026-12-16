@@ -26,6 +26,9 @@ export interface InvoiceTemplateConfig {
   showHsn: boolean;
   showGstSplit: boolean;
   showQrCode: boolean;
+  showCompanyPhone?: boolean;
+  showCustomerPhone?: boolean;
+  showStaffPhone?: boolean;
   upiId: string;
   upiPayeeName: string;
 }
@@ -48,6 +51,9 @@ export const DEFAULT_INVOICE_CONFIG: InvoiceTemplateConfig = {
   showHsn: true,
   showGstSplit: true,
   showQrCode: true,
+  showCompanyPhone: false,
+  showCustomerPhone: false,
+  showStaffPhone: false,
   upiId: "",
   upiPayeeName: "",
 };
@@ -202,7 +208,7 @@ export function generateThermalReceiptHtml(
     <div class="receipt-title">${cfg.title}</div>
     <div class="co-name">${cfg.companyName}</div>
     <div>${cfg.address}</div>
-    ${cfg.phone ? `<div>Ph: ${cfg.phone}</div>` : ""}
+    ${cfg.showCompanyPhone === true && cfg.phone ? `<div>Ph: ${cfg.phone}</div>` : ""}
     <div class="font-bold">GSTIN: ${cfg.gstin}</div>
   </div>
 
