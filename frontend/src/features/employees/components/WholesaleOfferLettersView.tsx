@@ -76,8 +76,8 @@ export const WholesaleOfferLettersView: React.FC<Props> = ({ onBack }) => {
   };
 
   // Date of letter form default
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const [fromDate, setFromDate] = useState("2026-10-01");
+  const todayIso = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
 
   // Form State

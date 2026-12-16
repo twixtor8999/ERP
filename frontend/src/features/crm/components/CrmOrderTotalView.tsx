@@ -15,9 +15,9 @@ export function CrmOrderTotalView() {
 
   const todayIso = getIstDateString();
 
-  const [fromDate, setFromDate] = useState("2026-11-20");
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
-  const [appliedFrom, setAppliedFrom] = useState("2026-11-20");
+  const [appliedFrom, setAppliedFrom] = useState(todayIso);
   const [appliedTo, setAppliedTo] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
   const [revision, setRevision] = useState(0);

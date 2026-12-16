@@ -24,7 +24,7 @@ interface PhotoItem {
 export const PhotoStoragePage: React.FC = () => {
   const navigate = useNavigate();
   const todayIso = getIstDateString();
-  const [fromDate, setFromDate] = useState('2026-10-01');
+  const [fromDate, setFromDate] = useState(todayIso);
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState('');
   const [lang, setLang] = useState<'kn' | 'en'>('kn');

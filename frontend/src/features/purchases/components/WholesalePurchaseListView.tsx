@@ -52,11 +52,6 @@ export function WholesalePurchaseListView() {
     loadPurchasesFromApi().then((data) => {
       if (data && data.length > 0) {
         setPurchases(data);
-        const dates = data.map((p) => p.date).filter(Boolean).sort();
-        const firstDate = dates[0];
-        if (firstDate) {
-          setFromDate((prev) => (firstDate < prev ? firstDate : prev));
-        }
       }
     }).catch(() => { /* keep in-memory */ });
 

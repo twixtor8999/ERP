@@ -82,7 +82,7 @@ export const WholesaleGstReturnsView: React.FC<Props> = ({
     setReturnType(initialReturnTab);
   }, [initialReturnTab]);
   const [filingMode, setFilingMode] = useState('Monthly');
-  const [returnMonth, setReturnMonth] = useState('2026-11');
+  const [returnMonth, setReturnMonth] = useState(() => new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 7));
   const [financialYear, setFinancialYear] = useState('FY 2025-26');
   const [searchTerm, setSearchTerm] = useState('');
 

@@ -69,8 +69,8 @@ export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
   const [hsnList, setHsnList] = useState<HsnGstRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [exportFromDate, setExportFromDate] = useState('2026-11-03');
-  const [exportToDate, setExportToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [exportFromDate, setExportFromDate] = useState(() => new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10));
+  const [exportToDate, setExportToDate] = useState(() => new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10));
   const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {

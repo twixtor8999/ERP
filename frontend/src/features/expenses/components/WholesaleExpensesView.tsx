@@ -10,7 +10,7 @@ import {
   Banknote,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
+import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 import { useAuthStore } from "@/stores/auth.store";
 import {
   getStoredExpenses,
@@ -49,11 +49,6 @@ export function WholesaleExpensesView() {
       if (data && data.length > 0) {
         setExpenses(data);
         saveStoredExpenses(data);
-        const dates = data.map((e) => normalizeDateToIso(e.date)).filter(Boolean).sort();
-        const firstDate = dates[0];
-        if (firstDate) {
-          setFromDate((prev) => (firstDate < prev ? firstDate : prev));
-        }
       }
     }).catch(() => { /* keep memory */ });
     loadVehiclesFromApi().catch(() => []);
