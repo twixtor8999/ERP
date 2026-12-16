@@ -1031,11 +1031,6 @@ export function WholesaleOrdersPipelineView() {
     const pendingWin = orderToPrint
       ? openPendingInvoiceWindow(orderToPrint.invoiceNo || orderToPrint.orderNo)
       : null;
-    if (orderToPrint) {
-      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false, pendingWin);
-    } else if (pendingWin && !pendingWin.closed) {
-      try { pendingWin.close(); } catch { }
-    }
 
     try {
       await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
@@ -1044,12 +1039,16 @@ export function WholesaleOrdersPipelineView() {
         vehicle_no: assignedVehicle,
       });
     } catch (err: any) {
+      if (pendingWin && !pendingWin.closed) {
+        try { pendingWin.close(); } catch { }
+      }
       const detail = err?.response?.data?.detail || "Failed to dispatch order";
       setDispatchError(detail);
       toast.error(detail);
       window.dispatchEvent(new Event("crm_order_placed"));
       return;
     }
+
     const nowD = new Date();
     const dStr = `${nowD.getDate().toString().padStart(2, "0")}-${(nowD.getMonth() + 1).toString().padStart(2, "0")}-${nowD.getFullYear()}`;
     const timeStr = nowD.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }).toLowerCase();
@@ -1058,14 +1057,6 @@ export function WholesaleOrdersPipelineView() {
     setOrders((prev) => {
       const updated = prev.map((o) => {
         if (o.id === orderId) {
-          toast.success(`Invoice ${o.invoiceNo || o.orderNo} Dispatched!`, {
-            description: `Moved order to 3) Dispatch stage.`,
-            action: {
-              label: "View in Dispatch →",
-              onClick: () => navigate("/orders?tab=dispatch"),
-            },
-            duration: 8000,
-          });
           const historyEntry: OrderHistoryItem = {
             when: new Date().toISOString().replace("T", " ").substring(0, 16),
             from: "Invoice",
@@ -1084,10 +1075,24 @@ export function WholesaleOrdersPipelineView() {
         return o;
       });
       safeSavePipelineOrders(updated);
-      window.dispatchEvent(new Event("settlements_updated"));
-      window.dispatchEvent(new Event("crm_order_placed"));
       return updated;
     });
+
+    if (orderToPrint) {
+      toast.success(`Invoice ${orderToPrint.invoiceNo || orderToPrint.orderNo} Dispatched!`, {
+        description: `Moved order to 3) Dispatch stage.`,
+        action: {
+          label: "View in Dispatch →",
+          onClick: () => navigate("/orders?tab=dispatch"),
+        },
+        duration: 8000,
+      });
+      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false, pendingWin);
+    } else if (pendingWin && !pendingWin.closed) {
+      try { pendingWin.close(); } catch { }
+    }
+    window.dispatchEvent(new Event("settlements_updated"));
+    window.dispatchEvent(new Event("crm_order_placed"));
     setViewingOrder(null);
   };
 
