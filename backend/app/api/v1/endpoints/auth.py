@@ -413,12 +413,17 @@ def login(
         role_slug = "super_admin"
         dashboard_route = ROLE_DASHBOARD_MAP.get(role_slug, "/dashboard/admin")
         effective_permissions = ["*"]
-        org_branches = db.scalars(
-            select(Branch).where(
-                Branch.organization_id == user.organization_id,
-                Branch.is_active.is_(True),
-            )
-        ).all()
+        org_branches = sorted(
+            db.scalars(
+                select(Branch)
+                .where(
+                    Branch.organization_id == user.organization_id,
+                    Branch.is_active.is_(True),
+                )
+                .order_by(Branch.branch_code, Branch.created_at)
+            ).all(),
+            key=lambda b: (0 if (b.branch_code == "BR-MAIN" or b.branch_type == "HEADQUARTERS") else 1, b.branch_code or ""),
+        )
         active_branch_id = org_branches[0].id if org_branches else None
         authorized_branches = [
             AvailableBranchSummary(
@@ -705,18 +710,40 @@ def get_me(
         if org:
             org_name = org.name
 
-        auth_branches = ContextService.get_authorized_branches(db, current_user.user_id, current_user.organization_id)
-        if auth_branches:
+        is_super = (current_user.role or "").strip().lower() in ("super_admin", "business_owner", "org_admin")
+        is_crm = "crm" in (current_user.role or "").strip().lower() or "telecaller" in (current_user.role or "").strip().lower()
+        if is_super or is_crm:
+            org_branches = sorted(
+                db.scalars(
+                    select(Branch)
+                    .where(Branch.organization_id == current_user.organization_id, Branch.is_active.is_(True))
+                    .order_by(Branch.branch_code, Branch.created_at)
+                ).all(),
+                key=lambda b: (0 if (b.branch_code == "BR-MAIN" or b.branch_type == "HEADQUARTERS") else 1, b.branch_code or ""),
+            )
             allowed_branches = [
                 BranchSummaryResponse(
-                    id=b.branch_id,
+                    id=b.id,
                     code=b.branch_code,
                     name=b.branch_name,
                     city="Pune",
-                    isHeadquarters=b.is_default,
+                    isHeadquarters=(idx == 0 or b.branch_code == "BR-MAIN" or b.branch_type == "HEADQUARTERS"),
                 )
-                for b in auth_branches
+                for idx, b in enumerate(org_branches)
             ]
+        else:
+            auth_branches = ContextService.get_authorized_branches(db, current_user.user_id, current_user.organization_id)
+            if auth_branches:
+                allowed_branches = [
+                    BranchSummaryResponse(
+                        id=b.branch_id,
+                        code=b.branch_code,
+                        name=b.branch_name,
+                        city="Pune",
+                        isHeadquarters=b.is_default,
+                    )
+                    for b in auth_branches
+                ]
 
     return UserProfileResponse(
         id=current_user.user_id,

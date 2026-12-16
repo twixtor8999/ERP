@@ -8,7 +8,7 @@ import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 
 export function App() {
   const { setUser, setLoading } = useAuthStore();
-  const { setAvailableBranches, setActiveBranch } = useBranchStore();
+  const { setAvailableBranches } = useBranchStore();
 
   useEffect(() => {
     let isMounted = true;
@@ -22,10 +22,6 @@ export function App() {
             setUser(user);
             if (user.allowedBranches && user.allowedBranches.length > 0) {
               setAvailableBranches(user.allowedBranches);
-              const firstBranch = user.allowedBranches[0];
-              if (firstBranch) {
-                setActiveBranch(firstBranch);
-              }
             }
           } else {
             setUser(null);
@@ -48,7 +44,7 @@ export function App() {
     return () => {
       isMounted = false;
     };
-  }, [setUser, setLoading, setAvailableBranches, setActiveBranch]);
+  }, [setUser, setLoading, setAvailableBranches]);
 
   return (
     <ErrorBoundary>

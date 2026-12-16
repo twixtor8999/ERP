@@ -129,7 +129,10 @@ export function LoginPage() {
       setUser(response.user);
       if (response.user.allowedBranches && response.user.allowedBranches.length > 0) {
         setAvailableBranches(response.user.allowedBranches);
-        const defaultBranch = response.user.allowedBranches[0];
+        const defaultBranch =
+          response.user.allowedBranches.find((b) => b.id === response.user.activeBranchId) ||
+          response.user.allowedBranches.find((b) => b.code === "BR-MAIN" || b.isHeadquarters) ||
+          response.user.allowedBranches[0];
         if (defaultBranch) {
           setActiveBranch(defaultBranch);
         }
