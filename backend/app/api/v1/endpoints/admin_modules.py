@@ -4744,15 +4744,22 @@ def list_admin_employees(
     user_roles: dict[str, str] = {}
     if org_user_ids:
         assignments = db.scalars(
-            select(UserRoleAssignment).where(
+            select(UserRoleAssignment)
+            .where(
                 UserRoleAssignment.user_id.in_(org_user_ids),
                 UserRoleAssignment.organization_id == current_user.organization_id,
                 UserRoleAssignment.is_active == True,  # noqa: E712
+                UserRoleAssignment.status == "ACTIVE",
             )
+            .order_by(UserRoleAssignment.created_at.desc())
         ).all()
         for a in assignments:
-            if a.user_id not in user_roles and a.role_id in roles_map:
-                user_roles[a.user_id] = roles_map[a.role_id]
+            slug = roles_map.get(a.role_id)
+            if not slug:
+                continue
+            prev = user_roles.get(a.user_id)
+            if prev is None or (prev == "employee" and slug != "employee"):
+                user_roles[a.user_id] = slug
 
     role_by_phone: dict[str, str] = {}
     role_by_name: dict[str, str] = {}
@@ -10361,6 +10368,74 @@ def _broadcast_order_event_sync(
         )
     except Exception:
         pass
+
+
+@router.get("/crm/staff")
+def get_live_crm_staff(
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Return all live active CRM Executive / Telecaller staff from Role Management & Employees."""
+    org_id = current_user.organization_id
+    deleted_emp_ids = _active_deleted_ids(db, org_id, ("employee",))
+
+    staff_list: list[dict[str, Any]] = []
+    seen_uids: set[str] = set()
+    seen_phones: set[str] = set()
+    seen_names: set[str] = set()
+
+    def _add_staff(sid: str, name: str, phone: str | None, uid: str | None = None) -> None:
+        clean_name = (name or "").strip()
+        if not clean_name:
+            return
+        ph10 = re.sub(r"\D", "", phone or "")[-10:]
+        name_k = clean_name.lower()
+        if (uid and uid in seen_uids) or (ph10 and ph10 in seen_phones) or name_k in seen_names:
+            return
+        if uid:
+            seen_uids.add(uid)
+        if ph10:
+            seen_phones.add(ph10)
+        seen_names.add(name_k)
+        staff_list.append({
+            "id": sid,
+            "name": clean_name,
+            "phone": phone or "",
+            "role": "Telecaller/CRM",
+        })
+
+    # 1. Active users assigned the crm_executive role (Role Management source of truth)
+    role_rows = db.execute(
+        select(User.id, User.full_name, User.phone)
+        .join(UserRoleAssignment, UserRoleAssignment.user_id == User.id)
+        .join(Role, Role.id == UserRoleAssignment.role_id)
+        .where(
+            UserRoleAssignment.organization_id == org_id,
+            UserRoleAssignment.is_active.is_(True),
+            UserRoleAssignment.status == "ACTIVE",
+            User.organization_id == org_id,
+            User.is_active.is_(True),
+            Role.slug == "crm_executive",
+        )
+        .order_by(User.full_name.asc())
+    ).all()
+    for uid, fname, uphone in role_rows:
+        _add_staff(f"staff-{uid}", fname or uphone or "CRM Staff", uphone, uid=uid)
+
+    # 2. Active CRM employees not already included above
+    emps = db.scalars(
+        select(Employee)
+        .where(Employee.organization_id == org_id, Employee.is_active.is_(True))
+        .order_by(Employee.first_name.asc())
+    ).all()
+    for e in emps:
+        if e.id in deleted_emp_ids:
+            continue
+        full_n = f"{e.first_name} {e.last_name or ''}".strip()
+        if "telecaller" in full_n.lower():
+            _add_staff(f"staff-{e.id}", full_n, e.phone, uid=e.user_id)
+
+    return staff_list
 
 
 @router.get("/crm/orders")

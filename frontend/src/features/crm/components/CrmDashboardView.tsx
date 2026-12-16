@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import {
   getStaffMetricsInDateRange,
   syncBackendCrmOrders,
+  syncBackendCrmStaff,
 } from "../data/mockCrmReports";
 import { loadEmployeesFromApi } from "../../employees/data/mockEmployees";
 import { getIstDateString } from "@/lib/utilities/istTime";
@@ -23,9 +24,11 @@ export function CrmDashboardView() {
 
   useEffect(() => {
     const syncNow = () => {
-      Promise.all([syncBackendCrmOrders(), loadEmployeesFromApi().catch(() => [])]).then(() =>
-        setRevision((v) => v + 1)
-      );
+      Promise.all([
+        syncBackendCrmOrders(),
+        syncBackendCrmStaff(),
+        loadEmployeesFromApi().catch(() => []),
+      ]).then(() => setRevision((v) => v + 1));
     };
     const bump = () => setRevision((v) => v + 1);
     syncNow();

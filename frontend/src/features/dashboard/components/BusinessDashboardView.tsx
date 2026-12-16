@@ -14,6 +14,7 @@ import {
   getOrdersInDateRange,
   cleanStaffName,
   syncBackendCrmOrders,
+  syncBackendCrmStaff,
   type CrmOrderRecord,
 } from "@/features/crm/data/mockCrmReports";
 import { loadEmployeesFromApi } from "@/features/employees/data/mockEmployees";
@@ -348,6 +349,7 @@ export function BusinessDashboardView() {
       const [res] = await Promise.all([
         apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000"),
         syncBackendCrmOrders(),
+        syncBackendCrmStaff(),
         loadEmployeesFromApi().catch(() => []),
         fetchLiveSkuProducts().catch(() => []),
       ]);

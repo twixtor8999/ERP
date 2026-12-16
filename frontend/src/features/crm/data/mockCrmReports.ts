@@ -263,8 +263,44 @@ export const INITIAL_CRM_STAFF_LIST = [
   { id: "staff-dhruthi", name: "Dhruthi A S", phone: "8861629653", role: "Telecaller/CRM" },
 ];
 
-// Helper: Dynamically get all active Telecallers from Employee database (excluding Admins and Owners)
+let _memCrmStaff: Array<{ id: string; name: string; phone: string; role: string }> | null = null;
+let _lastCrmStaffSyncAt = 0;
+let _inflightCrmStaffSync: Promise<Array<{ id: string; name: string; phone: string; role: string }>> | null = null;
+
+export async function syncBackendCrmStaff(
+  force = false
+): Promise<Array<{ id: string; name: string; phone: string; role: string }>> {
+  if (typeof window === "undefined") return [];
+  const now = Date.now();
+  if (!force && _inflightCrmStaffSync) return _inflightCrmStaffSync;
+  if (!force && _memCrmStaff && now - _lastCrmStaffSyncAt < 4000) {
+    return _memCrmStaff;
+  }
+  _inflightCrmStaffSync = (async () => {
+    try {
+      const res = await apiClient.get<Array<{ id: string; name: string; phone: string; role: string }>>(
+        "/api/v1/admin/crm/staff"
+      );
+      _lastCrmStaffSyncAt = Date.now();
+      if (Array.isArray(res.data)) {
+        _memCrmStaff = res.data;
+        return res.data;
+      }
+    } catch {
+      // Keep fallback on offline/auth error
+    } finally {
+      _inflightCrmStaffSync = null;
+    }
+    return _memCrmStaff || [];
+  })();
+  return _inflightCrmStaffSync;
+}
+
+// Helper: Dynamically get all active Telecallers from live CRM Staff / Employee database (excluding Admins and Owners)
 export function getAllTelecallers(): Array<{ id: string; name: string; phone: string; role: string }> {
+  if (_memCrmStaff && _memCrmStaff.length > 0) {
+    return _memCrmStaff;
+  }
   try {
     const employees: Employee[] = getStoredEmployees();
     const telecallers = employees.filter((e) => {
