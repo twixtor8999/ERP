@@ -6,6 +6,7 @@ import {
   getStaffMetricsInDateRange,
   syncBackendCrmOrders,
 } from "../data/mockCrmReports";
+import { loadEmployeesFromApi } from "../../employees/data/mockEmployees";
 import { getIstDateString } from "@/lib/utilities/istTime";
 
 export function CrmDashboardView() {
@@ -22,7 +23,9 @@ export function CrmDashboardView() {
 
   useEffect(() => {
     const syncNow = () => {
-      syncBackendCrmOrders().then(() => setRevision((v) => v + 1));
+      Promise.all([syncBackendCrmOrders(), loadEmployeesFromApi().catch(() => [])]).then(() =>
+        setRevision((v) => v + 1)
+      );
     };
     const bump = () => setRevision((v) => v + 1);
     syncNow();
@@ -42,10 +45,8 @@ export function CrmDashboardView() {
     return getStaffMetricsInDateRange(appliedFrom, appliedTo);
   }, [appliedFrom, appliedTo, revision]);
 
-  // Telecallers who placed orders in the selected range
-  const activeStaff = useMemo(() => {
-    return staff.filter((s) => s.ordersCount > 0);
-  }, [staff]);
+  // Show all live CRM telecallers, including staff with 0 orders in the selected range
+  const activeStaff = staff;
 
   const totalSales = useMemo(() => {
     return staff.reduce((sum, s) => sum + s.totalSales, 0);
