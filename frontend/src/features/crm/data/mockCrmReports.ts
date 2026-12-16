@@ -21,9 +21,14 @@ export interface CrmStaffMember {
 
 export interface CrmOrderItem {
   name: string;
+  sku?: string;
   unit: string;
   qty: number;
   price: number;
+  costPrice?: number;
+  gstRate?: number;
+  gst?: string;
+  amount?: number;
 }
 
 export interface CrmOrderRecord {
@@ -601,15 +606,22 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
               bo.delivered && bo.delivered !== "—" ? bo.delivered : existing?.deliveredAt,
             items:
               Array.isArray(bo.items) && bo.items.length > 0
-                ? bo.items.map((it: any) => ({
-                    name: it.product_name,
-                    unit: "Unit",
-                    qty: it.quantity,
-                    price: it.unit_price,
-                    rate: it.unit_price,
-                    gst: "5%",
-                    amount: it.total_amount,
-                  }))
+                ? bo.items.map((it: any) => {
+                    const gstVal = typeof it.gst_rate === "number" ? it.gst_rate : Number(it.gst_rate ?? 0) || 0;
+                    const costVal = typeof it.cost_price === "number" ? it.cost_price : Number(it.cost_price ?? 0) || 0;
+                    return {
+                      name: it.product_name,
+                      sku: it.sku,
+                      unit: "Unit",
+                      qty: it.quantity,
+                      price: it.unit_price,
+                      rate: it.unit_price,
+                      costPrice: costVal,
+                      gstRate: gstVal,
+                      gst: `${gstVal}%`,
+                      amount: it.total_amount,
+                    };
+                  })
                 : existing?.items || [],
             history: existing?.history || [],
           });

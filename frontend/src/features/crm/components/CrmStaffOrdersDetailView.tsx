@@ -18,35 +18,82 @@ export const CrmStaffOrdersDetailView: React.FC<Props> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [openOrder, setOpenOrder] = useState<CrmOrderRecord | null>(null);
 
-  const skuCostMap = useMemo(() => {
-    const map = new Map<string, number>();
+  const skuMetaMap = useMemo(() => {
+    const map = new Map<string, { cost: number; gst: number }>();
     for (const s of getStoredSkus()) {
-      if (s.name && s.cost > 0) {
-        map.set(s.name.trim().toLowerCase(), s.cost);
-      }
+      const entry = { cost: Number(s.cost) || 0, gst: Number(s.gst) || 0 };
+      if (s.sku) map.set(`sku:${s.sku.trim().toLowerCase()}`, entry);
+      if (s.name) map.set(`name:${s.name.trim().toLowerCase()}`, entry);
     }
     return map;
   }, []);
 
-  const enrichedOrders = useMemo(() => {
-    return orders.map((o) => {
-      const sales = Number(o.total) || 0;
-      const itemCostSum = (o.items || []).reduce((sum, it: any) => {
-        const qty = Number(it.qty ?? it.quantity ?? 1) || 0;
-        const unitSell = Number(it.price ?? it.rate ?? 0) || 0;
-        const lookupCost = skuCostMap.get((it.name || "").trim().toLowerCase());
-        const unitCost =
-          Number(it.costPrice ?? it.cost ?? 0) ||
-          lookupCost ||
-          (unitSell > 0 ? Math.round(unitSell * 0.92 * 100) / 100 : 0);
-        return sum + qty * unitCost;
-      }, 0);
-      const cost = itemCostSum > 0 ? Math.round(itemCostSum) : Math.round(sales * 0.92);
-      const profit = sales - cost;
-      const marginPct = sales > 0 ? (profit / sales) * 100 : 0;
-      return { order: o, sales, cost, profit, marginPct };
+  const calcOrderBreakdown = (o: CrmOrderRecord) => {
+    const grossTotal = Number(o.total) || 0;
+    const returnAmt = Number(o.totalReturnAmount ?? o.returnAmount ?? 0) || 0;
+    const netFactor =
+      grossTotal > 0 && returnAmt > 0
+        ? Math.max(0, (grossTotal - returnAmt) / grossTotal)
+        : 1;
+
+    const itemRows = (o.items || []).map((it: any) => {
+      const rawQty = Number(it.qty ?? it.quantity ?? 1) || 0;
+      const qty = rawQty * netFactor;
+      const unitSell = Number(it.price ?? it.rate ?? 0) || 0;
+      const bySku = it.sku ? skuMetaMap.get(`sku:${String(it.sku).trim().toLowerCase()}`) : undefined;
+      const byName = it.name ? skuMetaMap.get(`name:${String(it.name).trim().toLowerCase()}`) : undefined;
+      const fallbackMeta = bySku || byName;
+
+      const rawGst =
+        it.gstRate !== undefined && it.gstRate !== null
+          ? Number(it.gstRate)
+          : it.gst !== undefined
+          ? parseFloat(String(it.gst).replace("%", ""))
+          : fallbackMeta?.gst ?? 0;
+      const gstPct = Number.isFinite(rawGst) && rawGst >= 0 ? rawGst : 0;
+      const gstDiv = 1 + gstPct / 100;
+
+      const hasBackendCost =
+        it.costPrice !== undefined && it.costPrice !== null && Number(it.costPrice) > 0;
+      const unitCost = hasBackendCost
+        ? Number(it.costPrice)
+        : Number(it.cost ?? 0) > 0
+        ? Number(it.cost)
+        : fallbackMeta?.cost ?? 0;
+
+      const grossSale = qty * unitSell;
+      const taxableSale = grossSale / gstDiv;
+      const taxableCost = (qty * unitCost) / gstDiv;
+      const itemProfit = taxableSale - taxableCost;
+      const itemMargin = taxableSale > 0 ? (itemProfit / taxableSale) * 100 : 0;
+
+      return {
+        name: it.name,
+        qty,
+        rate: unitSell,
+        grossSale,
+        taxableSale,
+        taxableCost,
+        itemProfit,
+        itemMargin,
+      };
     });
-  }, [orders, skuCostMap]);
+
+    const hasItems = itemRows.length > 0;
+    const sales = hasItems
+      ? Math.round(itemRows.reduce((s, r) => s + r.taxableSale, 0) * 100) / 100
+      : Math.max(0, Math.round((grossTotal - returnAmt) * 100) / 100);
+    const cost = hasItems
+      ? Math.round(itemRows.reduce((s, r) => s + r.taxableCost, 0) * 100) / 100
+      : 0;
+    const profit = Math.round((sales - cost) * 100) / 100;
+    const marginPct = sales > 0 ? (profit / sales) * 100 : 0;
+    return { order: o, sales, cost, profit, marginPct, itemRows };
+  };
+
+  const enrichedOrders = useMemo(() => {
+    return orders.map(calcOrderBreakdown);
+  }, [orders, skuMetaMap]);
 
   const filteredOrders = useMemo(() => {
     if (!searchQuery.trim()) return enrichedOrders;
@@ -256,28 +303,31 @@ export const CrmStaffOrdersDetailView: React.FC<Props> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-[#1e5ad7] text-white font-semibold">
-                    <th className="py-2 px-3 w-12 text-center">Sl</th>
+                    <th className="py-2 px-3 w-10 text-center">Sl</th>
                     <th className="py-2 px-3">Item</th>
                     <th className="py-2 px-3 text-center">Qty</th>
-                    <th className="py-2 px-3 text-right">Rate</th>
-                    <th className="py-2 px-3 text-right">Amount</th>
+                    <th className="py-2 px-3 text-right">Sales (incl. GST)</th>
+                    <th className="py-2 px-3 text-right">Taxable</th>
+                    <th className="py-2 px-3 text-right">Cost</th>
+                    <th className="py-2 px-3 text-right">Profit</th>
+                    <th className="py-2 px-3 text-right">Margin</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {openOrder.items.map((it: any, idx: number) => {
-                    const qty = Number(it.qty ?? it.quantity ?? 1) || 0;
-                    const rate = Number(it.price ?? it.rate ?? 0) || 0;
-                    const amt = Number(it.amount ?? qty * rate) || 0;
-                    return (
-                      <tr key={idx}>
-                        <td className="py-2 px-3 text-center text-slate-500">{idx + 1}</td>
-                        <td className="py-2 px-3 font-medium text-slate-900">{it.name}</td>
-                        <td className="py-2 px-3 text-center font-mono">{qty}</td>
-                        <td className="py-2 px-3 text-right font-mono">{rate.toLocaleString("en-IN")}</td>
-                        <td className="py-2 px-3 text-right font-mono font-semibold">{amt.toLocaleString("en-IN")}</td>
-                      </tr>
-                    );
-                  })}
+                  {calcOrderBreakdown(openOrder).itemRows.map((it, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 px-3 text-center text-slate-500">{idx + 1}</td>
+                      <td className="py-2 px-3 font-medium text-slate-900">{it.name}</td>
+                      <td className="py-2 px-3 text-center font-mono">{Number(it.qty.toFixed(3))}</td>
+                      <td className="py-2 px-3 text-right font-mono">{Math.round(it.grossSale).toLocaleString("en-IN")}</td>
+                      <td className="py-2 px-3 text-right font-mono">{it.taxableSale.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</td>
+                      <td className="py-2 px-3 text-right font-mono">{it.taxableCost.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</td>
+                      <td className={`py-2 px-3 text-right font-mono font-semibold ${it.itemProfit < 0 ? "text-red-600" : "text-emerald-700"}`}>
+                        {it.itemProfit.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono">{it.itemMargin.toFixed(1)}%</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

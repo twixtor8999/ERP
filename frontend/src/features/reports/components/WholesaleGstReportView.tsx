@@ -3,7 +3,7 @@ import { ArrowLeft, Download, Search } from 'lucide-react';
 import { computeRealGstSlabs, GstRateRow } from '../data/mockReportsData';
 import { getIstDateString } from '@/lib/utilities/istTime';
 import { toast } from 'sonner';
-import { downloadCsv } from '@/lib/utilities/exportUtils';
+import { exportHsnGstReportXlsx } from '@/lib/utilities/hsnGstExport';
 
 interface Props {
   onBack?: () => void;
@@ -16,6 +16,7 @@ export const WholesaleGstReportView: React.FC<Props> = ({ onBack }) => {
   const [fromDate, setFromDate] = useState(currentMonthStart);
   const [toDate, setToDate] = useState(todayIst);
   const [searchTerm, setSearchTerm] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
 
   const rows: GstRateRow[] = useMemo(() => {
     return computeRealGstSlabs(fromDate, toDate);
@@ -43,19 +44,28 @@ export const WholesaleGstReportView: React.FC<Props> = ({ onBack }) => {
     return filteredRows.reduce((sum, r) => sum + r.totalTax, 0);
   }, [filteredRows]);
 
-  const handleExportCsv = () => {
-    const rows = [
-      ...filteredRows.map((r) => [
-        r.rate,
-        r.taxable.toFixed(2),
-        r.cgst.toFixed(2),
-        r.sgst.toFixed(2),
-        r.totalTax.toFixed(2),
-      ]),
-      ['Total', totalTaxable.toFixed(2), totalCgst.toFixed(2), totalSgst.toFixed(2), totalTax.toFixed(2)],
-    ];
-    downloadCsv(`GST_Report_${fromDate}_to_${toDate}`, ['GST rate', 'Taxable', 'CGST', 'SGST', 'Total tax'], rows);
-    toast.success('GST report exported to CSV');
+  const handleExportExcel = async () => {
+    if (!fromDate || !toDate) {
+      toast.error('Please select From and To dates');
+      return;
+    }
+    if (fromDate > toDate) {
+      toast.error('From date cannot be after To date');
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const count = await exportHsnGstReportXlsx(fromDate, toDate);
+      if (count === 0) {
+        toast.error(`No invoiced/delivered orders found between ${fromDate} and ${toDate}`);
+        return;
+      }
+      toast.success(`Exported GST HSN Report (.xlsx · ${count} rows)`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to export GST HSN report');
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const hasData = totalTaxable > 0 || totalTax > 0;
@@ -117,10 +127,11 @@ export const WholesaleGstReportView: React.FC<Props> = ({ onBack }) => {
         </div>
 
         <button
-          onClick={handleExportCsv}
-          className="bg-[#0f2d59] hover:bg-slate-900 text-white px-3.5 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 transition shadow-2xs"
+          onClick={handleExportExcel}
+          disabled={isExporting}
+          className="bg-[#0f2d59] hover:bg-slate-900 disabled:opacity-60 text-white px-3.5 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 transition shadow-2xs"
         >
-          <Download className="w-3.5 h-3.5" /> Export
+          <Download className="w-3.5 h-3.5" /> {isExporting ? 'Exporting...' : 'Export'}
         </button>
       </div>
 

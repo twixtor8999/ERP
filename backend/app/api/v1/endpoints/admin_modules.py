@@ -10590,8 +10590,7 @@ def get_crm_orders_status(
             if dispatch_date_by_id.get(oid) == ret_date:
                 same_day_ret_by_order[oid] = same_day_ret_by_order.get(oid, 0.0) + amt_val
 
-    items_by_order: dict[str, list[dict[str, Any]]] = {}
-    for oid, it_id, p_name, sku, qty, u_price, t_amt in db.execute(
+    raw_order_items = db.execute(
         select(
             OrderItem.order_id,
             OrderItem.id,
@@ -10600,8 +10599,73 @@ def get_crm_orders_status(
             OrderItem.quantity,
             OrderItem.unit_price,
             OrderItem.total_amount,
+            OrderItem.product_variant_id,
+            OrderItem.tax_rate,
         ).where(OrderItem.order_id.in_(order_ids))
-    ).all():
+    ).all()
+
+    item_variant_ids = list({row[7] for row in raw_order_items if row[7]})
+    variant_cost_by_id: dict[str, float] = {}
+    variant_gst_by_id: dict[str, float] = {}
+    if item_variant_ids:
+        for vid, v_cost, tc_rate in db.execute(
+            select(
+                ProductVariant.id,
+                ProductVariant.cost_price,
+                ProductTaxConfiguration.tax_rate,
+            )
+            .join(Product, Product.id == ProductVariant.product_id)
+            .outerjoin(ProductTaxConfiguration, ProductTaxConfiguration.id == Product.tax_config_id)
+            .where(ProductVariant.id.in_(item_variant_ids))
+        ).all():
+            variant_cost_by_id[vid] = float(v_cost or 0)
+            if tc_rate is not None:
+                variant_gst_by_id[vid] = gst_percent(tc_rate)
+
+    order_branch_by_id = {o.id: o.branch_id for o in orders if o.branch_id}
+    order_branch_ids = list(set(order_branch_by_id.values()))
+    secondary_branch_ids: set[str] = set()
+    if order_branch_ids:
+        for br_id, br_code in db.execute(
+            select(Branch.id, Branch.branch_code).where(
+                Branch.organization_id == org_id,
+                Branch.id.in_(order_branch_ids),
+            )
+        ).all():
+            if br_code != "BR-MAIN":
+                secondary_branch_ids.add(br_id)
+
+    branch_variant_cost: dict[tuple[str, str], float] = {}
+    if secondary_branch_ids and item_variant_ids:
+        for sb_branch_id, sb_vid, avg_cost in db.execute(
+            select(
+                StockBalance.branch_id,
+                StockBalance.product_variant_id,
+                func.max(StockBalance.average_unit_cost),
+            )
+            .where(
+                StockBalance.organization_id == org_id,
+                StockBalance.branch_id.in_(list(secondary_branch_ids)),
+                StockBalance.product_variant_id.in_(item_variant_ids),
+            )
+            .group_by(StockBalance.branch_id, StockBalance.product_variant_id)
+        ).all():
+            branch_variant_cost[(sb_branch_id, sb_vid)] = float(avg_cost or 0)
+
+    items_by_order: dict[str, list[dict[str, Any]]] = {}
+    for oid, it_id, p_name, sku, qty, u_price, t_amt, vid, item_tax_rate in raw_order_items:
+        br_id = order_branch_by_id.get(oid)
+        if vid and br_id and br_id in secondary_branch_ids:
+            eff_cost = branch_variant_cost.get((br_id, vid), 0.0)
+        elif vid:
+            eff_cost = variant_cost_by_id.get(vid, 0.0)
+        else:
+            eff_cost = 0.0
+        eff_gst = (
+            variant_gst_by_id[vid]
+            if (vid and vid in variant_gst_by_id)
+            else gst_percent(item_tax_rate)
+        )
         items_by_order.setdefault(oid, []).append({
             "id": it_id,
             "product_name": p_name or "Item",
@@ -10609,6 +10673,8 @@ def get_crm_orders_status(
             "quantity": float(qty or 0),
             "unit_price": float(u_price or 0),
             "total_amount": float(t_amt or 0),
+            "cost_price": round(eff_cost, 2),
+            "gst_rate": round(eff_gst, 2),
         })
 
     results = []
@@ -14775,7 +14841,7 @@ def _build_hsn_gst_order_report_rows(
     hi_utc = datetime.combine(d_to + timedelta(days=2), datetime.min.time(), tzinfo=ist).astimezone(UTC)
     stmt = select(Order).where(
         Order.organization_id == org_id,
-        Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed"]),
+        Order.status.notin_(["CANCELLED", "cancelled", "PLACED", "placed", "PACKING", "packing"]),
         or_(
             and_(eff_ts >= lo_utc, eff_ts < hi_utc),
             and_(eff_ts.is_(None), Order.order_date.between(d_from, d_to)),
@@ -15048,6 +15114,8 @@ def _build_hsn_gst_order_report_rows(
 def export_hsn_gst_report(
     date_from: str = Query(..., description="Start date YYYY-MM-DD"),
     date_to: str = Query(..., description="End date YYYY-MM-DD"),
+    branch_id: str | None = Query(default=None, description="Optional branch ID"),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
@@ -15057,7 +15125,19 @@ def export_hsn_gst_report(
         d_to = date.fromisoformat(date_to.strip()[:10])
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date_from or date_to (expected YYYY-MM-DD)")
-    return _build_hsn_gst_order_report_rows(db, current_user.organization_id, d_from, d_to)
+    raw_branch = (branch_id or x_branch_id or "").strip()
+    effective_branch_id: str | None = None
+    if raw_branch and raw_branch.lower() != "all":
+        if not current_user.can_access_branch(raw_branch):
+            raise HTTPException(status_code=403, detail="Access denied to requested branch")
+        effective_branch_id = raw_branch
+    return _build_hsn_gst_order_report_rows(
+        db,
+        current_user.organization_id,
+        d_from,
+        d_to,
+        branch_id=effective_branch_id,
+    )
 
 
 @router.get("/hsn-gst/export-workbook", dependencies=[Depends(require_admin_user)])

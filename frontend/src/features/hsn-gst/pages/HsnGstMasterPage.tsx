@@ -10,60 +10,8 @@ import {
 import { HsnGstRecord } from '../types';
 import { apiClient } from '@/lib/api/client';
 import { fetchTaxes } from '@/lib/api/apiService';
-import { downloadExcelXlsx } from '@/lib/utilities/excelExport';
+import { exportHsnGstReportXlsx } from '@/lib/utilities/hsnGstExport';
 import { toast } from 'sonner';
-
-const HSN_EXPORT_HEADERS = [
-  'Sl No',
-  'Dc Name',
-  'Sku No',
-  'Order Created On',
-  'UUID',
-  'Date',
-  'Order No.',
-  'Invoice No.',
-  'E Way Bill Number',
-  'IRN Number',
-  'empID',
-  'Order Taken By',
-  'Order Taken Email',
-  'Main Category',
-  'Brand',
-  'Customer Name',
-  'Party GSTIN',
-  'HSN Code',
-  'Item Name',
-  'Local Name',
-  'UOM',
-  'Quantity',
-  'Move Back',
-  'Prime Qty',
-  'Total Prime Qty',
-  'GST Rate',
-  'CESS Rate',
-  'Tax Amount',
-  'Taxable Value',
-  'SGST Amount',
-  'CGST Amount',
-  'CESS',
-  'IGST Amount',
-  'Net Amount',
-  'Cash Received',
-  'Bank Name',
-  'Bank Paid',
-  'Partial Return Remarks',
-  'Reason for Partial Return Remarks',
-  'Full Return Remarks',
-  'Reason for Full Return Remarks',
-  'Route',
-  'Pincode',
-  'ShopName',
-  'Village',
-  'Taluk',
-  'R-V',
-  'R-V-C',
-  'Source',
-];
 
 export const HsnGstMasterPage: React.FC = () => {
   const navigate = useNavigate();
@@ -237,26 +185,12 @@ export const HsnGstMasterPage: React.FC = () => {
     }
     setIsExporting(true);
     try {
-      const res = await apiClient.get<Array<Record<string, any>>>('/api/v1/admin/hsn-gst/export-report', {
-        params: { date_from: exportFromDate, date_to: exportToDate },
-      });
-      const dataRows = Array.isArray(res.data) ? res.data : [];
-      if (dataRows.length === 0) {
+      const count = await exportHsnGstReportXlsx(exportFromDate, exportToDate);
+      if (count === 0) {
         toast.error(`No invoiced/delivered orders found between ${exportFromDate} and ${exportToDate}`);
         return;
       }
-      const rows = dataRows.map((rec) =>
-        HSN_EXPORT_HEADERS.map((h) => (rec[h] !== undefined && rec[h] !== null ? rec[h] : ''))
-      );
-      downloadExcelXlsx(
-        `BJPR_GST_HSN_REPORT_${exportFromDate}_TO_${exportToDate}.xlsx`,
-        'data',
-        HSN_EXPORT_HEADERS,
-        rows,
-        undefined,
-        { plainNumbers: true }
-      );
-      toast.success(`Exported GST HSN Report (.xlsx · ${rows.length} rows)`);
+      toast.success(`Exported GST HSN Report (.xlsx · ${count} rows)`);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Failed to export GST HSN report');
     } finally {
