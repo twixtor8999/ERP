@@ -322,6 +322,7 @@ export function WholesaleOrdersPipelineView() {
   }, []);
 
   // Sync real-time orders from backend API
+  const isOrdersReportTab = activeTab.includes("rep");
   const fetchLiveOrders = useCallback(async (start?: string, end?: string) => {
     const reqSeq = ++ordersReqSeqRef.current;
     const startedAt = Date.now();
@@ -332,6 +333,7 @@ export function WholesaleOrdersPipelineView() {
       const queryParams = new URLSearchParams({ limit: "5000" });
       if (sDate) queryParams.set("start_date", sDate);
       if (eDate) queryParams.set("end_date", eDate);
+      if (isOrdersReportTab) queryParams.set("date_mode", "order_date");
       const settledParams = new URLSearchParams(queryParams);
       settledParams.set("stage", "settled");
       const [res, settledRes] = await Promise.all([
@@ -499,7 +501,7 @@ export function WholesaleOrdersPipelineView() {
         setIsLoadingOrders(false);
       }
     }
-  }, [appliedFromDate, appliedToDate]);
+  }, [appliedFromDate, appliedToDate, isOrdersReportTab]);
 
   // Fetch on mount and react immediately to WebSocket order events (with 60s visibility-guarded fallback)
   useEffect(() => {
@@ -1290,7 +1292,7 @@ export function WholesaleOrdersPipelineView() {
     return stages.map((s, idx) => {
       const stageOrders = orders.filter((o) => {
         if (o.stage !== s.key) return false;
-        return isDateInRange(extractIsoDate(getStageEffectiveDate(o, o.stage) || o.orderTime), appliedFromDate, appliedToDate);
+        return isDateInRange(extractIsoDate(o.orderTime), appliedFromDate, appliedToDate);
       });
       const count = stageOrders.length;
       const amt = stageOrders.reduce((acc, o) => acc + o.total, 0);
@@ -1313,7 +1315,7 @@ export function WholesaleOrdersPipelineView() {
     return orders
       .filter((o) => {
         if (reportDrilldown.stageKey && o.stage !== reportDrilldown.stageKey) return false;
-        return isDateInRange(extractIsoDate(getStageEffectiveDate(o, o.stage) || o.orderTime), appliedFromDate, appliedToDate);
+        return isDateInRange(extractIsoDate(o.orderTime), appliedFromDate, appliedToDate);
       })
       .sort(compareOrdersNewestFirst);
   }, [orders, reportDrilldown, appliedFromDate, appliedToDate]);
@@ -2518,7 +2520,7 @@ export function WholesaleOrdersPipelineView() {
       {/* Description on Orders Report */}
       {activeTab.includes("rep") && (
         <p className="text-xs text-slate-500 font-normal leading-relaxed">
-          Orders by where they are now, from {appliedFromDate} to {appliedToDate} — each counted on the same date its page uses, so the same dates show the same orders on that page.
+          Orders placed from {appliedFromDate} to {appliedToDate} — grouped by their current status (Packing, Invoice, Dispatch, Delivery, Complete, Cancelled, Return) without altering delivery/GST dates.
           {isLoadingOrders && <span className="ml-2 text-blue-600 font-semibold">Loading orders...</span>}
         </p>
       )}

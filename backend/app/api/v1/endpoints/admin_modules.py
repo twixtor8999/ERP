@@ -10233,6 +10233,7 @@ def get_crm_orders_status(
     start_date: str | None = None,
     end_date: str | None = None,
     stage: str | None = None,
+    date_mode: str = "stage",
     branch_id: str | None = None,
     x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
@@ -10244,12 +10245,14 @@ def get_crm_orders_status(
 
     q_clean = (search or "").strip().lower()
     stage_clean = (stage or "").strip().lower()
+    date_mode_clean = (date_mode or "stage").strip().lower()
     cache_key = (
         org_id,
         eff_branch_id or ("_".join(sorted(allowed_branches)) if allowed_branches else "all"),
         (start_date or "").strip(),
         (end_date or "").strip(),
         stage_clean,
+        date_mode_clean,
         q_clean,
         limit,
         offset,
@@ -10294,14 +10297,15 @@ def get_crm_orders_status(
         (status_upper == "CANCELLED", func.coalesce(_ist_date(Order.cancelled_at), order_date_expr)),
         else_=order_date_expr,
     )
+    effective_filter_expr = order_date_expr if date_mode_clean == "order_date" else filter_date_expr
     if start_date:
         try:
-            conditions.append(filter_date_expr >= datetime.strptime(start_date.strip(), "%Y-%m-%d").date())
+            conditions.append(effective_filter_expr >= datetime.strptime(start_date.strip(), "%Y-%m-%d").date())
         except ValueError:
             pass
     if end_date:
         try:
-            conditions.append(filter_date_expr <= datetime.strptime(end_date.strip(), "%Y-%m-%d").date())
+            conditions.append(effective_filter_expr <= datetime.strptime(end_date.strip(), "%Y-%m-%d").date())
         except ValueError:
             pass
 
