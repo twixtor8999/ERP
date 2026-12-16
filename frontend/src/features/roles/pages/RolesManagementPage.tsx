@@ -1,6 +1,6 @@
 import { Suspense, lazy, useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package, Pencil, Building2, X } from "lucide-react";
+import { Shield, KeyRound, Users, Loader2, Plus, CheckSquare, Package, Pencil, Building2, X, Trash2 } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { Badge } from "@/components/ui/badge";
 import { useAuthStore } from "@/stores/auth.store";
@@ -23,12 +23,14 @@ export function RolesManagementPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") === "rolls" ? "rolls" : "roles";
   const orgId = useAuthStore((s) => s.user?.organizationId || "");
+  const currentUserId = useAuthStore((s) => s.user?.id || "");
 
   const initialCached = getCachedRoles(orgId);
   const [roles, setRoles] = useState<RoleItem[]>(initialCached || []);
   const [loading, setLoading] = useState(!initialCached);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [savingRoleUserId, setSavingRoleUserId] = useState<string | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [branchModalUser, setBranchModalUser] = useState<AssignedUserSummary | null>(null);
   const [draftBranchIds, setDraftBranchIds] = useState<string[]>([]);
@@ -88,6 +90,25 @@ export function RolesManagementPage() {
       toast.error(err?.response?.data?.detail || "Failed to update user role");
     } finally {
       setSavingRoleUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (userId: string, userName: string) => {
+    if (!window.confirm(`Remove ${userName} from staff and revoke their login access?`)) {
+      return;
+    }
+    setDeletingUserId(userId);
+    try {
+      await apiClient.delete(`/api/v1/admin/roles/users/${userId}`);
+      const res = await apiClient.get("/api/v1/admin/roles");
+      const list: RoleItem[] = Array.isArray(res.data) ? res.data : [];
+      setRoles(list);
+      setCachedRoles(orgId, list);
+      toast.success(`Removed ${userName} from staff`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to remove user");
+    } finally {
+      setDeletingUserId(null);
     }
   };
 
@@ -293,6 +314,17 @@ export function RolesManagementPage() {
                                 >
                                   <KeyRound className="w-3.5 h-3.5" />
                                 </button>
+                                {!isLockedAdmin && u.id !== currentUserId && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingUserId === u.id}
+                                    onClick={() => handleDeleteUser(u.id, u.full_name)}
+                                    title={`Remove ${u.full_name} from staff`}
+                                    className="p-0.5 rounded text-rose-500 hover:text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </span>
                             ))}
                           </div>

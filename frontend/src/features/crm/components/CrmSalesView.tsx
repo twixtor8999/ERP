@@ -8,6 +8,7 @@ import {
   syncBackendCrmOrders,
   type CrmStaffMember,
 } from "../data/mockCrmReports";
+import { loadEmployeesFromApi } from "../../employees/data/mockEmployees";
 import { CrmStaffOrdersDetailView } from "./CrmStaffOrdersDetailView";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getIstDateString } from "@/lib/utilities/istTime";
@@ -31,7 +32,9 @@ export function CrmSalesView() {
 
   useEffect(() => {
     const syncNow = () => {
-      syncBackendCrmOrders().then(() => setRevision((v) => v + 1));
+      Promise.all([syncBackendCrmOrders(), loadEmployeesFromApi().catch(() => [])]).then(() =>
+        setRevision((v) => v + 1)
+      );
     };
     const bump = () => setRevision((v) => v + 1);
     syncNow();

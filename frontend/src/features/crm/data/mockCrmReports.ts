@@ -107,26 +107,6 @@ export const INITIAL_CRM_STAFF: CrmStaffMember[] = [
       orderPlaced: 2,
     },
   },
-  {
-    id: "staff-mahalaxmi",
-    name: "Mahalaxmi Hiremath",
-    phone: "8197353836",
-    role: "CRM Staff / Telecaller",
-    targetMonthly: 350000,
-    ordersCount: 0,
-    customersCount: 0,
-    totalSales: 0,
-    incentive: 0,
-    lastOrderTime: "—",
-    callResults: {
-      notReachable: 0,
-      shopClosed: 0,
-      callLater: 0,
-      stockAvailable: 0,
-      notInterested: 0,
-      orderPlaced: 0,
-    },
-  },
 ];
 
 export const INITIAL_CRM_ORDERS: CrmOrderRecord[] = [
@@ -276,7 +256,6 @@ import { getIstDateString, isDateInRange } from "@/lib/utilities/istTime";
 export const INITIAL_CRM_STAFF_LIST = [
   { id: "staff-pushpa", name: "Pushpa Patil", phone: "9663447859", role: "Telecaller/CRM" },
   { id: "staff-dhruthi", name: "Dhruthi A S", phone: "8861629653", role: "Telecaller/CRM" },
-  { id: "staff-mahalaxmi", name: "Mahalaxmi Hiremath", phone: "8197353836", role: "Telecaller/CRM" },
 ];
 
 // Helper: Dynamically get all active Telecallers from Employee database (excluding Admins and Owners)

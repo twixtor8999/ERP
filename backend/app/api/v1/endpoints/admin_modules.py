@@ -2668,6 +2668,68 @@ def update_user_branch_access(
     return {"user_id": target_user.id, "branch_ids": valid_ids}
 
 
+@router.delete("/roles/users/{user_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_role_user(
+    user_id: str,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    target_user = db.scalar(
+        select(User).where(User.id == user_id, User.organization_id == org_id)
+    )
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found in your organization")
+    if target_user.id == current_user.user_id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own active account")
+
+    protected_role = db.scalar(
+        select(Role.slug)
+        .join(UserRoleAssignment, UserRoleAssignment.role_id == Role.id)
+        .where(
+            UserRoleAssignment.user_id == target_user.id,
+            UserRoleAssignment.organization_id == org_id,
+            UserRoleAssignment.is_active == True,  # noqa: E712
+            Role.slug.in_(["super_admin", "business_owner"]),
+        )
+    )
+    if protected_role:
+        raise HTTPException(status_code=400, detail="Cannot delete Super Admin or Business Owner user")
+
+    target_user.is_active = False
+    for ura in db.scalars(
+        select(UserRoleAssignment).where(
+            UserRoleAssignment.user_id == target_user.id,
+            UserRoleAssignment.organization_id == org_id,
+        )
+    ).all():
+        ura.is_active = False
+    for uba in db.scalars(
+        select(UserBranchAccess)
+        .join(Branch, Branch.id == UserBranchAccess.branch_id)
+        .where(UserBranchAccess.user_id == target_user.id, Branch.organization_id == org_id)
+    ).all():
+        uba.is_active = False
+        uba.is_default = False
+
+    emp_filters = [Employee.user_id == target_user.id]
+    if target_user.phone:
+        emp_filters.append(Employee.phone == target_user.phone)
+    for emp in db.scalars(
+        select(Employee).where(
+            Employee.organization_id == org_id,
+            Employee.is_active == True,  # noqa: E712
+            or_(*emp_filters),
+        )
+    ).all():
+        emp.is_active = False
+        emp.status = "INACTIVE"
+
+    db.commit()
+    _invalidate_roles_cache(org_id)
+    return {"user_id": target_user.id, "message": "Staff user removed"}
+
+
 @router.get("/users/{user_id}/password-status", dependencies=[Depends(require_admin_user)])
 def get_user_password_status(
     user_id: str,
@@ -4911,6 +4973,51 @@ def delete_admin_employee(
     prev_status = emp.status or "ACTIVE"
     emp.is_active = False
     emp.status = "INACTIVE"
+
+    user_filters = []
+    if emp.user_id:
+        user_filters.append(User.id == emp.user_id)
+    if emp.phone:
+        user_filters.append(User.phone == emp.phone)
+    if user_filters:
+        for linked_user in db.scalars(
+            select(User).where(
+                User.organization_id == current_user.organization_id,
+                User.id != current_user.user_id,
+                or_(*user_filters),
+            )
+        ).all():
+            is_protected = db.scalar(
+                select(Role.id)
+                .join(UserRoleAssignment, UserRoleAssignment.role_id == Role.id)
+                .where(
+                    UserRoleAssignment.user_id == linked_user.id,
+                    UserRoleAssignment.organization_id == current_user.organization_id,
+                    UserRoleAssignment.is_active == True,  # noqa: E712
+                    Role.slug.in_(["super_admin", "business_owner"]),
+                )
+            )
+            if is_protected:
+                continue
+            linked_user.is_active = False
+            for ura in db.scalars(
+                select(UserRoleAssignment).where(
+                    UserRoleAssignment.user_id == linked_user.id,
+                    UserRoleAssignment.organization_id == current_user.organization_id,
+                )
+            ).all():
+                ura.is_active = False
+            for uba in db.scalars(
+                select(UserBranchAccess)
+                .join(Branch, Branch.id == UserBranchAccess.branch_id)
+                .where(
+                    UserBranchAccess.user_id == linked_user.id,
+                    Branch.organization_id == current_user.organization_id,
+                )
+            ).all():
+                uba.is_active = False
+                uba.is_default = False
+
     _log_deleted_record(
         db=db,
         org_id=current_user.organization_id,
@@ -4924,6 +5031,7 @@ def delete_admin_employee(
         metadata={"prev_status": prev_status},
     )
     db.commit()
+    _invalidate_roles_cache(current_user.organization_id)
     return {"id": emp.id, "message": "Employee deleted"}
 
 

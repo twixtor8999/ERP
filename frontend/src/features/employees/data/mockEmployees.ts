@@ -208,28 +208,6 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     "added": "2026-10-24"
   },
   {
-    "id": 1792858816957907,
-    "code": "EMP-0007",
-    "name": "Mahalaxmi Hiremath",
-    "des": "Telecaller/CRM",
-    "ph": "8197353836",
-    "alt": "",
-    "jd": "2026-10-24",
-    "sal": 0,
-    "bank": "",
-    "acn": "Mahalaxmi Hiremath",
-    "acno": "",
-    "ifsc": "",
-    "role": "Telecaller/CRM",
-    "docs": {
-      "ph": false,
-      "adh": false,
-      "pan": false,
-      "pb": false
-    },
-    "added": "2026-10-24"
-  },
-  {
     "id": 1793725415702791,
     "code": "EMP-0008",
     "name": "Anand Kattimani",

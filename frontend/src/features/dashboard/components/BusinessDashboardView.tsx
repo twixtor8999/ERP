@@ -16,6 +16,7 @@ import {
   syncBackendCrmOrders,
   type CrmOrderRecord,
 } from "@/features/crm/data/mockCrmReports";
+import { loadEmployeesFromApi } from "@/features/employees/data/mockEmployees";
 import { type SettlementRow } from "@/features/settlements/components/WholesaleSettlementView";
 import { getStoredSkus } from "@/features/inventory/data/mockInventory";
 import { fetchLiveSkuProducts } from "@/features/products/data/mockProducts";
@@ -102,24 +103,6 @@ const DEFAULT_STAFF: CrmStaffMember[] = [
     callings: 0,
     salesReturnK: "₹21.7k",
     salesReturnOrders: 10,
-    salesReturnDate: "As on 21-11-2026",
-    obSalesK: "₹0",
-    targetK: "Target ₹1.2L",
-    targetGoal: 120000,
-    targetPercent: 0,
-    isTargetMet: false,
-  },
-  {
-    id: "3",
-    name: "Mahalaxmi Hiremath",
-    initials: "MH",
-    themeColor: "#ea580c",
-    orders: 0,
-    salesK: "₹0",
-    coveredVillages: 0,
-    callings: 0,
-    salesReturnK: "₹0",
-    salesReturnOrders: 0,
     salesReturnDate: "As on 21-11-2026",
     obSalesK: "₹0",
     targetK: "Target ₹1.2L",
@@ -365,6 +348,7 @@ export function BusinessDashboardView() {
       const [res] = await Promise.all([
         apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000"),
         syncBackendCrmOrders(),
+        loadEmployeesFromApi().catch(() => []),
         fetchLiveSkuProducts().catch(() => []),
       ]);
       if (res.data && Array.isArray(res.data) && res.data.length > 0) {
