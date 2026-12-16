@@ -11,9 +11,9 @@ export const apiClient = axios.create({
   },
 });
 
-// RAM-only GET cache (zero localStorage): capped at 25 entries, 60s TTL
-const RAM_CACHE_MAX_ENTRIES = 25;
-const RAM_CACHE_TTL_MS = 60_000;
+// RAM-only GET cache (zero localStorage): capped at 60 entries, 90s TTL (auto-cleared on mutations)
+const RAM_CACHE_MAX_ENTRIES = 60;
+const RAM_CACHE_TTL_MS = 90_000;
 const ramGetCache = new Map<string, { ts: number; response: AxiosResponse<any> }>();
 const inflightGetRequests = new Map<string, Promise<AxiosResponse<any>>>();
 

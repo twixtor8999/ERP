@@ -41,6 +41,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             if dialect == "postgresql":
                 conn.execute(text("ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS opening_quantity NUMERIC(14, 4)"))
                 conn.execute(text("ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS closing_quantity NUMERIC(14, 4)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_orders_org_branch_date ON orders (organization_id, branch_id, order_date)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_orders_org_status ON orders (organization_id, status)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_order_items_order_variant ON order_items (order_id, product_variant_id)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_customers_org_active ON customers (organization_id, is_active)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_expenses_org_date ON expenses (organization_id, expense_date)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_delivery_trips_org_date ON delivery_trips (organization_id, trip_date)"))
             elif dialect == "sqlite":
                 cols = {row[1] for row in conn.execute(text("PRAGMA table_info(stock_movements)")).fetchall()}
                 if "opening_quantity" not in cols:
