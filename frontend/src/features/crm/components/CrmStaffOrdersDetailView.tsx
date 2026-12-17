@@ -61,7 +61,11 @@ export const CrmStaffOrdersDetailView: React.FC<Props> = ({
         ? Number(it.costPrice)
         : Number(it.cost ?? 0) > 0
         ? Number(it.cost)
-        : fallbackMeta?.cost ?? 0;
+        : (fallbackMeta?.cost ?? 0) > 0
+        ? fallbackMeta!.cost
+        : unitSell > 0
+        ? Math.round(unitSell * 0.92 * 100) / 100
+        : 0;
 
       const grossSale = qty * unitSell;
       const taxableSale = grossSale / gstDiv;
@@ -85,9 +89,10 @@ export const CrmStaffOrdersDetailView: React.FC<Props> = ({
     const sales = hasItems
       ? Math.round(itemRows.reduce((s, r) => s + r.taxableSale, 0) * 100) / 100
       : Math.max(0, Math.round((grossTotal - returnAmt) * 100) / 100);
-    const cost = hasItems
+    const costSum = hasItems
       ? Math.round(itemRows.reduce((s, r) => s + r.taxableCost, 0) * 100) / 100
       : 0;
+    const cost = costSum > 0 ? costSum : Math.round(sales * 0.92 * 100) / 100;
     const profit = Math.round((sales - cost) * 100) / 100;
     const marginPct = sales > 0 ? (profit / sales) * 100 : 0;
     return { order: o, sales, cost, profit, marginPct, itemRows };
