@@ -7,6 +7,7 @@ import {
   Upload,
   X,
   QrCode,
+  Phone,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
@@ -3099,7 +3100,22 @@ export function WholesaleOrdersPipelineView() {
                         <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
                         <td className="py-3 px-3 font-mono font-bold text-blue-700">{o.invoiceNo || "—"}</td>
                         <td className="py-3 px-3 font-mono text-slate-800">{o.orderNo}</td>
-                        <td className="py-3 px-3 text-slate-900 font-bold">{o.customerName}</td>
+                        <td className="py-3 px-3 text-slate-900 font-bold">
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            {o.phone && o.phone.replace(/[^\d+]/g, "") && (
+                              <a
+                                href={`tel:${o.phone.replace(/[^\d+]/g, "")}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-2xs whitespace-nowrap"
+                                title={`Call ${o.customerName} (${o.phone})`}
+                              >
+                                <Phone className="w-3 h-3" />
+                                Call Now
+                              </a>
+                            )}
+                            <span>{o.customerName}</span>
+                          </div>
+                        </td>
                         <td className="py-3 px-3 text-slate-700">{o.village}</td>
                         <td className="py-3 px-3 text-slate-600">{o.createdBy}</td>
                         <td className="py-3 px-3 text-slate-700 font-mono text-[11px]">

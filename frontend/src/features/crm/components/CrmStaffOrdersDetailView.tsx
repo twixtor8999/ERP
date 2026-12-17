@@ -21,8 +21,10 @@ export const CrmStaffOrdersDetailView: React.FC<Props> = ({
   const skuMetaMap = useMemo(() => {
     const map = new Map<string, { cost: number; gst: number }>();
     for (const s of getStoredSkus()) {
-      const entry = { cost: Number(s.cost) || 0, gst: Number(s.gst) || 0 };
-      if (s.sku) map.set(`sku:${s.sku.trim().toLowerCase()}`, entry);
+      const sAny = s as any;
+      const entry = { cost: Number(s.cost) || 0, gst: Number(sAny.gst) || 0 };
+      const codeKey = String(sAny.sku || sAny.code || "").trim().toLowerCase();
+      if (codeKey) map.set(`sku:${codeKey}`, entry);
       if (s.name) map.set(`name:${s.name.trim().toLowerCase()}`, entry);
     }
     return map;
