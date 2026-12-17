@@ -13305,6 +13305,7 @@ def save_admin_profit_sharing(
 def get_admin_pnl_report(
     date_from: str | None = None,
     date_to: str | None = None,
+    include_pending: bool = False,
     x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -13379,8 +13380,16 @@ def get_admin_pnl_report(
 
     for oid, ono, ost, otot, dnotes, onotes, ship_name, deliv_day, ord_day, disp_name, comp_name in ord_rows:
         st_u = (ost or "").upper()
-        if st_u in ("DELIVERED", "COMPLETED"):
-            d_iso = deliv_day.isoformat() if deliv_day else d_from.isoformat()
+        is_delivered = st_u in ("DELIVERED", "COMPLETED")
+        if not is_delivered:
+            pending_orders_count += 1
+            pending_sales += float(otot or 0)
+        if is_delivered or include_pending:
+            d_iso = (
+                deliv_day.isoformat()
+                if is_delivered and deliv_day
+                else (ord_day.isoformat() if ord_day else d_from.isoformat())
+            )
             veh_no = _extract_delivery_note_tag(dnotes, "VEH") or "Unassigned"
             cust_label = (disp_name or comp_name or ship_name or "Retail Store").strip()
             route_label = cust_label.split(" - ")[0].strip() if " - " in cust_label else "General"
@@ -13390,7 +13399,7 @@ def get_admin_pnl_report(
                 "no": (ono or "").replace("-B", ""),
                 "date": ord_day.isoformat() if ord_day else d_iso,
                 "deliveryDate": d_iso,
-                "st": "delivered",
+                "st": "delivered" if is_delivered else (ost or "pending").lower(),
                 "customerName": cust_label,
                 "route": route_label,
                 "vehNo": veh_no,
@@ -13398,9 +13407,6 @@ def get_admin_pnl_report(
                 "deliveryNotes": dnotes or "",
                 "totalAmount": float(otot or 0),
             })
-        else:
-            pending_orders_count += 1
-            pending_sales += float(otot or 0)
 
     items_by_order: dict[str, list[dict[str, Any]]] = {}
     if delivered_ids:

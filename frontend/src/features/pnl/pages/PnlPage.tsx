@@ -30,11 +30,13 @@ export function PnlPage() {
   const [pnlReport, setPnlReport] = useState<PnlReportResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const fetchPnlReport = useCallback(async (dFrom: string, dTo: string) => {
+  const includePendingForTab = activeTab === 'plc' || activeTab === 'pli';
+
+  const fetchPnlReport = useCallback(async (dFrom: string, dTo: string, includePending = includePendingForTab) => {
     setIsLoading(true);
     try {
       const res = await apiClient.get<PnlReportResponse>('/api/v1/admin/pnl/report', {
-        params: { date_from: dFrom, date_to: dTo },
+        params: { date_from: dFrom, date_to: dTo, include_pending: includePending },
       });
       if (res.data) setPnlReport(res.data);
     } catch (err: any) {
@@ -42,17 +44,17 @@ export function PnlPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [includePendingForTab]);
 
   useEffect(() => {
-    fetchPnlReport(fromDate, toDate);
-  }, [fromDate, toDate, fetchPnlReport]);
+    fetchPnlReport(fromDate, toDate, includePendingForTab);
+  }, [fromDate, toDate, includePendingForTab, fetchPnlReport]);
 
   useRealtimeStream({
     onEvent: (ev) => {
       const t = (ev.type || ev.event_type || '').toUpperCase();
       if (t.includes('ORDER') || t.includes('INVENTORY') || t.includes('PURCHASE') || t.includes('EXPENSE')) {
-        fetchPnlReport(fromDate, toDate);
+        fetchPnlReport(fromDate, toDate, includePendingForTab);
       }
     },
   });
