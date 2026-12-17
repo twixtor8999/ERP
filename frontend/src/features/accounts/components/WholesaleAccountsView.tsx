@@ -17,8 +17,8 @@ import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { getStoredSkus } from "../../inventory/data/mockInventory";
 import { getStoredExpenses, loadExpensesFromApi, saveStoredExpenses } from "../../expenses/data/mockExpenses";
 import { fetchLiveSkuProducts } from "../../products/data/mockProducts";
-import { loadPurchasesFromApi, saveStoredPurchases } from "../../purchases/data/mockPurchases";
-import { fetchAccounts, fetchCrmOrders } from "@/lib/api/apiService";
+import { loadPurchasesFromApi, saveStoredPurchases, getStoredPurchases } from "../../purchases/data/mockPurchases";
+import { fetchAccounts, fetchCrmOrders, fetchCustomers, fetchSettlements, type ApiCustomer, type ApiSettlement } from "@/lib/api/apiService";
 import { useRealtimeStream } from "@/lib/realtime/useRealtimeStream";
 import { apiClient } from "@/lib/api/client";
 import { useAuthStore } from "@/stores/auth.store";
@@ -100,6 +100,9 @@ export function WholesaleAccountsView() {
   const [allDatesActive, setAllDatesActive] = useState(false);
   const [apiRev, setApiRev] = useState(0);
 
+  const [settlements, setSettlements] = useState<ApiSettlement[]>([]);
+  const [customersList, setCustomersList] = useState<ApiCustomer[]>([]);
+
   const refreshAccountsData = () => {
     let active = true;
     Promise.allSettled([
@@ -112,6 +115,12 @@ export function WholesaleAccountsView() {
         if (active && list.length > 0) saveStoredPurchases(list);
       }),
       fetchCrmOrders(500),
+      fetchSettlements().then((rows) => {
+        if (active) setSettlements(rows);
+      }),
+      fetchCustomers().then((rows) => {
+        if (active) setCustomersList(rows);
+      }),
     ]).then(() => {
       if (active) setApiRev((r) => r + 1);
     });
@@ -249,56 +258,96 @@ export function WholesaleAccountsView() {
     bankTotalIn,
     bankTotalOut,
   } = useMemo(() => {
-    const pipelineReceipts: Omit<CashBankEntry, "balance">[] = [];
+    const allCashEntries: Array<Omit<CashBankEntry, "balance"> & { isoDate: string }> = [];
+    const allBankEntries: Array<Omit<CashBankEntry, "balance"> & { isoDate: string }> = [];
 
-    const baseCashList = pipelineReceipts.filter((r) => r.type === "Cash");
-
-    const baseBankList = pipelineReceipts.filter((r) => r.type === "Bank");
-
-    // Ingest expenses
-    const storedExpenses = getStoredExpenses();
-    const expenseEntries: Omit<CashBankEntry, "balance">[] = [];
-    storedExpenses.forEach((exp: any) => {
-      const expIso = normalizeDateToIso(exp.date);
-      if (allDatesActive ? Boolean(expIso) : isDateInRange(expIso, appliedFromDate, appliedToDate)) {
-        expenseEntries.push({
-          date: formatDmy(expIso),
-          voucher: "Expense",
-          party: `${exp.category || "Expense"} · ${exp.enteredBy || exp.paidTo || "Staff"}`,
-          moneyIn: 0,
-          moneyOut: Number(exp.amount || 0),
-          type: exp.paymentMode === "Bank" ? "Bank" : "Cash",
-          narration: exp.description || exp.notes || "Operational expense",
+    // 1a. Settlements -> Cash & Bank Receipts
+    settlements.forEach((s) => {
+      const isoDate = normalizeDateToIso(s.settlement_date);
+      if (!isoDate) return;
+      const cashAmt = Number(s.cash_sales || 0);
+      const bankAmt = Number(s.upi_sales || 0) + Number(s.card_sales || 0);
+      if (cashAmt > 0) {
+        allCashEntries.push({
+          isoDate,
+          date: formatDmy(isoDate),
+          voucher: "Receipt",
+          party: "Route Cash Settlement",
+          moneyIn: cashAmt,
+          moneyOut: 0,
+          type: "Cash",
+          narration: s.notes || `Settlement (${s.status || "settled"})`,
+        });
+      }
+      if (bankAmt > 0) {
+        allBankEntries.push({
+          isoDate,
+          date: formatDmy(isoDate),
+          voucher: "QR Receipt",
+          party: "UPI / Card Settlement",
+          moneyIn: bankAmt,
+          moneyOut: 0,
+          type: "Bank",
+          narration: s.notes || `Settlement (${s.status || "settled"})`,
         });
       }
     });
 
-    // Ingest manual entries matching filter
-    const activeManual = manualEntries.filter((m) =>
-      allDatesActive ? Boolean(normalizeDateToIso(m.date)) : isDateInRange(m.date, appliedFromDate, appliedToDate)
-    );
+    // 1b. Operational Expenses -> Cash & Bank Payments
+    const storedExpenses = getStoredExpenses();
+    storedExpenses.forEach((exp: any) => {
+      const isoDate = normalizeDateToIso(exp.date);
+      if (!isoDate) return;
+      const entry = {
+        isoDate,
+        date: formatDmy(isoDate),
+        voucher: "Expense",
+        party: `${exp.category || "Expense"} · ${exp.enteredBy || exp.paidTo || "Staff"}`,
+        moneyIn: 0,
+        moneyOut: Number(exp.amount || 0),
+        type: (exp.paymentMode === "Bank" ? "Bank" : "Cash") as "Cash" | "Bank",
+        narration: exp.description || exp.notes || "Operational expense",
+      };
+      if (entry.type === "Bank") allBankEntries.push(entry);
+      else allCashEntries.push(entry);
+    });
 
-    // Merge Cash & Bank raw lists
-    const rawCash = [
-      ...baseCashList,
-      ...expenseEntries.filter((e) => e.type === "Cash"),
-      ...activeManual.filter((m) => m.type === "Cash"),
-    ];
+    // 1c. Manual entries persisted in PostgreSQL
+    manualEntries.forEach((m) => {
+      const isoDate = normalizeDateToIso(m.date);
+      if (!isoDate) return;
+      const item = { ...m, isoDate, date: formatDmy(isoDate) };
+      if (item.type === "Bank") allBankEntries.push(item);
+      else allCashEntries.push(item);
+    });
 
-    const rawBank = [
-      ...baseBankList,
-      ...expenseEntries.filter((e) => e.type === "Bank"),
-      ...activeManual.filter((m) => m.type === "Bank"),
-    ];
+    // Sort chronologically
+    allCashEntries.sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+    allBankEntries.sort((a, b) => a.isoDate.localeCompare(b.isoDate));
 
-    // =========================================================================
-    // 2. DYNAMIC OPENING BALANCE ENGINE (nxCashBal)
-    // =========================================================================
-    // Baseline anchored on 24-11-2026:
-    const cOpening = BASE_CASH_OPENING;
-    const bOpening = BASE_BANK_OPENING;
+    // Prior-period opening balance when filtering by date range
+    let cOpening = BASE_CASH_OPENING;
+    let bOpening = BASE_BANK_OPENING;
+    const rawCash: Omit<CashBankEntry, "balance">[] = [];
+    const rawBank: Omit<CashBankEntry, "balance">[] = [];
 
-    // Calculate sequential running balance for Cash
+    allCashEntries.forEach((item) => {
+      if (!allDatesActive && appliedFromDate && item.isoDate < appliedFromDate) {
+        cOpening += item.moneyIn - item.moneyOut;
+      } else if (allDatesActive || isDateInRange(item.isoDate, appliedFromDate, appliedToDate)) {
+        rawCash.push(item);
+      }
+    });
+
+    allBankEntries.forEach((item) => {
+      if (!allDatesActive && appliedFromDate && item.isoDate < appliedFromDate) {
+        bOpening += item.moneyIn - item.moneyOut;
+      } else if (allDatesActive || isDateInRange(item.isoDate, appliedFromDate, appliedToDate)) {
+        rawBank.push(item);
+      }
+    });
+
+    // Sequential running balance for Cash
     let runningCash = cOpening;
     let cTotIn = 0;
     let cTotOut = 0;
@@ -313,7 +362,7 @@ export function WholesaleAccountsView() {
       };
     });
 
-    // Calculate sequential running balance for Bank
+    // Sequential running balance for Bank
     let runningBank = bOpening;
     let bTotIn = 0;
     let bTotOut = 0;
@@ -340,7 +389,217 @@ export function WholesaleAccountsView() {
       bankTotalIn: bTotIn,
       bankTotalOut: bTotOut,
     };
-  }, [appliedFromDate, appliedToDate, allDatesActive, manualEntries, apiRev]);
+  }, [appliedFromDate, appliedToDate, allDatesActive, manualEntries, settlements, apiRev]);
+
+  // =========================================================================
+  // 2. LIVE CREDIT & DEBIT ENGINE (AISB v5.08 Formula)
+  // =========================================================================
+  interface CdTransactionItem {
+    id: string;
+    isoDate: string;
+    date: string;
+    bucket: "opening" | "investment" | "credit" | "purchase" | "expenses";
+    head: string;
+    particulars: string;
+    mode: string;
+    amount: number;
+    status?: string;
+  }
+
+  const {
+    cdOpening,
+    cdInvestmentTotal,
+    cdCreditTotal,
+    cdPurchaseTotal,
+    cdExpensesTotal,
+    cdClosing,
+    cdDayRows,
+    cdTransactionsInRange,
+    cdHeadSummary,
+    cdTotalCapitalInvested,
+  } = useMemo(() => {
+    const allItems: CdTransactionItem[] = [];
+
+    // Settlements -> Credit (Receipts / In)
+    settlements.forEach((s, idx) => {
+      const isoDate = normalizeDateToIso(s.settlement_date);
+      if (!isoDate) return;
+      const total =
+        Number(s.cash_sales || 0) + Number(s.upi_sales || 0) + Number(s.card_sales || 0) ||
+        Number(s.actual_total || 0);
+      if (total <= 0) return;
+      allItems.push({
+        id: `stl-${s.id || idx}`,
+        isoDate,
+        date: formatDmy(isoDate),
+        bucket: "credit",
+        head: "Sales Settlement",
+        particulars: s.notes || "Daily Route Settlement",
+        mode: "Cash / Bank",
+        amount: total,
+        status: s.status || "settled",
+      });
+    });
+
+    // Purchases -> Purchase column (approved & pending, matching AISB v5.08)
+    const storedPurchases = getStoredPurchases();
+    storedPurchases.forEach((p) => {
+      const isoDate = normalizeDateToIso(p.date);
+      if (!isoDate) return;
+      const amt = Number(p.totalAmount || 0);
+      if (amt <= 0) return;
+      allItems.push({
+        id: `pur-${p.id}`,
+        isoDate,
+        date: formatDmy(isoDate),
+        bucket: "purchase",
+        head: "Purchase",
+        particulars: `${p.vendorName || "Vendor"} (${p.invoiceNo || p.id})`,
+        mode: p.status === "pending" ? "Pending Approval" : "Approved",
+        amount: amt,
+        status: p.status,
+      });
+    });
+
+    // Expenses -> Expenses column (all operational, vehicle, loading/unloading, salary)
+    const storedExpenses = getStoredExpenses();
+    storedExpenses.forEach((exp: any, idx: number) => {
+      const isoDate = normalizeDateToIso(exp.date);
+      if (!isoDate) return;
+      const amt = Number(exp.amount || 0);
+      if (amt <= 0) return;
+      allItems.push({
+        id: `exp-${exp.id || idx}`,
+        isoDate,
+        date: formatDmy(isoDate),
+        bucket: "expenses",
+        head: exp.category || "Expenses",
+        particulars: `${exp.paidTo || exp.enteredBy || "Staff"} · ${exp.description || exp.notes || exp.subCategory || "Expense"}`,
+        mode: exp.paymentMode || "Cash",
+        amount: amt,
+        status: exp.status || "approved",
+      });
+    });
+
+    // Manual Accounts Entries -> Opening / Investment / Credit / Purchase / Expenses
+    manualEntries.forEach((m, idx) => {
+      const isoDate = normalizeDateToIso(m.date);
+      if (!isoDate) return;
+      const vLower = String(m.voucher || "").toLowerCase();
+      const pLower = String(m.party || "").toLowerCase();
+      const isIn = Number(m.moneyIn || 0) > 0;
+      const amt = isIn ? Number(m.moneyIn || 0) : Number(m.moneyOut || 0);
+      if (amt <= 0) return;
+
+      let bucket: CdTransactionItem["bucket"] = isIn ? "credit" : "expenses";
+      if (vLower.includes("opening")) bucket = "opening";
+      else if (vLower.includes("investment") || pLower.includes("investment")) bucket = "investment";
+      else if (!isIn && vLower === "purchase") bucket = "purchase";
+
+      allItems.push({
+        id: `man-${m.id || idx}`,
+        isoDate,
+        date: formatDmy(isoDate),
+        bucket,
+        head: m.voucher || (isIn ? "Credit" : "Expense"),
+        particulars: `${m.party || "—"} ${m.narration ? `· ${m.narration}` : ""}`.trim(),
+        mode: m.type,
+        amount: amt,
+      });
+    });
+
+    allItems.sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+
+    let priorBalance = 0;
+    let totalCapitalInvested = 0;
+    const inRangeItems: CdTransactionItem[] = [];
+
+    allItems.forEach((item) => {
+      if (item.bucket === "investment" || item.bucket === "opening") {
+        totalCapitalInvested += item.amount;
+      }
+      if (!allDatesActive && appliedFromDate && item.isoDate < appliedFromDate) {
+        if (item.bucket === "opening" || item.bucket === "investment" || item.bucket === "credit") {
+          priorBalance += item.amount;
+        } else {
+          priorBalance -= item.amount;
+        }
+      } else if (allDatesActive || isDateInRange(item.isoDate, appliedFromDate, appliedToDate)) {
+        inRangeItems.push(item);
+      }
+    });
+
+    // Group by ISO date for Day Sheet
+    const byDay = new Map<
+      string,
+      { openingAdj: number; investment: number; credit: number; purchase: number; expenses: number }
+    >();
+    inRangeItems.forEach((item) => {
+      const cur = byDay.get(item.isoDate) || {
+        openingAdj: 0,
+        investment: 0,
+        credit: 0,
+        purchase: 0,
+        expenses: 0,
+      };
+      if (item.bucket === "opening") cur.openingAdj += item.amount;
+      else if (item.bucket === "investment") cur.investment += item.amount;
+      else if (item.bucket === "credit") cur.credit += item.amount;
+      else if (item.bucket === "purchase") cur.purchase += item.amount;
+      else cur.expenses += item.amount;
+      byDay.set(item.isoDate, cur);
+    });
+
+    const sortedDays = Array.from(byDay.keys()).sort();
+    let runningBal = priorBalance;
+    let sumInv = 0;
+    let sumCred = 0;
+    let sumPur = 0;
+    let sumExp = 0;
+
+    const dayRows: DaySheetRow[] = sortedDays.map((iso) => {
+      const d = byDay.get(iso)!;
+      const dayOpen = runningBal + d.openingAdj;
+      const dayClose = dayOpen + d.investment + d.credit - d.purchase - d.expenses;
+      runningBal = dayClose;
+      sumInv += d.investment;
+      sumCred += d.credit;
+      sumPur += d.purchase;
+      sumExp += d.expenses;
+      return {
+        date: iso,
+        opening: Math.round(dayOpen * 100) / 100,
+        investment: Math.round(d.investment * 100) / 100,
+        credit: Math.round(d.credit * 100) / 100,
+        purchase: Math.round(d.purchase * 100) / 100,
+        expenses: Math.round(d.expenses * 100) / 100,
+        closing: Math.round(dayClose * 100) / 100,
+      };
+    });
+
+    // Head-wise summary
+    const headMap = new Map<string, { head: string; bucket: string; count: number; total: number }>();
+    inRangeItems.forEach((item) => {
+      const key = `${item.bucket}::${item.head}`;
+      const cur = headMap.get(key) || { head: item.head, bucket: item.bucket, count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += item.amount;
+      headMap.set(key, cur);
+    });
+
+    return {
+      cdOpening: Math.round(priorBalance * 100) / 100,
+      cdInvestmentTotal: Math.round(sumInv * 100) / 100,
+      cdCreditTotal: Math.round(sumCred * 100) / 100,
+      cdPurchaseTotal: Math.round(sumPur * 100) / 100,
+      cdExpensesTotal: Math.round(sumExp * 100) / 100,
+      cdClosing: Math.round(runningBal * 100) / 100,
+      cdDayRows: dayRows.reverse(), // Newest first in table
+      cdTransactionsInRange: inRangeItems.slice().reverse(),
+      cdHeadSummary: Array.from(headMap.values()).sort((a, b) => b.total - a.total),
+      cdTotalCapitalInvested: Math.round(totalCapitalInvested * 100) / 100,
+    };
+  }, [appliedFromDate, appliedToDate, allDatesActive, manualEntries, settlements, apiRev]);
 
   // Filter transactions by pageSearch
   const filteredCashRows = useMemo(() => {
@@ -366,7 +625,7 @@ export function WholesaleAccountsView() {
   }, [bankTransactions, pageSearch]);
 
   // =========================================================================
-  // 6. DYNAMIC BALANCE SHEET METRICS (cdBS438)
+  // 6. DYNAMIC BALANCE SHEET METRICS (100% Live PostgreSQL Data)
   // =========================================================================
   const {
     baseCapital,
@@ -378,33 +637,35 @@ export function WholesaleAccountsView() {
     profitAndReserves,
     totalLiabilities,
   } = useMemo(() => {
-    const capital = 756680;
+    const capital = cdTotalCapitalInvested;
     const loans = 0;
 
-    // Dynamic stock value at cost from stored SKUs
-    let stockVal = 1115374;
+    // Live stock value at cost from PostgreSQL SKUs
+    let stockVal = 0;
     try {
       const skus = getStoredSkus();
       if (Array.isArray(skus) && skus.length > 0) {
-        const computed = skus.reduce((sum, s) => sum + s.closing * s.cost, 0);
-        if (computed > 0) stockVal = computed;
+        stockVal = skus.reduce((sum, s) => sum + Math.max(0, Number(s.closing || 0)) * Math.max(0, Number(s.cost || 0)), 0);
       }
     } catch {
-      stockVal = 1115374;
+      stockVal = 0;
     }
+    stockVal = Math.round(stockVal * 100) / 100;
 
-    // Dynamic customer dues (receivable)
-    const custDues = 3975;
+    // Live customer dues (receivable) from PostgreSQL customers
+    const custDues = Math.round(
+      customersList.reduce((sum, c) => sum + Math.max(0, Number(c.current_balance || 0)), 0) * 100
+    ) / 100;
 
     const exAssets = customAssets.reduce((s, a) => s + a.amount, 0);
     const exLiab = customLiabilities.reduce((s, l) => s + l.amount, 0);
 
-    // Matching screenshot 3 baseline numbers
-    const displayCashBank = -218841; // Day sheet net closing anchor
-    const totAssets = displayCashBank + stockVal + custDues + exAssets;
-    const totLiabBeforeProfit = capital + loans + exLiab;
-    const profit = totAssets - totLiabBeforeProfit;
-    const totLiab = totLiabBeforeProfit + profit;
+    // Live Cash & Bank = Credit & Debit closing balance
+    const displayCashBank = cdClosing;
+    const totAssets = Math.round((displayCashBank + stockVal + custDues + exAssets) * 100) / 100;
+    const totLiabBeforeProfit = Math.round((capital + loans + exLiab) * 100) / 100;
+    const profit = Math.round((totAssets - totLiabBeforeProfit) * 100) / 100;
+    const totLiab = Math.round((totLiabBeforeProfit + profit) * 100) / 100;
 
     return {
       baseCapital: capital,
@@ -418,10 +679,64 @@ export function WholesaleAccountsView() {
       profitAndReserves: profit,
       totalLiabilities: totLiab,
     };
-  }, [cashClosing, bankClosing, customAssets, customLiabilities, apiRev]);
+  }, [cdTotalCapitalInvested, cdClosing, customersList, customAssets, customLiabilities, apiRev]);
 
   // Handlers
   const handleExport = () => {
+    if (activeTab === "cd") {
+      if (!cdDayRows.length && !cdTransactionsInRange.length) {
+        toast.error("No Credit & Debit rows to export");
+        return;
+      }
+      if (cdSubView === "list") {
+        const headers = ["Sl No", "Date", "Type", "Head", "Particulars", "Mode / Status", "Amount (₹)"];
+        const rows = cdTransactionsInRange.map((t, idx) => [
+          idx + 1,
+          t.date,
+          t.bucket.toUpperCase(),
+          t.head,
+          t.particulars,
+          t.mode,
+          t.amount,
+        ]);
+        downloadCsv(`Credit_Debit_Transactions_${fromDate}_to_${toDate}`, headers, rows);
+        toast.success(`Exported ${rows.length} Credit & Debit transactions!`);
+        return;
+      }
+      const headers = ["Date", "Opening (₹)", "Investment (₹)", "Credit (₹)", "Purchase (₹)", "Expenses (₹)", "Closing (₹)"];
+      const rows = cdDayRows.map((d) => [
+        formatDmy(d.date),
+        d.opening,
+        d.investment,
+        d.credit,
+        d.purchase,
+        d.expenses,
+        d.closing,
+      ]);
+      downloadCsv(`Credit_Debit_DaySheet_${fromDate}_to_${toDate}`, headers, rows);
+      toast.success(`Exported ${rows.length} Credit & Debit day rows!`);
+      return;
+    }
+
+    if (activeTab === "bs") {
+      const headers = ["Section", "Item", "Amount (₹)"];
+      const rows = [
+        ["Capital & Liabilities", "Capital (opening + investment - drawings)", baseCapital],
+        ["Capital & Liabilities", "Loans", baseLoans],
+        ["Capital & Liabilities", "Profit & reserves (balancing figure)", profitAndReserves],
+        ...customLiabilities.map((l) => ["Capital & Liabilities", l.name, l.amount]),
+        ["Capital & Liabilities", "Total Liabilities", totalLiabilities],
+        ["Assets", "Cash & Bank balance", liveCashBankBalance],
+        ["Assets", "Stock value (at cost)", liveStockValue],
+        ["Assets", "Customer dues (receivable)", liveCustomerDues],
+        ...customAssets.map((a) => ["Assets", a.name, a.amount]),
+        ["Assets", "Total Assets", totalAssets],
+      ];
+      downloadCsv(`Balance_Sheet_${toDate}`, headers, rows);
+      toast.success("Exported Balance Sheet to CSV!");
+      return;
+    }
+
     const rowsToExport = filteredCashRows.concat(filteredBankRows);
     if (!rowsToExport.length) {
       toast.error("No account rows to export");
@@ -1085,17 +1400,19 @@ export function WholesaleAccountsView() {
       {/* ========================================================================= */}
       {activeTab === "cd" && (
         <div className="space-y-4 pt-1">
-          {/* 6 KPI Metric Cards matching Screenshot 2 */}
+          {/* 6 KPI Metric Cards (100% Live DB Data) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
             {/* Opening Balance */}
             <div className="bg-white rounded-xl border border-slate-200/90 p-3 shadow-2xs space-y-0.5">
               <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                 OPENING BALANCE
               </span>
-              <p className="text-xl font-black text-rose-600 font-mono">
-                -2,18,841
+              <p className={`text-xl font-black font-mono ${cdOpening < 0 ? "text-rose-600" : "text-slate-900"}`}>
+                {cdOpening.toLocaleString("en-IN")}
               </p>
-              <small className="text-[10px] text-slate-400 block">{formatDmy(fromDate)}</small>
+              <small className="text-[10px] text-slate-400 block">
+                {allDatesActive ? "All dates" : formatDmy(appliedFromDate)}
+              </small>
             </div>
 
             {/* Investment */}
@@ -1103,7 +1420,9 @@ export function WholesaleAccountsView() {
               <span className="text-[11px] font-bold text-[#7c3aed] uppercase tracking-wider block">
                 INVESTMENT
               </span>
-              <p className="text-xl font-black text-slate-900 font-mono">0</p>
+              <p className="text-xl font-black text-slate-900 font-mono">
+                {cdInvestmentTotal.toLocaleString("en-IN")}
+              </p>
               <small className="text-[10px] text-slate-400 block">money put in</small>
             </div>
 
@@ -1112,7 +1431,9 @@ export function WholesaleAccountsView() {
               <span className="text-[11px] font-bold text-[#16a34a] uppercase tracking-wider block">
                 TOTAL CREDIT
               </span>
-              <p className="text-xl font-black text-slate-900 font-mono">0</p>
+              <p className="text-xl font-black text-slate-900 font-mono">
+                {cdCreditTotal.toLocaleString("en-IN")}
+              </p>
               <small className="text-[10px] text-slate-400 block">receipts / in</small>
             </div>
 
@@ -1121,7 +1442,9 @@ export function WholesaleAccountsView() {
               <span className="text-[11px] font-bold text-[#ea580c] uppercase tracking-wider block">
                 PURCHASE
               </span>
-              <p className="text-xl font-black text-slate-900 font-mono">0</p>
+              <p className="text-xl font-black text-slate-900 font-mono">
+                {cdPurchaseTotal.toLocaleString("en-IN")}
+              </p>
               <small className="text-[10px] text-slate-400 block">goods purchased</small>
             </div>
 
@@ -1130,7 +1453,9 @@ export function WholesaleAccountsView() {
               <span className="text-[11px] font-bold text-[#e11d48] uppercase tracking-wider block">
                 EXPENSES
               </span>
-              <p className="text-xl font-black text-slate-900 font-mono">0</p>
+              <p className="text-xl font-black text-slate-900 font-mono">
+                {cdExpensesTotal.toLocaleString("en-IN")}
+              </p>
               <small className="text-[10px] text-slate-400 block">operational costs</small>
             </div>
 
@@ -1139,10 +1464,12 @@ export function WholesaleAccountsView() {
               <span className="text-[11px] font-bold text-[#2563eb] uppercase tracking-wider block">
                 CLOSING BALANCE
               </span>
-              <p className="text-xl font-black text-rose-600 font-mono">
-                -2,18,841
+              <p className={`text-xl font-black font-mono ${cdClosing < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                {cdClosing.toLocaleString("en-IN")}
               </p>
-              <small className="text-[10px] text-slate-400 block">as on {formatDmy(toDate)}</small>
+              <small className="text-[10px] text-slate-400 block">
+                as on {allDatesActive ? formatDmy(todayIso) : formatDmy(appliedToDate)}
+              </small>
             </div>
           </div>
 
@@ -1182,37 +1509,151 @@ export function WholesaleAccountsView() {
             </div>
           </div>
 
-          {/* Day Sheet Grid matching Screenshot 2 */}
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
-                  <th className="py-2.5 px-3 text-left w-28">Date</th>
-                  <th className="py-2.5 px-3 text-right">Opening</th>
-                  <th className="py-2.5 px-3 text-right">Investment</th>
-                  <th className="py-2.5 px-3 text-right">Credit</th>
-                  <th className="py-2.5 px-3 text-right">Purchase</th>
-                  <th className="py-2.5 px-3 text-right">Expenses</th>
-                  <th className="py-2.5 px-3 text-right">Closing</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-semibold">
-                <tr className="hover:bg-slate-50/80 transition-colors whitespace-nowrap">
-                  <td className="py-2.5 px-3 text-slate-700 font-mono">{formatDmy(fromDate)}</td>
-                  <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
-                    -2,18,841
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-500">0</td>
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-500">0</td>
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-500">0</td>
-                  <td className="py-2.5 px-3 text-right font-mono text-slate-500">0</td>
-                  <td className="py-2.5 px-3 text-right font-mono font-black text-rose-600">
-                    -2,18,841
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          {/* Sub-view 1: Day Sheet */}
+          {cdSubView === "sheet" && (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
+                    <th className="py-2.5 px-3 text-left w-28">Date</th>
+                    <th className="py-2.5 px-3 text-right">Opening</th>
+                    <th className="py-2.5 px-3 text-right">Investment</th>
+                    <th className="py-2.5 px-3 text-right">Credit</th>
+                    <th className="py-2.5 px-3 text-right">Purchase</th>
+                    <th className="py-2.5 px-3 text-right">Expenses</th>
+                    <th className="py-2.5 px-3 text-right">Closing</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-semibold">
+                  {cdDayRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-400">
+                        No Credit & Debit entries in this date range. Opening & Closing balance: {cdClosing.toLocaleString("en-IN")}
+                      </td>
+                    </tr>
+                  ) : (
+                    cdDayRows.map((row) => (
+                      <tr key={row.date} className="hover:bg-slate-50/80 transition-colors whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-slate-700 font-mono">{formatDmy(row.date)}</td>
+                        <td className={`py-2.5 px-3 text-right font-mono font-bold ${row.opening < 0 ? "text-rose-600" : "text-slate-700"}`}>
+                          {row.opening.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-purple-700">
+                          {row.investment.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-emerald-700">
+                          {row.credit.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-orange-700">
+                          {row.purchase.toLocaleString("en-IN")}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-rose-700">
+                          {row.expenses.toLocaleString("en-IN")}
+                        </td>
+                        <td className={`py-2.5 px-3 text-right font-mono font-black ${row.closing < 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                          {row.closing.toLocaleString("en-IN")}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Sub-view 2: Transaction List */}
+          {cdSubView === "list" && (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
+                    <th className="py-2.5 px-3 text-left">Date</th>
+                    <th className="py-2.5 px-3 text-left">Head</th>
+                    <th className="py-2.5 px-3 text-left">Particulars</th>
+                    <th className="py-2.5 px-3 text-left">Mode / Status</th>
+                    <th className="py-2.5 px-3 text-right">Credit / In</th>
+                    <th className="py-2.5 px-3 text-right">Purchase</th>
+                    <th className="py-2.5 px-3 text-right">Expenses</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-semibold">
+                  {cdTransactionsInRange
+                    .filter((t) => {
+                      if (!pageSearch.trim()) return true;
+                      const q = pageSearch.toLowerCase();
+                      return (
+                        t.head.toLowerCase().includes(q) ||
+                        t.particulars.toLowerCase().includes(q) ||
+                        t.mode.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((t) => (
+                      <tr key={t.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2.5 px-3 text-slate-700 font-mono whitespace-nowrap">{t.date}</td>
+                        <td className="py-2.5 px-3 text-slate-900 font-bold">{t.head}</td>
+                        <td className="py-2.5 px-3 text-slate-700">{t.particulars}</td>
+                        <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{t.mode}</td>
+                        <td className="py-2.5 px-3 text-right font-mono text-emerald-700">
+                          {t.bucket === "credit" || t.bucket === "investment" || t.bucket === "opening"
+                            ? `₹${t.amount.toLocaleString("en-IN")}`
+                            : "—"}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-orange-700">
+                          {t.bucket === "purchase" ? `₹${t.amount.toLocaleString("en-IN")}` : "—"}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-rose-700">
+                          {t.bucket === "expenses" ? `₹${t.amount.toLocaleString("en-IN")}` : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  {cdTransactionsInRange.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-400">
+                        No transactions found in this date range.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Sub-view 3: Head-wise Summary */}
+          {cdSubView === "heads" && (
+            <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-xs">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
+                    <th className="py-2.5 px-3 text-left">Head / Category</th>
+                    <th className="py-2.5 px-3 text-left">Type</th>
+                    <th className="py-2.5 px-3 text-right">Entries</th>
+                    <th className="py-2.5 px-3 text-right">Total Amount (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-semibold">
+                  {cdHeadSummary
+                    .filter((h) => !pageSearch.trim() || h.head.toLowerCase().includes(pageSearch.toLowerCase()))
+                    .map((h) => (
+                      <tr key={`${h.bucket}-${h.head}`} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2.5 px-3 text-slate-900 font-bold">{h.head}</td>
+                        <td className="py-2.5 px-3 uppercase text-[11px] text-slate-500">{h.bucket}</td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-700">{h.count}</td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                          ₹{h.total.toLocaleString("en-IN")}
+                        </td>
+                      </tr>
+                    ))}
+                  {cdHeadSummary.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-slate-400">
+                        No head-wise entries in this date range.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
