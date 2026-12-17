@@ -13052,7 +13052,7 @@ def execute_stock_split_endpoint(
             status_code=400,
             detail=f"Insufficient Stock for split. Available Quantity: {parent_avail}. Requested Quantity: {payload.out_qty}.",
         )
-    parent_cost = parent_sb.average_unit_cost or parent_var.cost_price or Decimal("0.00")
+    parent_cost = parent_var.cost_price or parent_sb.average_unit_cost or Decimal("0.00")
     parent_sb.quantity_on_hand = max(Decimal("0.0000"), Decimal(parent_sb.quantity_on_hand or 0) - payload.out_qty)
     parent_sb.quantity_available = max(Decimal("0.0000"), parent_sb.quantity_on_hand - Decimal(parent_sb.quantity_reserved or 0))
     parent_sb.total_value = parent_sb.quantity_on_hand * parent_cost
@@ -13092,6 +13092,7 @@ def execute_stock_split_endpoint(
         child_sb.quantity_available = max(Decimal("0.0000"), child_sb.quantity_on_hand - Decimal(child_sb.quantity_reserved or 0))
         if allocated_unit_cost > 0:
             child_sb.average_unit_cost = allocated_unit_cost
+            child_var.cost_price = allocated_unit_cost
         child_sb.total_value = child_sb.quantity_on_hand * (child_sb.average_unit_cost or Decimal("0.00"))
         if it.selling_price and it.selling_price > 0:
             child_var.selling_price = it.selling_price

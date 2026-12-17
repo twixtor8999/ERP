@@ -612,7 +612,10 @@ def execute_stock_split(
             _recompute_available(tgt_sb)
             tgt_branch = tgt_sb.branch_id or branch_id
             tgt_wh = tgt_sb.warehouse_id or warehouse_id
-            tgt_cost = Decimal(str(tgt_sb.average_unit_cost or eff_cost))
+            tgt_cost = eff_cost if eff_cost > Decimal("0") else Decimal(str(tgt_sb.average_unit_cost or 0))
+            if tgt_cost > Decimal("0"):
+                tgt_sb.average_unit_cost = tgt_cost
+                tgt_sb.total_value = tgt_sb.quantity_on_hand * tgt_cost
         else:
             tgt_opening = Decimal("0.0000")
             tgt_branch = branch_id
@@ -632,6 +635,10 @@ def execute_stock_split(
                     total_value=tgt_qty * tgt_cost,
                 )
             )
+        if tgt_cost > Decimal("0"):
+            tgt_var = db.get(ProductVariant, tgt_variant_id)
+            if tgt_var:
+                tgt_var.cost_price = tgt_cost
 
         db.add(
             StockSplitItem(
