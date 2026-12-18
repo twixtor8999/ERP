@@ -57,6 +57,8 @@ export interface TaxInvoiceOrder {
   createdBy?: string;
   creatorPhone?: string;
   route?: string;
+  branchName?: string;
+  branchCode?: string;
 
   items: TaxInvoiceItem[];
 
@@ -73,17 +75,56 @@ export interface TaxInvoiceOrder {
 /**
  * Generates the inner Tax Invoice HTML matching the reference app (.inv container).
  */
+let _cachedLogoDataUrl: string | null = null;
+let _logoPreloadStarted = false;
+
+function preloadLogoDataUrl(): void {
+  if (_logoPreloadStarted || typeof window === "undefined" || typeof fetch === "undefined") return;
+  _logoPreloadStarted = true;
+  fetch(`${window.location.origin}/siddeshwar-logo.png`)
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((blob) => {
+      if (!blob) return;
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        if (typeof reader.result === "string") _cachedLogoDataUrl = reader.result;
+      };
+      reader.readAsDataURL(blob);
+    })
+    .catch(() => {});
+}
+
+if (typeof window !== "undefined") {
+  preloadLogoDataUrl();
+}
+
+function fmtInvoiceDateDmy(rawDate?: string): string {
+  const s = (rawDate || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const [y, m, d] = s.slice(0, 10).split("-");
+    return `${d}-${m}-${y}`;
+  }
+  return s || new Date().toLocaleDateString("en-GB").replace(/\//g, "-");
+}
+
 export function generateTaxInvoiceInnerHtml(
   order: TaxInvoiceOrder,
   isDuplicate = true,
   config?: InvoiceTemplateConfig
 ): string {
+  preloadLogoDataUrl();
   const cfg = config || getInvoiceTemplateConfig();
-  const logoUrl = typeof window !== "undefined" && window.location?.origin
-    ? `${window.location.origin}/siddeshwar-logo.png`
-    : "/siddeshwar-logo.png";
+  const logoUrl =
+    _cachedLogoDataUrl ||
+    (typeof window !== "undefined" && window.location?.origin
+      ? `${window.location.origin}/siddeshwar-logo.png`
+      : "/siddeshwar-logo.png");
 
   const companyName = cfg.companyName || "SIDDESHWAR ENTERPRISES";
+  const branchSubtitle =
+    order.branchCode && order.branchCode !== "BR-MAIN" && order.branchName
+      ? `WHOLESALE FMCG & PROVISION STORE · ${order.branchName}`
+      : "WHOLESALE FMCG & PROVISION STORE";
   const companyGstin = cfg.gstin || "29FMEPK5524A1Z8";
   const companyAddress = cfg.address || "648/1 Flat No 28, Akashvani road, Vijayapura, Karnataka, 586101";
   const companyPhone = cfg.phone || "9880801735";
@@ -103,7 +144,7 @@ export function generateTaxInvoiceInnerHtml(
 
   const orderNo = order.orderNo || "";
   const invoiceNo = order.invoiceNo || order.orderNo || "";
-  const dateStr = order.orderDate || new Date().toLocaleDateString("en-GB");
+  const dateStr = fmtInvoiceDateDmy(order.orderDate);
   const timeStr = order.orderTime || "";
   const vehicleNo = order.vehicleNo || "";
   const orderTakenBy = order.createdBy || "";
@@ -160,7 +201,7 @@ export function generateTaxInvoiceInnerHtml(
 
       <img src="${logoUrl}" class="logo" alt="${companyName}" />
       <div class="co">${companyName}</div>
-      <div class="c" style="font-size:10px;font-weight:700;letter-spacing:0.4px;margin-bottom:2px">WHOLESALE FMCG & PROVISION STORE</div>
+      <div class="c" style="font-size:10px;font-weight:700;letter-spacing:0.4px;margin-bottom:2px">${branchSubtitle}</div>
       ${companyGstin ? `<div class="c">GSTIN : ${companyGstin}</div>` : ""}
       <div class="ad">
         ${companyAddress ? `<div>Address: ${companyAddress}</div>` : ""}
@@ -337,9 +378,6 @@ export function generateTaxInvoiceDocument(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${docTitle}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Kannada:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -521,9 +559,16 @@ ${autoPrint ? `    var printed = false;
       try { window.focus(); } catch(e) {}
       try { window.print(); } catch(e) {}
     }
-    window.nxFontsReady().then(function () { setTimeout(triggerAutoPrint, 30); });` : `    setTimeout(function() {
+    var logoImg = document.querySelector('.inv .logo');
+    if (!logoImg || logoImg.complete) {
+      setTimeout(triggerAutoPrint, 20);
+    } else {
+      logoImg.addEventListener('load', function () { setTimeout(triggerAutoPrint, 20); }, { once: true });
+      logoImg.addEventListener('error', function () { setTimeout(triggerAutoPrint, 20); }, { once: true });
+      setTimeout(triggerAutoPrint, 250);
+    }` : `    setTimeout(function() {
       try { window.focus(); } catch(e) {}
-    }, 50);`}
+    }, 20);`}
   </script>
 </body>
 </html>`;

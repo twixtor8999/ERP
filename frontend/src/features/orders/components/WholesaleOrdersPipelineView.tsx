@@ -20,7 +20,7 @@ import {
   DISPATCH_ACTION_CODES,
   DELIVERY_ACTION_CODES,
 } from "@/features/roles/constants";
-import { openTaxInvoiceWindow, openPendingInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
+import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { WholesaleItemWisePickingView } from "./WholesaleItemWisePickingView";
 import { useAuthStore } from "@/stores/auth.store";
 import { getStoredVehicles, loadVehiclesFromApi } from "@/features/vehicles/data/mockVehicles";
@@ -45,6 +45,9 @@ export interface PipelineOrder {
   village: string;
   route: string;
   createdBy: string;
+  creatorPhone?: string;
+  branchName?: string;
+  branchCode?: string;
   source: string;
   orderDate: string;
   invoiceDate?: string;
@@ -58,11 +61,14 @@ export interface PipelineOrder {
   phone?: string;
   items: Array<{
     name: string;
+    nameKn?: string;
+    hsn?: string;
     unit: string;
     qty: number;
     price: number;
     rate?: number;
     gst?: string;
+    gstRate?: number;
     amount?: number;
   }>;
   cancelReason?: string;
@@ -412,15 +418,21 @@ export function WholesaleOrdersPipelineView() {
             }
 
             const mappedItems = (bo.items && bo.items.length > 0)
-              ? bo.items.map((it: any) => ({
-                name: it.product_name,
-                unit: "Unit",
-                qty: it.quantity,
-                price: it.unit_price,
-                rate: it.unit_price,
-                gst: "5%",
-                amount: it.total_amount != null ? it.total_amount : (it.quantity || 0) * (it.unit_price || 0),
-              }))
+              ? bo.items.map((it: any) => {
+                const gstNum = it.gst_rate != null ? Number(it.gst_rate) : 5;
+                return {
+                  name: it.product_name,
+                  nameKn: it.local_name || undefined,
+                  hsn: it.hsn_code || "",
+                  unit: "Unit",
+                  qty: it.quantity,
+                  price: it.unit_price,
+                  rate: it.unit_price,
+                  gst: `${gstNum}%`,
+                  gstRate: gstNum,
+                  amount: it.total_amount != null ? it.total_amount : (it.quantity || 0) * (it.unit_price || 0),
+                };
+              })
               : existing?.items || [
                 { name: "General FMCG Items", unit: "Pkt", qty: 1, price: bo.total_amount || 100, amount: bo.total_amount || 100 },
               ];
@@ -442,6 +454,9 @@ export function WholesaleOrdersPipelineView() {
               village: bo.village || existing?.village || "Bijapur",
               route: bo.route || existing?.route || "Bijapur Route",
               createdBy: stripRoleSuffix(bo.created_by || existing?.createdBy || "Staff"),
+              creatorPhone: bo.creator_phone || existing?.creatorPhone || "",
+              branchName: bo.branch_name || existing?.branchName || "",
+              branchCode: bo.branch_code || existing?.branchCode || "",
               source:
                 bo.source?.toUpperCase() === "STORE" || bo.source === "Admin"
                   ? "Store"
@@ -841,15 +856,18 @@ export function WholesaleOrdersPipelineView() {
       customerGstin: "N/A",
       vehicleNo: order.vehicleNo || "",
       createdBy: stripRoleSuffix(order.createdBy),
-      creatorPhone: "",
-      items: order.items.map((i) => {
-        let nameKn: string | undefined;
-        const hsn = "96190030";
-        if (i.name.includes("10 RS") || i.name.includes("10RS")) {
+      creatorPhone: (order as any).creatorPhone || "",
+      branchName: (order as any).branchName || "",
+      branchCode: (order as any).branchCode || "",
+      items: order.items.map((i: any) => {
+        let nameKn: string | undefined = i.nameKn || undefined;
+        const hsn = i.hsn || "";
+        const gstNum = i.gstRate != null ? Number(i.gstRate) : (parseFloat(String(i.gst || "5").replace("%", "")) || 5);
+        if (!nameKn && (i.name.includes("10 RS") || i.name.includes("10RS"))) {
           nameKn = "BUMTUM ಬೇಬಿ ಡೈಪರ್ 10 ರೂ. (S1, 4-8 ಕೆಜಿ, 1 ಪ್ಯಾಂಟ್ ಪ್ಯಾಕೆಟ್)";
-        } else if (i.name.includes("12RS") || i.name.includes("12 RS")) {
+        } else if (!nameKn && (i.name.includes("12RS") || i.name.includes("12 RS"))) {
           nameKn = "BUMTUM ಬೇಬಿ ಡೈಪರ್ 12 ರೂ. (M1, 7-12 ಕೆಜಿ, 1 ಪ್ಯಾಂಟ್ ಪ್ಯಾಕೆಟ್)";
-        } else if (i.name.includes("14 RS") || i.name.includes("14RS")) {
+        } else if (!nameKn && (i.name.includes("14 RS") || i.name.includes("14RS"))) {
           nameKn = "BUMTUM ಬೇಬಿ ಡೈಪರ್ 14 ರೂ. (L1, 9-14 ಕೆಜಿ, 1 ಪ್ಯಾಂಟ್ ಪ್ಯಾಕೆಟ್)";
         }
         return {
@@ -858,7 +876,7 @@ export function WholesaleOrdersPipelineView() {
           hsn,
           qty: i.qty,
           price: i.price,
-          gst: 5,
+          gst: gstNum,
           total: i.amount != null ? i.amount : i.qty * i.price,
         };
       }),
@@ -1029,26 +1047,22 @@ export function WholesaleOrdersPipelineView() {
     }
 
     setDispatchError(null);
-    const pendingWin = orderToPrint
-      ? openPendingInvoiceWindow(orderToPrint.invoiceNo || orderToPrint.orderNo)
-      : null;
+    if (orderToPrint) {
+      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false);
+    }
 
-    try {
-      await apiClient.post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
+    apiClient
+      .post(`/api/v1/admin/crm/orders/${orderId}/stage`, {
         stage: "dispatch",
         order_no: orderToPrint?.orderNo,
         vehicle_no: assignedVehicle,
+      })
+      .catch((err: any) => {
+        const detail = err?.response?.data?.detail || "Failed to dispatch order";
+        setDispatchError(detail);
+        toast.error(detail);
+        window.dispatchEvent(new Event("crm_order_placed"));
       });
-    } catch (err: any) {
-      if (pendingWin && !pendingWin.closed) {
-        try { pendingWin.close(); } catch { }
-      }
-      const detail = err?.response?.data?.detail || "Failed to dispatch order";
-      setDispatchError(detail);
-      toast.error(detail);
-      window.dispatchEvent(new Event("crm_order_placed"));
-      return;
-    }
 
     const nowD = new Date();
     const dStr = `${nowD.getDate().toString().padStart(2, "0")}-${(nowD.getMonth() + 1).toString().padStart(2, "0")}-${nowD.getFullYear()}`;
@@ -1088,9 +1102,6 @@ export function WholesaleOrdersPipelineView() {
         },
         duration: 8000,
       });
-      handleDuplicatePrint({ ...orderToPrint, vehicleNo: assignedVehicle }, false, pendingWin);
-    } else if (pendingWin && !pendingWin.closed) {
-      try { pendingWin.close(); } catch { }
     }
     window.dispatchEvent(new Event("settlements_updated"));
     window.dispatchEvent(new Event("crm_order_placed"));

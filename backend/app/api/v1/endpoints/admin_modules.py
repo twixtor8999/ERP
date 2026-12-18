@@ -10682,12 +10682,17 @@ def get_crm_orders_status(
     item_variant_ids = list({row[7] for row in raw_order_items if row[7]})
     variant_cost_by_id: dict[str, float] = {}
     variant_gst_by_id: dict[str, float] = {}
+    variant_hsn_by_id: dict[str, str] = {}
+    variant_local_name_by_id: dict[str, str] = {}
     if item_variant_ids:
-        for vid, v_cost, tc_rate in db.execute(
+        for vid, v_cost, tc_rate, tc_hsn, p_name_db, p_disp_name in db.execute(
             select(
                 ProductVariant.id,
                 ProductVariant.cost_price,
                 ProductTaxConfiguration.tax_rate,
+                ProductTaxConfiguration.hsn_sac_code,
+                Product.name,
+                Product.display_name,
             )
             .join(Product, Product.id == ProductVariant.product_id)
             .outerjoin(ProductTaxConfiguration, ProductTaxConfiguration.id == Product.tax_config_id)
@@ -10696,17 +10701,23 @@ def get_crm_orders_status(
             variant_cost_by_id[vid] = float(v_cost or 0)
             if tc_rate is not None:
                 variant_gst_by_id[vid] = gst_percent(tc_rate)
+            if tc_hsn:
+                variant_hsn_by_id[vid] = str(tc_hsn).split("#", 1)[0].strip()
+            if p_disp_name and p_disp_name.strip() and p_disp_name.strip() != (p_name_db or "").strip():
+                variant_local_name_by_id[vid] = p_disp_name.strip()
 
     order_branch_by_id = {o.id: o.branch_id for o in orders if o.branch_id}
     order_branch_ids = list(set(order_branch_by_id.values()))
     secondary_branch_ids: set[str] = set()
+    branch_meta_by_id: dict[str, tuple[str, str]] = {}
     if order_branch_ids:
-        for br_id, br_code in db.execute(
-            select(Branch.id, Branch.branch_code).where(
+        for br_id, br_code, br_name in db.execute(
+            select(Branch.id, Branch.branch_code, Branch.branch_name).where(
                 Branch.organization_id == org_id,
                 Branch.id.in_(order_branch_ids),
             )
         ).all():
+            branch_meta_by_id[br_id] = (br_code or "", br_name or "")
             if br_code != "BR-MAIN":
                 secondary_branch_ids.add(br_id)
 
@@ -10744,7 +10755,9 @@ def get_crm_orders_status(
         items_by_order.setdefault(oid, []).append({
             "id": it_id,
             "product_name": p_name or "Item",
+            "local_name": variant_local_name_by_id.get(vid, "") if vid else "",
             "sku": sku or "SKU",
+            "hsn_code": variant_hsn_by_id.get(vid, "") if vid else "",
             "quantity": float(qty or 0),
             "unit_price": float(u_price or 0),
             "total_amount": float(t_amt or 0),
@@ -10753,7 +10766,7 @@ def get_crm_orders_status(
         })
 
     results = []
-    # Preload user names for telecaller notes like "Punched by Telecaller CRM (<user_id>)"
+    # Preload user names & phones for telecaller notes like "Punched by Telecaller CRM (<user_id>)"
     note_user_ids: set[str] = set()
     for o in orders:
         if o.notes and "Punched by Telecaller CRM (" in o.notes:
@@ -10761,12 +10774,15 @@ def get_crm_orders_status(
             if raw_uid:
                 note_user_ids.add(raw_uid)
     users_name_map: dict[str, str] = {}
+    users_phone_map: dict[str, str] = {}
     if note_user_ids:
-        for uid, u_full_name in db.execute(
-            select(User.id, User.full_name).where(User.id.in_(note_user_ids))
+        for uid, u_full_name, u_phone in db.execute(
+            select(User.id, User.full_name, User.phone).where(User.id.in_(note_user_ids))
         ).all():
             if u_full_name and u_full_name.strip():
                 users_name_map[uid] = u_full_name.strip()
+            if u_phone and u_phone.strip():
+                users_phone_map[uid] = u_phone.strip()
 
     for o in orders:
         c_row = cust_rows.get(o.customer_id) if o.customer_id else None
@@ -10892,9 +10908,17 @@ def get_crm_orders_status(
                     except ValueError:
                         pass
 
+        br_code, br_name = branch_meta_by_id.get(o.branch_id or "", ("", ""))
+        note_uid_for_phone = (
+            o.notes.replace("Punched by Telecaller CRM (", "").replace(")", "").strip()
+            if (o.notes and "Punched by Telecaller CRM (" in o.notes)
+            else ""
+        )
         results.append({
             "id": o.id,
             "branch_id": o.branch_id,
+            "branch_code": br_code,
+            "branch_name": br_name,
             "order_number": disp_order_no,
             "invoice_number": inv_by_order.get(o.id),
             "invoice_date": inv_date_by_order.get(o.id) or o_date_iso,
@@ -10907,6 +10931,7 @@ def get_crm_orders_status(
             "village": raw_vil or "Bijapur",
             "route": raw_route or "Bijapur",
             "created_by": created_by_name,
+            "creator_phone": users_phone_map.get(note_uid_for_phone, ""),
             "source": "CRM" if o.order_type == "TELECALLER_CRM" else "STORE",
             "vehicle_no": parsed_vehicle_no,
             "cash_paid": parsed_cash if parsed_cash is not None else (pt_cash_by_order.get(o.id, 0.0) if (o.id in pt_cash_by_order or o.id in pt_qr_by_order) else None),
