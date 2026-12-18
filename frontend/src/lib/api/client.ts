@@ -11,9 +11,10 @@ export const apiClient = axios.create({
   },
 });
 
-// RAM-only GET cache (zero localStorage): capped at 60 entries, 90s TTL (auto-cleared on mutations)
-const RAM_CACHE_MAX_ENTRIES = 60;
+// RAM-only GET cache (zero localStorage): capped at 120 entries, targeted invalidation on writes
+const RAM_CACHE_MAX_ENTRIES = 120;
 const RAM_CACHE_TTL_MS = 90_000;
+const MASTER_CACHE_TTL_MS = 300_000;
 const ramGetCache = new Map<string, { ts: number; response: AxiosResponse<any> }>();
 const inflightGetRequests = new Map<string, Promise<AxiosResponse<any>>>();
 
@@ -21,19 +22,88 @@ export function clearApiRamCache(): void {
   ramGetCache.clear();
 }
 
+function invalidateCacheByPrefixes(prefixes: string[]): void {
+  for (const key of Array.from(ramGetCache.keys())) {
+    if (prefixes.some((p) => key.includes(p))) {
+      ramGetCache.delete(key);
+    }
+  }
+}
+
+function invalidateOrderRelatedCache(): void {
+  invalidateCacheByPrefixes([
+    "/orders",
+    "/crm/orders",
+    "/inventory",
+    "/settlements",
+    "/analytics",
+    "/dashboard",
+    "/pnl",
+  ]);
+}
+
+function invalidateForMutation(url?: string): void {
+  const u = (url || "").toLowerCase();
+  if (u.includes("/auth/")) {
+    clearApiRamCache();
+    return;
+  }
+  if (u.includes("/orders")) {
+    invalidateOrderRelatedCache();
+  } else if (u.includes("/customers")) {
+    invalidateCacheByPrefixes(["/customers", "/dashboard", "/analytics"]);
+  } else if (u.includes("/products") || u.includes("/taxes") || u.includes("/hsn")) {
+    invalidateCacheByPrefixes(["/products", "/taxes", "/hsn", "/inventory", "/pnl"]);
+  } else if (u.includes("/employees") || u.includes("/roles")) {
+    invalidateCacheByPrefixes(["/employees", "/roles", "/crm/staff", "/dashboard"]);
+  } else if (u.includes("/purchases") || u.includes("/inventory")) {
+    invalidateCacheByPrefixes(["/purchases", "/inventory", "/products", "/pnl", "/accounts"]);
+  } else if (u.includes("/expenses") || u.includes("/vehicle") || u.includes("/settlements") || u.includes("/accounts")) {
+    invalidateCacheByPrefixes(["/expenses", "/vehicle", "/settlements", "/accounts", "/analytics", "/dashboard", "/pnl", "/orders"]);
+  } else {
+    clearApiRamCache();
+  }
+}
+
+function getCacheTtlMs(url: string): number {
+  const u = url.toLowerCase();
+  if (
+    u.includes("/customers") ||
+    u.includes("/employees") ||
+    u.includes("/roles") ||
+    u.includes("/branches") ||
+    u.includes("/taxes") ||
+    u.includes("/suppliers") ||
+    u.includes("/vehicles")
+  ) {
+    return MASTER_CACHE_TTL_MS;
+  }
+  return RAM_CACHE_TTL_MS;
+}
+
 if (typeof window !== "undefined") {
-  window.addEventListener("crm_order_placed", clearApiRamCache);
-  window.addEventListener("orders_updated", clearApiRamCache);
+  window.addEventListener("crm_order_placed", invalidateOrderRelatedCache);
+  window.addEventListener("orders_updated", invalidateOrderRelatedCache);
 }
 
 function buildGetCacheKey(url: string, config?: AxiosRequestConfig): string {
-  const cleanUrl = url.startsWith("/") ? url : `/${url}`;
-  const paramsStr = config?.params ? JSON.stringify(config.params) : "";
+  let cleanUrl = url.startsWith("/") ? url : `/${url}`;
+  if (cleanUrl.startsWith("/api/v1/")) {
+    cleanUrl = cleanUrl.slice("/api/v1".length);
+  }
+  const [pathPart, inlineQuery = ""] = cleanUrl.split("?");
+  const mergedParams = new URLSearchParams(inlineQuery);
+  if (config?.params && typeof config.params === "object") {
+    for (const [k, v] of Object.entries(config.params as Record<string, any>)) {
+      if (v !== undefined && v !== null) mergedParams.set(k, String(v));
+    }
+  }
+  mergedParams.sort();
   const branchHdr =
     (config?.headers as Record<string, any> | undefined)?.["X-Branch-ID"] ||
     useBranchStore.getState().activeBranch?.id ||
     "";
-  return `${cleanUrl}?${paramsStr}#${branchHdr}`;
+  return `${pathPart}?${mergedParams.toString()}#${branchHdr}`;
 }
 
 function shouldCacheGet(url: string, config?: AxiosRequestConfig): boolean {
@@ -55,7 +125,8 @@ apiClient.get = function cachedGet<T = any, R = AxiosResponse<T>, D = any>(
   }
   const key = buildGetCacheKey(url, config);
   const hit = ramGetCache.get(key);
-  if (hit && Date.now() - hit.ts < RAM_CACHE_TTL_MS) {
+  const ttlMs = getCacheTtlMs(url);
+  if (hit && Date.now() - hit.ts < ttlMs) {
     // Refresh LRU order
     ramGetCache.delete(key);
     ramGetCache.set(key, hit);
@@ -144,7 +215,7 @@ apiClient.interceptors.response.use(
   (response) => {
     const method = (response.config?.method || "get").toLowerCase();
     if (method !== "get" && method !== "head" && method !== "options") {
-      clearApiRamCache();
+      invalidateForMutation(response.config?.url);
     }
     return response;
   },
