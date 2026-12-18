@@ -21,7 +21,7 @@ class PurchaseOrder(Base, TimestampMixin):
 
     __tablename__ = "purchase_orders"
     __table_args__ = (
-        UniqueConstraint("organization_id", "po_number", name="uq_po_org_num"),
+        UniqueConstraint("organization_id", "branch_id", "po_number", name="uq_po_org_branch_num"),
         Index("ix_po_org_num", "organization_id", "po_number"),
     )
 
