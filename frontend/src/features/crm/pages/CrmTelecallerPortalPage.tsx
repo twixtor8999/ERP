@@ -1393,18 +1393,27 @@ export function CrmTelecallerPortalPage() {
     try {
       const [repSettled, ordSettled] = await Promise.allSettled([
         apiClient.get<CrmReportData>(`/api/v1/admin/crm/reports?start_date=${sDate}&end_date=${eDate}`),
-        apiClient.get<CrmOrder[]>(`/api/v1/admin/crm/orders?start_date=${sDate}&end_date=${eDate}&limit=100`),
+        apiClient.get<CrmOrder[]>(`/api/v1/admin/crm/orders?start_date=${sDate}&end_date=${eDate}&date_mode=order_date&limit=500`),
       ]);
       const repRes = repSettled.status === "fulfilled" ? repSettled.value : null;
       const ordRes = ordSettled.status === "fulfilled" ? ordSettled.value : null;
 
       if (repRes?.data || (ordRes && Array.isArray(ordRes.data))) {
-        // Merge orders from both /crm/reports and /crm/orders + local fallback so newly placed orders & items are never missed
+        // Merge orders strictly belonging to the logged-in CRM staff member in [sDate, eDate]
+        const normStaff = (raw: string) =>
+          String(raw || "").replace(/\s*\([^)]*\)\s*$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+        const myNameKey = normStaff(userName);
         const backendOrders = Array.isArray(repRes?.data?.my_orders) ? repRes!.data.my_orders : [];
-        const ordListOrders = ordRes && Array.isArray(ordRes.data) ? ordRes.data : [];
+        const ordListOrders = (ordRes && Array.isArray(ordRes.data) ? ordRes.data : []).filter((o: any) => {
+          if (String(o.status || "").toLowerCase() === "cancelled") return false;
+          if (!myNameKey) return false;
+          const createdKey = normStaff(o.created_by || o.staffName || "");
+          return createdKey === myNameKey;
+        });
         const localOrders = Array.isArray(localReport.my_orders) ? localReport.my_orders : [];
         const mergedByNo = new Map<string, any>();
         for (const o of [...localOrders, ...backendOrders, ...ordListOrders] as any[]) {
+          if (String(o.status || "").toLowerCase() === "cancelled") continue;
           const num = o.order_number || o.orderNo;
           if (!num) continue;
           const prev = mergedByNo.get(num) || {};
