@@ -215,7 +215,7 @@ export function CustomInvoiceTemplatePage() {
         ).map((it: any) => ({
           name: it.name || it.productName || 'Item',
           nameKn: it.nameKn || '',
-          hsn: it.hsn || '96190030',
+          hsn: it.hsn || '',
           qty: Number(it.qty || it.quantity || 1),
           price: Number(it.price || it.rate || 10),
           gst: it.gst !== undefined ? Number(it.gst) : 5,

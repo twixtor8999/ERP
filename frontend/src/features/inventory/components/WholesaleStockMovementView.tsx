@@ -83,6 +83,7 @@ export function WholesaleStockMovementView() {
         setSkus(Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name)));
       }
     } catch (err: any) {
+      if (!err?.response && (err?.code === "ERR_CANCELED" || err?.code === "ECONNABORTED" || /aborted|canceled/i.test(String(err?.message || "")))) return;
       const detail = err?.response?.data?.detail || err?.message || "Failed to load stock movement from Railway database";
       setLoadError(detail);
       toast.error("Failed to load stock movement", { description: detail });

@@ -466,7 +466,7 @@ export function WholesaleSettlementView() {
       items: order.items.map((i: any) => ({
         name: i.name,
         nameKn: i.nameKn,
-        hsn: i.hsn || "96190030",
+        hsn: i.hsn || "",
         qty: i.qty,
         price: i.price,
         gst: i.gst || 5,

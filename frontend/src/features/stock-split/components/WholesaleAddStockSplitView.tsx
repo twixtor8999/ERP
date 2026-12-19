@@ -594,6 +594,7 @@ export const WholesaleAddStockSplitView: React.FC<Props> = ({ onBack, onSuccess 
         setLiveApiSkus(rows);
       }
     } catch (err: any) {
+      if (!err?.response && (err?.code === "ERR_CANCELED" || err?.code === "ECONNABORTED" || /aborted|canceled/i.test(String(err?.message || "")))) return;
       if (!getCachedRealtimeInventory()) {
         setInventoryError(err?.message || 'Failed to load inventory. Please try again.');
       }

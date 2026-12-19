@@ -1604,7 +1604,7 @@ export function CrmTelecallerPortalPage() {
     }));
 
     try {
-      const res = await apiClient.get<CrmOrder[]>(`/api/v1/admin/crm/orders?start_date=${sDate}&end_date=${eDate}&limit=250`);
+      const res = await apiClient.get<CrmOrder[]>(`/api/v1/admin/crm/orders?start_date=${sDate}&end_date=${eDate}&date_mode=order_date&limit=250`);
       if (Array.isArray(res.data)) {
         const ordMap = new Map<string, CrmOrder>();
         for (const lo of localConvertedList) {

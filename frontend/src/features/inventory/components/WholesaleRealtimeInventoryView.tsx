@@ -63,6 +63,7 @@ export function WholesaleRealtimeInventoryView() {
       setLastRefreshed(getIstTimeString());
     } catch (err: any) {
       if (!isMountedRef.current || reqSeq !== requestSeqRef.current) return;
+      if (!err?.response && (err?.code === "ERR_CANCELED" || err?.code === "ECONNABORTED" || /aborted|canceled/i.test(String(err?.message || "")))) return;
       if (!getCachedRealtimeInventory() && skusCountRef.current === 0) {
         setLoadError(err?.message || "Failed to load live inventory from Railway database");
       }
