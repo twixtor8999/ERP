@@ -4406,7 +4406,13 @@ async def import_customers_excel(
 ) -> dict[str, Any]:
     """Bulk import customers from an uploaded .xlsx or .csv file into the active branch."""
     content = await file.read()
-    parsed = _parse_excel_rows(content, file.filename or "customers.xlsx")
+    try:
+        parsed = _parse_excel_rows(content, file.filename or "customers.xlsx")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not read file ({exc}). Please upload a valid .xlsx or .csv file.",
+        ) from exc
     if not parsed:
         raise HTTPException(status_code=400, detail="No rows found in uploaded file")
 
@@ -4427,9 +4433,13 @@ async def import_customers_excel(
 
     created = 0
     skipped = 0
+    imported_knames: dict[str, str] = {}
     for r in parsed:
         name = (r.get("name") or r.get("customer name") or r.get("shop name") or r.get("shop") or "").strip()
-        phone = (r.get("phone") or r.get("mobile") or "").strip().replace(" ", "")
+        raw_phone = (r.get("phone") or r.get("mobile") or "").strip().replace(" ", "")
+        if raw_phone.endswith(".0") and raw_phone[:-2].isdigit():
+            raw_phone = raw_phone[:-2]
+        phone = raw_phone[:50]
         if not name or not phone:
             skipped += 1
             continue
@@ -4448,22 +4458,23 @@ async def import_customers_excel(
         shop = (r.get("shop name") or r.get("shop") or r.get("company name") or name).strip()
         village = (r.get("village") or r.get("city") or "Bijapur").strip()
         route = (r.get("route") or village or "Main").strip()
-        kn_name = (r.get("kannada name") or r.get("name_kannada") or "").strip() or None
+        kn_name = (r.get("kannada name") or r.get("name_kannada") or "").strip()
+        if kn_name:
+            imported_knames[phone] = kn_name
         parts = name.split(" ", 1)
 
         cust = Customer(
             id=str(uuid.uuid4()),
             organization_id=org_id,
             branch_id=eff_bid,
-            customer_code=cust_code,
+            customer_code=cust_code[:50],
             customer_type="RETAIL",
-            company_name=shop,
-            first_name=parts[0],
-            last_name=parts[1] if len(parts) > 1 else None,
-            display_name=shop,
-            name_kannada=kn_name,
+            company_name=shop[:255],
+            first_name=(parts[0] or name)[:100],
+            last_name=parts[1][:100] if len(parts) > 1 and parts[1] else None,
+            display_name=shop[:255],
             phone=phone,
-            email=f"customer_{phone}@siddeshwar.in",
+            email=f"customer_{phone}@siddeshwar.in"[:255],
             credit_limit=Decimal("0.00"),
             current_balance=Decimal("0.00"),
             installed_by=(r.get("installed by") or "").strip()[:150] or None,
@@ -4476,9 +4487,9 @@ async def import_customers_excel(
                 id=str(uuid.uuid4()),
                 customer_id=cust.id,
                 address_type="shipping",
-                address_line1=f"{shop}, {village}, {route}",
-                address_line2=route,
-                city=village,
+                address_line1=f"{shop}, {village}, {route}"[:255],
+                address_line2=route[:255],
+                city=village[:100],
                 district=(r.get("district") or "").strip()[:100] or None,
                 taluk=(r.get("taluk") or r.get("taluka") or "").strip()[:100] or None,
                 office_name=(r.get("office name") or "").strip()[:150] or None,
@@ -4488,12 +4499,36 @@ async def import_customers_excel(
                 postal_code="586101",
                 country="India",
                 is_default=True,
-                recipient_name=shop,
+                recipient_name=shop[:150],
                 phone=phone,
-                landmark=route,
+                landmark=route[:255],
             )
         )
         created += 1
+
+    if imported_knames:
+        kname_setting = db.scalar(
+            select(OrganizationSetting).where(
+                OrganizationSetting.organization_id == org_id,
+                OrganizationSetting.setting_key == "customer_kannada_names",
+            )
+        )
+        kmap: dict[str, str] = {}
+        if kname_setting and kname_setting.setting_value:
+            try:
+                kmap = json.loads(kname_setting.setting_value)
+            except Exception:
+                kmap = {}
+        kmap.update(imported_knames)
+        if kname_setting:
+            kname_setting.setting_value = json.dumps(kmap, ensure_ascii=False)
+        else:
+            db.add(OrganizationSetting(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                setting_key="customer_kannada_names",
+                setting_value=json.dumps(kmap, ensure_ascii=False),
+            ))
 
     db.commit()
     return {"message": f"Imported {created} customers ({skipped} skipped)", "created": created, "skipped": skipped}
