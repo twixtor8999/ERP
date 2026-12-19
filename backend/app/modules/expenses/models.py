@@ -55,7 +55,7 @@ class Expense(Base, TimestampMixin):
 
     __tablename__ = "expenses"
     __table_args__ = (
-        UniqueConstraint("organization_id", "expense_number", name="uq_expense_org_num"),
+        UniqueConstraint("organization_id", "branch_id", "expense_number", name="uq_expense_org_branch_num"),
         Index("ix_expense_org_num", "organization_id", "expense_number"),
         Index("ix_expense_date", "organization_id", "expense_date"),
     )

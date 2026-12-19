@@ -21,7 +21,7 @@ class Order(Base, TimestampMixin):
 
     __tablename__ = "orders"
     __table_args__ = (
-        UniqueConstraint("organization_id", "order_number", name="uq_order_org_num"),
+        UniqueConstraint("organization_id", "branch_id", "order_number", name="uq_order_org_branch_num"),
         Index("ix_order_org_num", "organization_id", "order_number"),
     )
 
@@ -271,7 +271,7 @@ class SalesReturn(Base, TimestampMixin):
 
     __tablename__ = "sales_returns"
     __table_args__ = (
-        UniqueConstraint("organization_id", "return_number", name="uq_sales_return_org_num"),
+        UniqueConstraint("organization_id", "branch_id", "return_number", name="uq_sales_return_org_branch_num"),
         Index("ix_sales_return_org_num", "organization_id", "return_number"),
     )
 

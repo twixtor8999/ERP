@@ -76,7 +76,7 @@ class Invoice(Base, TimestampMixin):
 
     __tablename__ = "invoices"
     __table_args__ = (
-        UniqueConstraint("organization_id", "invoice_number", name="uq_invoice_org_num"),
+        UniqueConstraint("organization_id", "branch_id", "invoice_number", name="uq_invoice_org_branch_num"),
         Index("ix_invoice_org_num", "organization_id", "invoice_number"),
         Index("ix_invoice_cust_date", "customer_id", "invoice_date"),
     )

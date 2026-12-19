@@ -121,7 +121,7 @@ class DeliveryTrip(Base, TimestampMixin):
 
     __tablename__ = "delivery_trips"
     __table_args__ = (
-        UniqueConstraint("organization_id", "trip_number", name="uq_trip_org_number"),
+        UniqueConstraint("organization_id", "branch_id", "trip_number", name="uq_trip_org_branch_number"),
         Index("ix_trip_org_number", "organization_id", "trip_number"),
         Index("ix_trip_org_date", "organization_id", "trip_date"),
     )

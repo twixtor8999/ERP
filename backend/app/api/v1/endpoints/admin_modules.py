@@ -4304,8 +4304,17 @@ def create_admin_customer(
         raise HTTPException(status_code=400, detail=f"Customer with phone {phone_clean} is already registered")
 
     org_id = current_user.organization_id
-    code_seq = db.scalar(select(func.count(Customer.id)).where(Customer.organization_id == org_id)) or 0
-    cust_code = f"CUST-{code_seq + 1:04d}"
+    existing_codes = db.scalars(
+        select(Customer.customer_code).where(
+            Customer.organization_id == org_id,
+            Customer.customer_code.like("CUST-%"),
+        )
+    ).all()
+    max_seq = max(
+        (int(m.group(1)) for c in existing_codes if (m := re.search(r"(\d+)$", c or ""))),
+        default=0,
+    )
+    cust_code = f"CUST-{max_seq + 1:04d}"
 
     shop = (payload.company_name or "").strip()
     full_name = f"{payload.first_name} {payload.last_name or ''}".strip()
