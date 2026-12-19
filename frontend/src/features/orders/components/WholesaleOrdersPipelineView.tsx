@@ -509,7 +509,15 @@ export function WholesaleOrdersPipelineView() {
         });
       }
     } catch (err: any) {
-      const detail = err?.response?.data?.detail || err?.message || "Failed to load orders from server";
+      if (!isMountedOrdersRef.current || reqSeq !== ordersReqSeqRef.current) return;
+      const rawMsg = String(err?.message || "");
+      const isAborted =
+        !err?.response &&
+        (err?.code === "ERR_CANCELED" ||
+          err?.code === "ECONNABORTED" ||
+          /request aborted|canceled/i.test(rawMsg));
+      if (isAborted) return;
+      const detail = err?.response?.data?.detail || rawMsg || "Failed to load orders from server";
       setDispatchError(detail);
       toast.error("Failed to load orders from server", { description: detail });
     } finally {
