@@ -366,9 +366,14 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
       items: Array.isArray(mo.items)
         ? mo.items.map((it: any) => ({
             name: it.product_name || it.name,
+            sku: it.sku,
             unit: it.unit || "Unit",
             qty: Number(it.quantity || it.qty) || 1,
             price: Number(it.unit_price || it.price) || 0,
+            costPrice: it.costPrice ?? (it.cost_price != null ? Number(it.cost_price) : undefined),
+            gstRate: it.gstRate ?? (it.gst_rate != null ? Number(it.gst_rate) : undefined),
+            gst: it.gst,
+            amount: it.amount ?? it.total_amount,
           }))
         : [{ name: "Grocery Package", unit: "Pkg", qty: 1, price: Number(mo.total_amount) || 140 }],
     });
@@ -417,9 +422,14 @@ export function getAllCrmOrders(): CrmOrderRecord[] {
             items: Array.isArray(po.items)
               ? po.items.map((it: any) => ({
                   name: it.name || it.product_name || "Item",
+                  sku: it.sku,
                   unit: it.unit || "Unit",
                   qty: Number(it.qty ?? it.quantity) || 1,
                   price: Number(it.price ?? it.rate ?? it.unit_price) || 0,
+                  costPrice: it.costPrice ?? (it.cost_price != null ? Number(it.cost_price) : undefined),
+                  gstRate: it.gstRate ?? (it.gst_rate != null ? Number(it.gst_rate) : undefined),
+                  gst: it.gst,
+                  amount: it.amount ?? it.total_amount,
                 }))
               : existing?.items || [],
           });
