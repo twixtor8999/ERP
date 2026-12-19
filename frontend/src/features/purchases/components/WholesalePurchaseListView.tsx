@@ -211,6 +211,56 @@ export function WholesalePurchaseListView() {
     toast.success(`Exported ${rows.length} item lines from ${filteredPurchases.length} purchases`);
   };
 
+  const handleExportEntryWise = () => {
+    if (!filteredPurchases.length) {
+      toast.error("No purchases found to export in this date range");
+      return;
+    }
+    const headers = [
+      "Sl No",
+      "Date",
+      "Vendor Name",
+      "Invoice No",
+      "Status",
+      "Items Count",
+      "Taxable (Excl. Tax)",
+      "CGST",
+      "SGST",
+      "IGST",
+      "Total Tax",
+      "Invoice Total",
+    ];
+    const r2 = (n: number | undefined) => Math.round((Number(n) || 0) * 100) / 100;
+    const rows = filteredPurchases.map((p, idx) => {
+      const lines = p.lines && p.lines.length > 0 ? p.lines : [];
+      const lineTaxable = lines.reduce(
+        (sum, l) => sum + (Number(l.taxableValue) || (Number(l.qty) || 0) * (Number(l.rateExclGst) || 0)),
+        0
+      );
+      const lineCgst = lines.reduce((sum, l) => sum + (Number(l.cgst) || 0), 0);
+      const lineSgst = lines.reduce((sum, l) => sum + (Number(l.sgst) || 0), 0);
+      const lineIgst = lines.reduce((sum, l) => sum + (Number(l.igst) || 0), 0);
+      const totalTax = r2(lines.length > 0 ? lineCgst + lineSgst + lineIgst : 0);
+      const taxable = r2(lines.length > 0 ? lineTaxable : (Number(p.totalAmount) || 0) - totalTax);
+      return [
+        idx + 1,
+        p.date,
+        p.vendorName,
+        p.invoiceNo,
+        p.status,
+        lines.length,
+        taxable,
+        r2(lineCgst),
+        r2(lineSgst),
+        r2(lineIgst),
+        totalTax,
+        r2(p.totalAmount),
+      ];
+    });
+    downloadCsv(`Purchase_Entries_${fromDate}_to_${toDate}`, headers, rows);
+    toast.success(`Exported ${rows.length} purchase entries`);
+  };
+
   const handlePrintRow = async (p: PurchaseRecord) => {
     const ok = await printPurchaseVoucher(purchaseServerKey(p), {
       id: p.id,
@@ -311,14 +361,24 @@ export function WholesalePurchaseListView() {
         {/* Right Action Buttons */}
         <div className="flex items-center gap-2">
           {canExportPurchases && (
+          <>
+          <button
+            type="button"
+            onClick={handleExportEntryWise}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md shadow-sm transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Entry-wise
+          </button>
           <button
             type="button"
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0d1b4c] hover:bg-[#1a2d6d] rounded-md shadow-sm transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
-            Export
+            Export Item-wise
           </button>
+          </>
           )}
 
           <button
