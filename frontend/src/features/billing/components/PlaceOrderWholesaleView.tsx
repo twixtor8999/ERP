@@ -718,20 +718,28 @@ export function PlaceOrderWholesaleView() {
       toast.error("Mobile number is required");
       return;
     }
+    const fullName = newName.trim() || "Retail Store";
+    const nameParts = fullName.split(/\s+/);
+    const firstName = nameParts[0] || "Retail";
+    const lastName = nameParts.slice(1).join(" ") || undefined;
+    const villageVal = newVillage.trim() || "Bijapur";
+    const shopVal = newShop.trim() || fullName;
     try {
       const res = await apiClient.post("/api/v1/admin/customers", {
-        display_name: newName.trim() || "Retail Store",
-        company_name: newShop.trim() || newName.trim() || "Kirana Store",
+        first_name: firstName,
+        last_name: lastName,
+        company_name: shopVal,
         phone: newPhone.trim(),
-        village: newVillage.trim() || "Bijapur",
+        address_line1: villageVal,
+        city: villageVal,
         route: newRoute,
       });
       const created = res.data;
       const newCust: CustomerOption = {
         id: String(created?.id || created?.customer_id || Date.now()),
-        name: newName.trim() || "Retail Store",
-        shop: newShop.trim() || newName.trim() || "Kirana Store",
-        village: newVillage.trim() || "Bijapur",
+        name: fullName,
+        shop: shopVal,
+        village: villageVal,
         phone: newPhone.trim(),
         route: newRoute,
         status: "Active",
@@ -747,7 +755,13 @@ export function PlaceOrderWholesaleView() {
       setNewVillage("");
       setNewPhone("");
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || "Failed to register customer on server");
+      const detail = err?.response?.data?.detail;
+      const msg = Array.isArray(detail)
+        ? detail.map((d: any) => d?.msg).filter(Boolean).join(", ")
+        : typeof detail === "string"
+        ? detail
+        : "";
+      toast.error(msg || "Failed to register customer on server");
     }
   };
 
