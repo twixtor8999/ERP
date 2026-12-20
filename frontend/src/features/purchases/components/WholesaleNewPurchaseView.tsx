@@ -109,10 +109,11 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
   const [query, setQuery] = useState(selectedSkuName);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState<{ top: number; left: number; width: number; showAbove: boolean }>({
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; maxHeight: number; showAbove: boolean }>({
     top: 0,
     left: 0,
     width: 0,
+    maxHeight: 256,
     showAbove: false,
   });
 
@@ -124,12 +125,16 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
     if (!wrapperRef.current) return;
     const rect = wrapperRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    const showAbove = spaceBelow < 240 && rect.top > 240;
+    const showAbove = spaceBelow < 200 && rect.top > spaceBelow;
+    const width = Math.min(Math.max(rect.width, 380), window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const avail = showAbove ? rect.top - 12 : spaceBelow - 12;
 
     setCoords({
       top: showAbove ? rect.top - 4 : rect.bottom + 4,
-      left: rect.left,
-      width: Math.max(rect.width, 320),
+      left,
+      width,
+      maxHeight: Math.min(260, Math.max(120, avail)),
       showAbove,
     });
   };
@@ -172,12 +177,13 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
   }, [skus, query, selectedSkuName]);
 
   return (
-    <div ref={wrapperRef} className="relative min-w-[210px]">
+    <div ref={wrapperRef} className="relative min-w-[300px]">
       <div className="relative">
         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           value={query}
+          title={query}
           placeholder="Search item name..."
           onFocus={() => {
             updatePosition();
@@ -202,9 +208,10 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
               bottom: coords.showAbove ? `${window.innerHeight - coords.top}px` : undefined,
               left: `${coords.left}px`,
               width: `${coords.width}px`,
+              maxHeight: `${coords.maxHeight}px`,
               zIndex: 999999,
             }}
-            className="bg-white border border-slate-200 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.18)] max-h-64 overflow-y-auto divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100"
+            className="bg-white border border-slate-200 rounded-xl shadow-[0_12px_32px_rgba(0,0,0,0.18)] overflow-y-auto divide-y divide-slate-100 animate-in fade-in zoom-in-95 duration-100"
           >
             {filtered.length === 0 ? (
               <div className="px-3 py-3 text-xs text-slate-400 text-center font-medium">No matching SKUs found</div>
@@ -227,7 +234,7 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
                         : "text-slate-800 hover:bg-blue-50"
                     }`}
                   >
-                    <div className="truncate font-medium">{s.name}</div>
+                    <div className="whitespace-normal break-words leading-snug font-medium">{s.name}</div>
                     {s.defaultCost > 0 && (
                       <span
                         className={`text-[10px] shrink-0 font-mono ${
@@ -984,7 +991,7 @@ export function WholesaleNewPurchaseView() {
                     <thead>
                       <tr className="bg-[#1e5ad7] text-white font-semibold">
                         <th className="py-2.5 px-2.5 text-center whitespace-nowrap w-12">Sl No</th>
-                        <th className="py-2.5 px-3 min-w-[220px] whitespace-nowrap">SKU Name</th>
+                        <th className="py-2.5 px-3 min-w-[300px] whitespace-nowrap">SKU Name</th>
                         <th className="py-2.5 px-2 text-center whitespace-nowrap">GRN Qty</th>
                         <th className="py-2.5 px-2 text-center whitespace-nowrap">Rate (excl. GST)</th>
                         <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Taxable Value</th>
