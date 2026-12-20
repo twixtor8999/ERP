@@ -15962,14 +15962,22 @@ def export_app_data_backup(
     ]
 
     # 5. Expenses
+    exp_cat_map = {
+        c.id: c.name
+        for c in db.scalars(select(ExpenseCategory).where(ExpenseCategory.organization_id == org_id)).all()
+    }
+    pm_map = {
+        pm.id: (pm.name or pm.code or "")
+        for pm in db.scalars(select(PaymentMethod).where(PaymentMethod.organization_id == org_id)).all()
+    }
     exp_stmt = select(Expense).where(Expense.organization_id == org_id).order_by(Expense.expense_date.desc())
     exp_stmt = _apply_branch_filter(exp_stmt, Expense, eff_branch_id, allowed_branches)
     expense_rows = [
         {
             "expense_number": e.expense_number or "",
             "expense_date": _iso_ist(e.expense_date),
-            "category": e.category or "",
-            "payment_mode": e.payment_mode or "",
+            "category": exp_cat_map.get(e.category_id or "", "") or (e.paid_to or ""),
+            "payment_mode": pm_map.get(e.payment_method_id or "", ""),
             "amount": float(e.amount or 0),
             "status": e.status or "",
             "description": e.description or "",
@@ -16031,6 +16039,11 @@ def export_app_data_backup(
     header_fill = PatternFill(start_color="0F2D59", end_color="0F2D59", fill_type="solid")
     header_font = Font(bold=True, color="FFFFFF")
 
+    def _clean_cell(val: Any) -> Any:
+        if isinstance(val, str):
+            return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", val)
+        return val
+
     def _write_sheet(ws: Any, headers: list[str], dict_rows: list[dict[str, Any]]) -> None:
         ws.append(headers)
         for cell in ws[1]:
@@ -16038,7 +16051,7 @@ def export_app_data_backup(
             cell.font = header_font
             cell.alignment = Alignment(horizontal="left", vertical="center")
         for r in dict_rows:
-            ws.append([r.get(h, "") for h in headers])
+            ws.append([_clean_cell(r.get(h, "")) for h in headers])
         ws.freeze_panes = "A2"
 
     ws_sum = wb.active
