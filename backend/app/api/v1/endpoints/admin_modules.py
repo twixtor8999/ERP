@@ -12527,6 +12527,7 @@ def get_realtime_inventory(
     ).all()
 
     categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
+    taxes = {t.id: gst_percent(t.tax_rate) for t in db.scalars(select(TaxConfiguration).where(TaxConfiguration.organization_id == org_id)).all()}
     balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
     maps = _aggregate_daily_order_and_movement_maps(
         db,
@@ -12546,9 +12547,6 @@ def get_realtime_inventory(
         variant_rows = [(v, p) for (v, p) in variant_rows if v.id in balances]
 
     rows = []
-    for idx, (v, p) in enumerate(variant_rows, start=1):
-        bal = balances.get(v.id)
-        closing = bal["on_hand"] if bal else 0.0
         cost = bal["cost"] if bal and bal["cost"] > 0 else float(v.cost_price or 0)
         price = float(v.selling_price or 0)
         key = (today_iso, v.id)
@@ -12584,6 +12582,8 @@ def get_realtime_inventory(
             "baseClosing": round(closing, 2),
             "cost": round(cost, 2),
             "price": round(price, 2),
+            "tax_rate": taxes.get(p.tax_config_id, 5.0) if p.tax_config_id else 5.0,
+            "gst": taxes.get(p.tax_config_id, 5.0) if p.tax_config_id else 5.0,
             "minStock": int(getattr(v, "reorder_level", None) or getattr(p, "reorder_level", None) or 10),
             "punchOrders": round(pending_orders, 2),
             "orderCancel": round(cancel, 2),

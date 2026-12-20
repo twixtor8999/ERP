@@ -52,6 +52,7 @@ interface DetailedLine {
   unloadingPerUnit: string | number;
   sellingRate: string | number;
   sellingManuallyEdited: boolean;
+  gstManuallyEdited?: boolean;
 }
 
 function createEmptyLine(index: number): DetailedLine {
@@ -66,6 +67,7 @@ function createEmptyLine(index: number): DetailedLine {
     unloadingPerUnit: "",
     sellingRate: "",
     sellingManuallyEdited: false,
+    gstManuallyEdited: false,
   };
 }
 
@@ -177,7 +179,7 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
   }, [skus, query, selectedSkuName]);
 
   return (
-    <div ref={wrapperRef} className="relative min-w-[300px]">
+    <div ref={wrapperRef} className="relative min-w-[300px] sm:min-w-[340px]">
       <div className="relative">
         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
@@ -207,7 +209,8 @@ function SearchableSkuInput({ skus, selectedSkuName, onSelect }: SearchableSkuIn
               top: coords.showAbove ? undefined : `${coords.top}px`,
               bottom: coords.showAbove ? `${window.innerHeight - coords.top}px` : undefined,
               left: `${coords.left}px`,
-              width: `${coords.width}px`,
+              minWidth: `${Math.max(coords.width, 360)}px`,
+              maxWidth: "min(92vw, 480px)",
               maxHeight: `${coords.maxHeight}px`,
               zIndex: 999999,
             }}
@@ -317,29 +320,31 @@ export function WholesaleNewPurchaseView() {
       .then(([invRes, prodRes]) => {
         if (!active) return;
         const gstByKey = new Map<string, number>();
-        if (prodRes.status === "fulfilled" && Array.isArray(prodRes.value?.data)) {
-          for (const p of prodRes.value.data) {
-            if (p.tax_rate === null || p.tax_rate === undefined) continue;
-            const rawGst = Number(p.tax_rate);
-            if (!Number.isFinite(rawGst)) continue;
-            const normalizedGst = rawGst > 100 ? rawGst / 100 : rawGst;
-            if (p.id) gstByKey.set(String(p.id), normalizedGst);
-            const pname = String(p.display_name || p.name || "").trim().toLowerCase();
-            if (pname) gstByKey.set(`name:${pname}`, normalizedGst);
-            if (Array.isArray(p.variants)) {
-              for (const v of p.variants) {
-                if (v?.id) gstByKey.set(`var:${String(v.id)}`, normalizedGst);
-                if (v?.sku) gstByKey.set(`code:${String(v.sku).trim().toLowerCase()}`, normalizedGst);
-              }
+        const prodList = prodRes.status === "fulfilled" && Array.isArray(prodRes.value?.data) ? prodRes.value.data : [];
+        for (const p of prodList) {
+          if (p.tax_rate === null || p.tax_rate === undefined) continue;
+          const rawGst = Number(p.tax_rate);
+          if (!Number.isFinite(rawGst)) continue;
+          const normalizedGst = rawGst > 100 ? rawGst / 100 : rawGst;
+          if (p.id) gstByKey.set(String(p.id), normalizedGst);
+          const dispName = String(p.display_name || p.name || "").trim().toLowerCase();
+          const rawName = String(p.name || "").trim().toLowerCase();
+          if (dispName) gstByKey.set(`name:${dispName}`, normalizedGst);
+          if (rawName) gstByKey.set(`name:${rawName}`, normalizedGst);
+          if (Array.isArray(p.variants)) {
+            for (const v of p.variants) {
+              if (v?.id) gstByKey.set(`var:${String(v.id)}`, normalizedGst);
+              if (v?.sku) gstByKey.set(`code:${String(v.sku).trim().toLowerCase()}`, normalizedGst);
             }
           }
         }
         const rows = invRes.status === "fulfilled" ? invRes.value : [];
-        if (!Array.isArray(rows) || rows.length === 0) return;
-        setLiveSkus(
-          rows.map((r) => {
+        let nextSkus: LiveSkuOption[] = [];
+        if (Array.isArray(rows) && rows.length > 0) {
+          nextSkus = rows.map((r) => {
             const matchedGst =
               gstByKey.get(`var:${String(r.variantId)}`) ??
+              ((r as any).productId ? gstByKey.get(String((r as any).productId)) : undefined) ??
               gstByKey.get(String(r.id)) ??
               (r.code ? gstByKey.get(`code:${String(r.code).trim().toLowerCase()}`) : undefined) ??
               (r.name ? gstByKey.get(`name:${String(r.name).trim().toLowerCase()}`) : undefined);
@@ -360,6 +365,42 @@ export function WholesaleNewPurchaseView() {
               defaultCost: Number(r.cost) || 0,
               defaultSell: Number(r.price) || 0,
               gst,
+            };
+          });
+        } else if (prodList.length > 0) {
+          nextSkus = prodList.map((p, idx) => {
+            const v = Array.isArray(p.variants) && p.variants.length > 0 ? p.variants[0] : null;
+            const rawGst = Number(p.tax_rate);
+            const gst = Number.isFinite(rawGst) ? (rawGst > 100 ? rawGst / 100 : rawGst) : 5;
+            return {
+              id: idx + 1,
+              variantId: String(v?.id || p.id),
+              name: String(p.display_name || p.name || ""),
+              code: String(v?.sku || p.code || ""),
+              defaultCost: Number(v?.cost_price || 0),
+              defaultSell: Number(v?.selling_price || 0),
+              gst,
+            };
+          });
+        }
+        if (nextSkus.length === 0) return;
+        setLiveSkus(nextSkus);
+        // Sync GST rate from SKU list for any already-selected lines not manually overridden
+        setLines((prev) =>
+          prev.map((l) => {
+            if (!l.skuId || l.gstManuallyEdited) return l;
+            const matched = nextSkus.find(
+              (s) => s.id === l.skuId || (l.skuName && s.name.toLowerCase() === l.skuName.toLowerCase())
+            );
+            if (!matched || matched.gst === l.gstPercent) return l;
+            const gst = Math.max(0, matched.gst);
+            const numRate = Number(l.rateExclGst) || 0;
+            const grnIncl = numRate * (1 + gst / 100);
+            return {
+              ...l,
+              gstPercent: gst,
+              sellingRate:
+                !l.sellingManuallyEdited && numRate > 0 ? Math.round(grnIncl * 1.05) : l.sellingRate,
             };
           })
         );
@@ -446,6 +487,7 @@ export function WholesaleNewPurchaseView() {
         skuName: sku.name,
         rateExclGst: rateExcl,
         gstPercent: gst,
+        gstManuallyEdited: false,
         sellingRate: autoSell,
         sellingManuallyEdited: cur.sellingManuallyEdited || hasExistingSell,
       };
@@ -473,6 +515,7 @@ export function WholesaleNewPurchaseView() {
       } else if (field === "gstPercent") {
         const gst = Math.max(0, Number(val) || 0);
         updated.gstPercent = gst;
+        updated.gstManuallyEdited = true;
         if (!updated.sellingManuallyEdited) {
           const numRate = Number(updated.rateExclGst) || 0;
           const grnIncl = numRate * (1 + gst / 100);
