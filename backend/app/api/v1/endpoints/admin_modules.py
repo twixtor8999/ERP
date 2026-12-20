@@ -15833,8 +15833,15 @@ def export_app_data_backup(
         return dt_val.isoformat()
 
     # 1. Customers
-    cust_stmt = _scoped_customers_stmt(db, org_id, eff_branch_id)
-    customers = db.scalars(cust_stmt.order_by(Customer.created_at.desc())).all()
+    if use_all:
+        del_cust_ids = _active_deleted_ids(db, org_id, ("customer",))
+        cust_stmt = select(Customer).where(Customer.organization_id == org_id)
+        if del_cust_ids:
+            cust_stmt = cust_stmt.where(Customer.id.not_in(del_cust_ids))
+        customers = db.scalars(cust_stmt.order_by(Customer.created_at.desc())).all()
+    else:
+        cust_stmt = _scoped_customers_stmt(db, current_user, eff_branch_id)
+        customers = db.scalars(cust_stmt.order_by(Customer.created_at.desc())).unique().all()
     cust_ids = [c.id for c in customers]
     addr_by_cust: dict[str, CustomerAddress] = {}
     if cust_ids:
