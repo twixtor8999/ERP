@@ -1064,19 +1064,12 @@ export function WholesaleNewPurchaseView() {
                               {m.taxableValue.toFixed(2)}
                             </td>
                             <td className="py-2 px-2 text-center">
-                              <select
-                                value={l.gstPercent}
-                                onChange={(e) => handleLineChange(idx, "gstPercent", Number(e.target.value))}
-                                className="px-2 py-1.5 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              <span
+                                title="GST rate is locked to SKU List"
+                                className="inline-block px-2.5 py-1.5 text-xs border border-slate-200 rounded-md bg-slate-100 text-slate-700 font-mono font-semibold select-none cursor-not-allowed"
                               >
-                                {Array.from(new Set([0, 5, 12, 18, 28, l.gstPercent]))
-                                  .sort((a, b) => a - b)
-                                  .map((g) => (
-                                  <option key={g} value={g}>
-                                    {g}%
-                                  </option>
-                                ))}
-                              </select>
+                                {l.gstPercent}%
+                              </span>
                             </td>
                             <td className="py-2 px-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
                               {isInterState ? m.igst.toFixed(2) : m.cgst.toFixed(2)}
