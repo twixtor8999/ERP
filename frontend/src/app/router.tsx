@@ -469,6 +469,10 @@ export const router = createBrowserRouter([
         element: lazyPage(() => import("@/features/hsn-gst"), "HsnGstMasterPage"),
       },
       {
+        path: "data-backup",
+        element: lazyPage(() => import("@/features/settings/pages/DataBackupPage"), "DataBackupPage"),
+      },
+      {
         path: "ai-assistant",
         element: lazyPage(() => import("@/features/ai-assistant"), "AiAssistantPage"),
       },

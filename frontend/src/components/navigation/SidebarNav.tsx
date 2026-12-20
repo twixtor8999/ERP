@@ -33,6 +33,7 @@ import {
   Trash2,
   Percent,
   ShieldCheck,
+  Database,
   CircleDot,
   type LucideIcon,
 } from "lucide-react";
@@ -73,6 +74,7 @@ const NAV_ICON_MAP: Record<string, LucideIcon> = {
   "HSN & GST": Percent,
   "Roll Management": ShieldCheck,
   "Role Management": ShieldCheck,
+  "Data Backup": Database,
 };
 
 interface SidebarNavProps {

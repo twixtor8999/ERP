@@ -15794,3 +15794,281 @@ def list_b2b_customer_carts(
     return rows
 
 
+@router.get("/backup/export", dependencies=[Depends(require_admin_user)])
+def export_app_data_backup(
+    format: str = Query("xlsx", pattern="^(xlsx|json)$"),
+    scope: str = Query("branch", pattern="^(branch|all)$"),
+    branch_id: str | None = Query(default=None),
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Read-only full app data backup (.xlsx multi-sheet or .json) scoped to active branch or all branches."""
+    org_id = current_user.organization_id
+    use_all = scope == "all" and current_user.is_super_admin
+    if use_all:
+        eff_branch_id, allowed_branches = None, None
+    else:
+        eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, branch_id, x_branch_id)
+
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = datetime.now(ist)
+    today_iso = now_ist.date().isoformat()
+
+    org_obj = db.scalar(select(Organization).where(Organization.id == org_id))
+    org_name = (org_obj.name if org_obj and org_obj.name else "Organization").strip()
+    safe_org = re.sub(r"[^A-Za-z0-9]+", "_", org_name).strip("_") or "ERP"
+
+    scope_label = "All_Branches"
+    if eff_branch_id:
+        br_obj = db.scalar(select(Branch).where(Branch.id == eff_branch_id, Branch.organization_id == org_id))
+        scope_label = re.sub(r"[^A-Za-z0-9]+", "_", (br_obj.branch_code or br_obj.branch_name or eff_branch_id)).strip("_")
+
+    def _iso_ist(dt_val: datetime | date | None) -> str:
+        if dt_val is None:
+            return ""
+        if isinstance(dt_val, datetime):
+            dt_ist = dt_val.astimezone(ist) if dt_val.tzinfo else dt_val.replace(tzinfo=UTC).astimezone(ist)
+            return dt_ist.strftime("%Y-%m-%d %H:%M")
+        return dt_val.isoformat()
+
+    # 1. Customers
+    cust_stmt = _scoped_customers_stmt(db, org_id, eff_branch_id)
+    customers = db.scalars(cust_stmt.order_by(Customer.created_at.desc())).all()
+    cust_ids = [c.id for c in customers]
+    addr_by_cust: dict[str, CustomerAddress] = {}
+    if cust_ids:
+        for a in db.scalars(
+            select(CustomerAddress)
+            .where(CustomerAddress.customer_id.in_(cust_ids))
+            .order_by(CustomerAddress.is_default.desc(), CustomerAddress.created_at.asc())
+        ).all():
+            addr_by_cust.setdefault(a.customer_id, a)
+
+    customer_rows = []
+    for c in customers:
+        a = addr_by_cust.get(c.id)
+        customer_rows.append({
+            "customer_code": c.customer_code or "",
+            "name": c.display_name or f"{c.first_name or ''} {c.last_name or ''}".strip(),
+            "shop_name": c.company_name or "",
+            "phone": c.phone or "",
+            "village": (a.city if a else "") or "",
+            "route": (a.address_line2 if a else "") or "",
+            "gstin": c.gstin or "",
+            "credit_limit": float(c.credit_limit or 0),
+            "current_balance": float(c.current_balance or 0),
+            "is_active": bool(c.is_active),
+            "created_at": _iso_ist(c.created_at),
+        })
+
+    # 2. SKUs & Stock
+    deleted_prod_ids = _active_deleted_ids(db, org_id, ("sku", "product"))
+    balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
+    is_secondary = bool(
+        eff_branch_id
+        and not db.scalar(select(Branch.id).where(Branch.id == eff_branch_id, Branch.branch_code == "BR-MAIN"))
+    )
+    tax_map = {
+        tc.id: tc
+        for tc in db.scalars(
+            select(ProductTaxConfiguration).where(
+                (ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None))
+            )
+        ).all()
+    }
+    sku_rows = []
+    for pv, prod in db.execute(
+        select(ProductVariant, Product)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(Product.organization_id == org_id)
+        .order_by(Product.name.asc(), ProductVariant.sku.asc())
+    ).all():
+        if prod.id in deleted_prod_ids:
+            continue
+        if is_secondary and pv.id not in balances:
+            continue
+        bal = balances.get(pv.id, {})
+        tc = tax_map.get(prod.tax_config_id) if prod.tax_config_id else None
+        sku_rows.append({
+            "sku": pv.sku or "",
+            "name": prod.name or "",
+            "hsn_code": (tc.hsn_sac_code.split("#", 1)[0].strip() if tc and tc.hsn_sac_code else ""),
+            "gst_percent": round(gst_percent(tc.tax_rate), 2) if tc and tc.tax_rate is not None else 0.0,
+            "cost_price": float(bal.get("cost") or 0) if is_secondary else float(pv.cost_price or 0),
+            "selling_price": float(pv.selling_price or 0),
+            "mrp": float(pv.mrp or 0),
+            "on_hand": float(bal.get("on_hand") or 0),
+            "reserved": float(bal.get("reserved") or 0),
+            "is_active": bool(prod.is_active),
+        })
+
+    # 3. Orders
+    ord_stmt = select(Order).where(Order.organization_id == org_id).order_by(Order.created_at.desc())
+    ord_stmt = _apply_branch_filter(ord_stmt, Order, eff_branch_id, allowed_branches)
+    orders = db.scalars(ord_stmt).all()
+    ord_ids = [o.id for o in orders]
+    inv_by_ord: dict[str, str] = {}
+    if ord_ids:
+        for oid, inv_no in db.execute(select(Invoice.order_id, Invoice.invoice_number).where(Invoice.order_id.in_(ord_ids))).all():
+            if oid and inv_no:
+                inv_by_ord[oid] = inv_no
+
+    order_rows = [
+        {
+            "order_number": (o.order_number or "").replace("-B", ""),
+            "invoice_number": inv_by_ord.get(o.id, ""),
+            "order_date": _iso_ist(o.order_date),
+            "status": o.status or "",
+            "order_type": o.order_type or "",
+            "customer_name": o.shipping_recipient_name or "",
+            "phone": o.shipping_phone or "",
+            "village": o.shipping_city or "",
+            "payment_method": o.payment_method or "",
+            "payment_status": o.payment_status or "",
+            "total_amount": float(o.total_amount or 0),
+            "created_at": _iso_ist(o.created_at),
+        }
+        for o in orders
+    ]
+
+    # 4. Purchases
+    po_stmt = select(PurchaseOrder).where(PurchaseOrder.organization_id == org_id, PurchaseOrder.status != "DELETED").order_by(PurchaseOrder.po_date.desc())
+    po_stmt = _apply_branch_filter(po_stmt, PurchaseOrder, eff_branch_id, allowed_branches)
+    pos = db.scalars(po_stmt).all()
+    sup_map = {s.id: s.company_name for s in db.scalars(select(Supplier).where(Supplier.organization_id == org_id)).all()}
+    purchase_rows = [
+        {
+            "po_number": po.po_number or "",
+            "po_date": _iso_ist(po.po_date),
+            "vendor": sup_map.get(po.supplier_id, ""),
+            "status": po.status or "",
+            "subtotal": float(po.subtotal or 0),
+            "tax_amount": float(po.tax_amount or 0),
+            "total_amount": float(po.total_amount or 0),
+            "created_at": _iso_ist(po.created_at),
+        }
+        for po in pos
+    ]
+
+    # 5. Expenses
+    exp_stmt = select(Expense).where(Expense.organization_id == org_id).order_by(Expense.expense_date.desc())
+    exp_stmt = _apply_branch_filter(exp_stmt, Expense, eff_branch_id, allowed_branches)
+    expense_rows = [
+        {
+            "expense_number": e.expense_number or "",
+            "expense_date": _iso_ist(e.expense_date),
+            "category": e.category or "",
+            "payment_mode": e.payment_mode or "",
+            "amount": float(e.amount or 0),
+            "status": e.status or "",
+            "description": e.description or "",
+        }
+        for e in db.scalars(exp_stmt).all()
+    ]
+
+    # 6. Settlements
+    set_stmt = select(Settlement).where(Settlement.organization_id == org_id).order_by(Settlement.settlement_date.desc())
+    set_stmt = _apply_branch_filter(set_stmt, Settlement, eff_branch_id, allowed_branches)
+    settlement_rows = [
+        {
+            "settlement_date": _iso_ist(s.settlement_date),
+            "opening_cash": float(s.opening_cash or 0),
+            "cash_sales": float(s.cash_sales or 0),
+            "upi_sales": float(s.upi_sales or 0),
+            "expected_total": float(s.expected_total or 0),
+            "actual_total": float(s.actual_total or 0),
+            "discrepancy": float(s.discrepancy or 0),
+            "status": s.status or "",
+            "notes": s.notes or "",
+        }
+        for s in db.scalars(set_stmt).all()
+    ]
+
+    if format == "json":
+        payload_obj = {
+            "app": "PK AI Smart Bazar ERP",
+            "organization": org_name,
+            "branch_scope": scope_label,
+            "exported_at_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"),
+            "counts": {
+                "customers": len(customer_rows),
+                "skus": len(sku_rows),
+                "orders": len(order_rows),
+                "purchases": len(purchase_rows),
+                "expenses": len(expense_rows),
+                "settlements": len(settlement_rows),
+            },
+            "customers": customer_rows,
+            "skus": sku_rows,
+            "orders": order_rows,
+            "purchases": purchase_rows,
+            "expenses": expense_rows,
+            "settlements": settlement_rows,
+        }
+        raw_bytes = json.dumps(payload_obj, ensure_ascii=False, indent=2).encode("utf-8")
+        fname = f"{safe_org}_Backup_{scope_label}_{today_iso}.json"
+        return StreamingResponse(
+            io.BytesIO(raw_bytes),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = openpyxl.Workbook()
+    header_fill = PatternFill(start_color="0F2D59", end_color="0F2D59", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF")
+
+    def _write_sheet(ws: Any, headers: list[str], dict_rows: list[dict[str, Any]]) -> None:
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="left", vertical="center")
+        for r in dict_rows:
+            ws.append([r.get(h, "") for h in headers])
+        ws.freeze_panes = "A2"
+
+    ws_sum = wb.active
+    ws_sum.title = "Summary"
+    _write_sheet(
+        ws_sum,
+        ["section", "records"],
+        [
+            {"section": "Organization", "records": org_name},
+            {"section": "Branch Scope", "records": scope_label},
+            {"section": "Exported At (IST)", "records": now_ist.strftime("%d-%m-%Y %I:%M %p")},
+            {"section": "Customers", "records": len(customer_rows)},
+            {"section": "SKUs & Stock", "records": len(sku_rows)},
+            {"section": "Orders", "records": len(order_rows)},
+            {"section": "Purchases", "records": len(purchase_rows)},
+            {"section": "Expenses", "records": len(expense_rows)},
+            {"section": "Settlements", "records": len(settlement_rows)},
+        ],
+    )
+
+    sheets: list[tuple[str, list[str], list[dict[str, Any]]]] = [
+        ("Customers", ["customer_code", "name", "shop_name", "phone", "village", "route", "gstin", "credit_limit", "current_balance", "is_active", "created_at"], customer_rows),
+        ("SKUs_Stock", ["sku", "name", "hsn_code", "gst_percent", "cost_price", "selling_price", "mrp", "on_hand", "reserved", "is_active"], sku_rows),
+        ("Orders", ["order_number", "invoice_number", "order_date", "status", "order_type", "customer_name", "phone", "village", "payment_method", "payment_status", "total_amount", "created_at"], order_rows),
+        ("Purchases", ["po_number", "po_date", "vendor", "status", "subtotal", "tax_amount", "total_amount", "created_at"], purchase_rows),
+        ("Expenses", ["expense_number", "expense_date", "category", "payment_mode", "amount", "status", "description"], expense_rows),
+        ("Settlements", ["settlement_date", "opening_cash", "cash_sales", "upi_sales", "expected_total", "actual_total", "discrepancy", "status", "notes"], settlement_rows),
+    ]
+    for title, hdrs, rlist in sheets:
+        _write_sheet(wb.create_sheet(title=title), hdrs, rlist)
+
+    out_buf = io.BytesIO()
+    wb.save(out_buf)
+    out_buf.seek(0)
+    fname = f"{safe_org}_Backup_{scope_label}_{today_iso}.xlsx"
+    return StreamingResponse(
+        out_buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+

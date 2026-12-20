@@ -207,6 +207,7 @@ export const navigationItems: NavItem[] = [
   { title: "Deleted Records", href: "/deleted-records" },
   { title: "HSN & GST", href: "/hsn-gst" },
   { title: "Role Management", href: "/roles" },
+  { title: "Data Backup", href: "/data-backup" },
 ];
 
 // Retain navigationConfig for backwards compatibility where needed
