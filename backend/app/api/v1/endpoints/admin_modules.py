@@ -15985,22 +15985,60 @@ def export_app_data_backup(
         for e in db.scalars(exp_stmt).all()
     ]
 
-    # 6. Settlements
-    set_stmt = select(Settlement).where(Settlement.organization_id == org_id).order_by(Settlement.settlement_date.desc())
-    set_stmt = _apply_branch_filter(set_stmt, Settlement, eff_branch_id, allowed_branches)
+    # 6. Vehicle Settlements (DeliveryTrips)
+    veh_map = {
+        v.id: v.registration_number
+        for v in db.scalars(select(Vehicle).where(Vehicle.organization_id == org_id)).all()
+    }
+    trip_stmt = select(DeliveryTrip).where(DeliveryTrip.organization_id == org_id).order_by(DeliveryTrip.trip_date.desc())
+    trip_stmt = _apply_branch_filter(trip_stmt, DeliveryTrip, eff_branch_id, allowed_branches)
     settlement_rows = [
         {
-            "settlement_date": _iso_ist(s.settlement_date),
-            "opening_cash": float(s.opening_cash or 0),
-            "cash_sales": float(s.cash_sales or 0),
-            "upi_sales": float(s.upi_sales or 0),
-            "expected_total": float(s.expected_total or 0),
-            "actual_total": float(s.actual_total or 0),
-            "discrepancy": float(s.discrepancy or 0),
-            "status": s.status or "",
-            "notes": s.notes or "",
+            "trip_number": t.trip_number or "",
+            "trip_date": _iso_ist(t.trip_date),
+            "vehicle_no": veh_map.get(t.vehicle_id or "", ""),
+            "route_name": t.route_name or "",
+            "status": t.status or "",
+            "total_stops": int(t.total_stops or 0),
+            "total_invoice_amount": float(t.total_invoice_amount or 0),
+            "cod_to_collect": float(t.cod_to_collect or 0),
+            "cod_collected": float(t.cod_collected or 0),
+            "fuel_expense": float(t.fuel_expense or 0),
+            "toll_expense": float(t.toll_expense or 0),
+            "driver_allowance": float(t.driver_allowance or 0),
+            "notes": t.notes or "",
         }
-        for s in db.scalars(set_stmt).all()
+        for t in db.scalars(trip_stmt).all()
+    ]
+
+    # 7. Order Items & Sales Returns
+    ord_num_by_id = {o.id: (o.order_number or "").replace("-B", "") for o in orders}
+    order_item_rows = []
+    if ord_ids:
+        for oi in db.scalars(select(OrderItem).where(OrderItem.order_id.in_(ord_ids))).all():
+            order_item_rows.append({
+                "order_number": ord_num_by_id.get(oi.order_id, ""),
+                "sku": oi.sku or "",
+                "product_name": oi.product_name or "",
+                "quantity": float(oi.quantity or 0),
+                "unit_price": float(oi.unit_price or 0),
+                "tax_rate": float(oi.tax_rate or 0),
+                "tax_amount": float(oi.tax_amount or 0),
+                "total_amount": float(oi.total_amount or 0),
+            })
+
+    ret_stmt = select(SalesReturn).where(SalesReturn.organization_id == org_id).order_by(SalesReturn.return_date.desc())
+    ret_stmt = _apply_branch_filter(ret_stmt, SalesReturn, eff_branch_id, allowed_branches)
+    sales_return_rows = [
+        {
+            "return_number": sr.return_number or "",
+            "return_date": _iso_ist(sr.return_date),
+            "order_number": ord_num_by_id.get(sr.order_id or "", ""),
+            "status": sr.status or "",
+            "total_amount": float(sr.total_amount or 0),
+            "created_at": _iso_ist(sr.created_at),
+        }
+        for sr in db.scalars(ret_stmt).all()
     ]
 
     if format == "json":
@@ -16013,16 +16051,20 @@ def export_app_data_backup(
                 "customers": len(customer_rows),
                 "skus": len(sku_rows),
                 "orders": len(order_rows),
+                "order_items": len(order_item_rows),
                 "purchases": len(purchase_rows),
                 "expenses": len(expense_rows),
                 "settlements": len(settlement_rows),
+                "sales_returns": len(sales_return_rows),
             },
             "customers": customer_rows,
             "skus": sku_rows,
             "orders": order_rows,
+            "order_items": order_item_rows,
             "purchases": purchase_rows,
             "expenses": expense_rows,
             "settlements": settlement_rows,
+            "sales_returns": sales_return_rows,
         }
         raw_bytes = json.dumps(payload_obj, ensure_ascii=False, indent=2).encode("utf-8")
         fname = f"{safe_org}_Backup_{scope_label}_{today_iso}.json"
@@ -16066,9 +16108,11 @@ def export_app_data_backup(
             {"section": "Customers", "records": len(customer_rows)},
             {"section": "SKUs & Stock", "records": len(sku_rows)},
             {"section": "Orders", "records": len(order_rows)},
+            {"section": "Order Items", "records": len(order_item_rows)},
             {"section": "Purchases", "records": len(purchase_rows)},
             {"section": "Expenses", "records": len(expense_rows)},
             {"section": "Settlements", "records": len(settlement_rows)},
+            {"section": "Sales Returns", "records": len(sales_return_rows)},
         ],
     )
 
@@ -16076,9 +16120,11 @@ def export_app_data_backup(
         ("Customers", ["customer_code", "name", "shop_name", "phone", "village", "route", "gstin", "credit_limit", "current_balance", "is_active", "created_at"], customer_rows),
         ("SKUs_Stock", ["sku", "name", "hsn_code", "gst_percent", "cost_price", "selling_price", "mrp", "on_hand", "reserved", "is_active"], sku_rows),
         ("Orders", ["order_number", "invoice_number", "order_date", "status", "order_type", "customer_name", "phone", "village", "payment_method", "payment_status", "total_amount", "created_at"], order_rows),
+        ("Order_Items", ["order_number", "sku", "product_name", "quantity", "unit_price", "tax_rate", "tax_amount", "total_amount"], order_item_rows),
         ("Purchases", ["po_number", "po_date", "vendor", "status", "subtotal", "tax_amount", "total_amount", "created_at"], purchase_rows),
         ("Expenses", ["expense_number", "expense_date", "category", "payment_mode", "amount", "status", "description"], expense_rows),
-        ("Settlements", ["settlement_date", "opening_cash", "cash_sales", "upi_sales", "expected_total", "actual_total", "discrepancy", "status", "notes"], settlement_rows),
+        ("Settlements", ["trip_number", "trip_date", "vehicle_no", "route_name", "status", "total_stops", "total_invoice_amount", "cod_to_collect", "cod_collected", "fuel_expense", "toll_expense", "driver_allowance", "notes"], settlement_rows),
+        ("Sales_Returns", ["return_number", "return_date", "order_number", "status", "total_amount", "created_at"], sales_return_rows),
     ]
     for title, hdrs, rlist in sheets:
         _write_sheet(wb.create_sheet(title=title), hdrs, rlist)
