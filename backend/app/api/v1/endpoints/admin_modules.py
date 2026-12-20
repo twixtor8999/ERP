@@ -12527,7 +12527,7 @@ def get_realtime_inventory(
     ).all()
 
     categories = {c.id: c.name for c in db.scalars(select(ProductCategory).where(ProductCategory.organization_id == org_id)).all()}
-    taxes = {t.id: gst_percent(t.tax_rate) for t in db.scalars(select(TaxConfiguration).where(TaxConfiguration.organization_id == org_id)).all()}
+    taxes = {t.id: gst_percent(t.tax_rate) for t in db.scalars(select(ProductTaxConfiguration).where((ProductTaxConfiguration.organization_id == org_id) | (ProductTaxConfiguration.organization_id.is_(None)))).all()}
     balances = _load_branch_scoped_balances(db, org_id, eff_branch_id, allowed_branches)
     maps = _aggregate_daily_order_and_movement_maps(
         db,
@@ -12547,6 +12547,9 @@ def get_realtime_inventory(
         variant_rows = [(v, p) for (v, p) in variant_rows if v.id in balances]
 
     rows = []
+    for idx, (v, p) in enumerate(variant_rows, start=1):
+        bal = balances.get(v.id)
+        closing = bal["on_hand"] if bal else 0.0
         cost = bal["cost"] if bal and bal["cost"] > 0 else float(v.cost_price or 0)
         price = float(v.selling_price or 0)
         key = (today_iso, v.id)
