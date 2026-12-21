@@ -8689,6 +8689,8 @@ def get_crm_telecaller_summary(
     today_order_filters = [
         Order.organization_id == org_id,
         order_date_expr == today,
+        func.upper(func.coalesce(Order.status, "")) != "CANCELLED",
+        Order.notes.contains(f"({current_user.user_id})"),
     ]
     if eff_branch_id:
         today_order_filters.append(Order.branch_id == eff_branch_id)
@@ -10027,10 +10029,11 @@ def get_crm_telecaller_reports(
         )
     ) or 0
 
-    # Orders in date range (exclude cancelled orders from active totals, scoped by branch)
+    # Orders in date range (exclude cancelled orders, scoped to active branch and logged-in user)
     order_conditions = [
         Order.organization_id == org_id,
         func.upper(func.coalesce(Order.status, "")) != "CANCELLED",
+        Order.notes.contains(f"({current_user.user_id})"),
     ]
     if eff_branch_id:
         order_conditions.append(Order.branch_id == eff_branch_id)
@@ -10256,10 +10259,12 @@ def get_crm_telecaller_reports(
 def get_crm_team_reports(
     start_date: str | None = None,
     end_date: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
     s_date = today
@@ -10289,13 +10294,16 @@ def get_crm_team_reports(
         func.cast(func.timezone("Asia/Kolkata", Order.created_at), Date),
     )
 
-    crm_orders = db.scalars(
-        select(Order).where(
-            Order.organization_id == org_id,
-            order_date_expr >= s_date,
-            order_date_expr <= e_date,
-        )
-    ).all()
+    team_conditions = [
+        Order.organization_id == org_id,
+        func.upper(func.coalesce(Order.status, "")) != "CANCELLED",
+        order_date_expr >= s_date,
+        order_date_expr <= e_date,
+    ]
+    if eff_branch_id:
+        team_conditions.append(Order.branch_id == eff_branch_id)
+
+    crm_orders = db.scalars(select(Order).where(*team_conditions)).all()
 
     # Build caches: user_id -> full_name and registered crm_users
     all_users = db.scalars(
