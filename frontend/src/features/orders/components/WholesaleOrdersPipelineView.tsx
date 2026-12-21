@@ -1389,6 +1389,8 @@ export function WholesaleOrdersPipelineView() {
       return;
     }
 
+    const includeVehicleCols = activeTab !== "packing" && activeTab !== "invoice";
+
     if (type === "Item" || type === "Dispatch Excel") {
       const rows: Array<Array<string | number>> = [];
       let rowSl = 0;
@@ -1403,31 +1405,36 @@ export function WholesaleOrdersPipelineView() {
           const rawUnit = it.unit && it.unit !== "Unit" ? it.unit : (it.name.split(" ").pop() || "Unit");
           totalQty += qty;
           totalAmt += amount;
-          rows.push([
+          const itemRow: Array<string | number> = [
             rowSl,
             o.customerName,
             o.village,
             o.route,
-            it.name,
-            rawUnit,
-            qty,
-            rate,
-            amount,
-          ]);
+          ];
+          if (includeVehicleCols) {
+            itemRow.push(o.vehicleNo || "");
+          }
+          itemRow.push(it.name, rawUnit, qty, rate, amount);
+          rows.push(itemRow);
         });
       });
+      const itemHeaders = includeVehicleCols
+        ? ["Sl", "Customer Name", "Village Name", "Route Name", "Vehicle No", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"]
+        : ["Sl", "Customer Name", "Village Name", "Route Name", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"];
+      const itemSummary = includeVehicleCols
+        ? ["Total", "", "", "", "", `${rows.length} items`, "", totalQty, "", totalAmt]
+        : ["Total", "", "", "", `${rows.length} items`, "", totalQty, "", totalAmt];
       downloadExcelXlsx(
         `${type.replace(/\s+/g, "_")}_${fromDate}_to_${toDate}.xlsx`,
         `${type} Report`,
-        ["Sl", "Customer Name", "Village Name", "Route Name", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"],
+        itemHeaders,
         rows,
-        ["Total", "", "", "", `${rows.length} items`, "", totalQty, "", totalAmt]
+        itemSummary
       );
       toast.success(`Downloaded ${type} Excel (.xlsx · ${rows.length} items)`);
       return;
     }
 
-    const includeVehicleCols = activeTab !== "packing" && activeTab !== "invoice";
     const rows = exportList.map((o, idx) => {
       const baseRow: Array<string | number> = [
         idx + 1,
