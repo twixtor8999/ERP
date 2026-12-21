@@ -11634,19 +11634,13 @@ def update_crm_order_item_qty(
     return {"status": "success", "order_id": order.id, **res}
 
 
-@router.post("/crm/punch-attendance")
-def punch_crm_self_attendance(
-    current_user: AuthContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    org_id = current_user.organization_id
-    now_utc = datetime.now(UTC)
-    ist_tz = ZoneInfo("Asia/Kolkata")
-    now_ist = now_utc.astimezone(ist_tz)
-    today = now_ist.date()
-    formatted_time = now_ist.strftime("%I:%M %p")
+class CrmAttendancePunchPayload(BaseModel):
+    action: str = "in"
 
-    # Find employee associated with this user
+
+def _resolve_crm_employee(db: Session, current_user: AuthContext) -> Employee | None:
+    """Match the logged-in user to their Employee record without falling back to another staff member."""
+    org_id = current_user.organization_id
     user_cond = Employee.user_id == current_user.user_id
     if current_user.phone:
         user_cond = user_cond | (Employee.phone == current_user.phone)
@@ -11659,39 +11653,88 @@ def punch_crm_self_attendance(
             user_cond,
         )
     )
-    if not emp:
-        # Fallback to first active employee in org
-        emp = db.scalar(select(Employee).where(Employee.organization_id == org_id))
+    if emp:
+        return emp
 
-    if not emp:
-        return {
-            "success": True,
-            "status": "PRESENT",
-            "check_in_time": formatted_time,
-            "message": "Self check-in recorded successfully!",
-        }
+    full_name = (current_user.full_name or "").strip().lower()
+    if full_name:
+        return db.scalar(
+            select(Employee).where(
+                Employee.organization_id == org_id,
+                func.lower(func.trim(func.concat(Employee.first_name, " ", func.coalesce(Employee.last_name, "")))) == full_name,
+            )
+        )
+    return None
 
-    # Check if existing record for today
+
+@router.post("/crm/punch-attendance")
+def punch_crm_self_attendance(
+    payload: CrmAttendancePunchPayload | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    org_id = current_user.organization_id
+    now_utc = datetime.now(UTC)
+    ist_tz = ZoneInfo("Asia/Kolkata")
+    now_ist = now_utc.astimezone(ist_tz)
+    today = now_ist.date()
+    formatted_time = now_ist.strftime("%I:%M %p")
+    action = ((payload.action if payload else "in") or "in").strip().lower()
+
+    emp = _resolve_crm_employee(db, current_user)
+    if not emp:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No employee profile linked to your account. Please ask admin to link your employee record.",
+        )
+
+    def _fmt_ist(dt: datetime | None) -> str | None:
+        if not dt:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(ist_tz).strftime("%I:%M %p")
+
     existing = db.scalar(
         select(AttendanceRecord).where(
             AttendanceRecord.employee_id == emp.id,
             AttendanceRecord.attendance_date == today,
         )
     )
-    if existing:
-        ex_time = (
-            existing.check_in.astimezone(ist_tz).strftime("%I:%M %p")
-            if existing.check_in
-            else formatted_time
-        )
+
+    if action == "out":
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please check in first")
+        if existing.check_out:
+            return {
+                "success": True,
+                "status": existing.status,
+                "check_in_time": _fmt_ist(existing.check_in),
+                "check_out_time": _fmt_ist(existing.check_out),
+                "message": "Already checked out for today!",
+            }
+        existing.check_out = now_utc
+        db.commit()
         return {
             "success": True,
             "status": existing.status,
-            "check_in_time": ex_time,
+            "check_in_time": _fmt_ist(existing.check_in),
+            "check_out_time": formatted_time,
+            "message": f"Check-out recorded at {formatted_time} for {emp.first_name} {emp.last_name}",
+        }
+
+    if existing:
+        return {
+            "success": True,
+            "status": existing.status,
+            "check_in_time": _fmt_ist(existing.check_in) or formatted_time,
+            "check_out_time": _fmt_ist(existing.check_out),
             "message": "Already checked in for today!",
         }
 
-    branch_id = emp.branch_id or current_user.active_branch_id
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
+    branch_id = eff_branch_id or emp.branch_id or current_user.active_branch_id
     record = AttendanceRecord(
         id=str(uuid.uuid4()),
         organization_id=org_id,
@@ -11709,42 +11752,40 @@ def punch_crm_self_attendance(
         "success": True,
         "status": "PRESENT",
         "check_in_time": formatted_time,
+        "check_out_time": None,
         "message": f"Check-in recorded at {formatted_time} for {emp.first_name} {emp.last_name}",
     }
 
 
 @router.get("/crm/attendance-status")
 def get_crm_attendance_status(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    org_id = current_user.organization_id
     now_utc = datetime.now(UTC)
     ist_tz = ZoneInfo("Asia/Kolkata")
     now_ist = now_utc.astimezone(ist_tz)
     today = now_ist.date()
 
-    user_cond = Employee.user_id == current_user.user_id
-    if current_user.phone:
-        user_cond = user_cond | (Employee.phone == current_user.phone)
-    if current_user.email:
-        user_cond = user_cond | (Employee.email == current_user.email)
-
-    emp = db.scalar(
-        select(Employee).where(
-            Employee.organization_id == org_id,
-            user_cond,
-        )
+    eff_branch_id = _resolve_crm_branch_id(db, current_user, x_branch_id)
+    hub_location = (
+        db.scalar(select(Branch.branch_name).where(Branch.id == eff_branch_id))
+        if eff_branch_id
+        else None
     )
-    if not emp:
-        emp = db.scalar(select(Employee).where(Employee.organization_id == org_id))
 
+    emp = _resolve_crm_employee(db, current_user)
     if not emp:
         return {
             "is_punched": False,
+            "is_checked_out": False,
             "check_in_time": None,
-            "days_present_this_month": 22,
+            "check_out_time": None,
+            "elapsed_seconds": 0,
+            "days_present_this_month": 0,
             "total_working_days": 26,
+            "hub_location": hub_location,
         }
 
     existing = db.scalar(
@@ -11763,18 +11804,27 @@ def get_crm_attendance_status(
         )
     ) or 0
 
-    check_in_formatted = None
-    if existing and existing.check_in:
-        dt = existing.check_in
+    def _fmt_ist(dt: datetime | None) -> str | None:
+        if not dt:
+            return None
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=UTC)
-        check_in_formatted = dt.astimezone(ist_tz).strftime("%I:%M %p")
+        return dt.astimezone(ist_tz).strftime("%I:%M %p")
+
+    elapsed_seconds = 0
+    if existing and existing.check_in and not existing.check_out:
+        ci = existing.check_in if existing.check_in.tzinfo else existing.check_in.replace(tzinfo=UTC)
+        elapsed_seconds = max(0, int((now_utc - ci).total_seconds()))
 
     return {
         "is_punched": existing is not None,
-        "check_in_time": check_in_formatted,
-        "days_present_this_month": max(days_present, 22),
+        "is_checked_out": existing is not None and existing.check_out is not None,
+        "check_in_time": _fmt_ist(existing.check_in) if existing else None,
+        "check_out_time": _fmt_ist(existing.check_out) if existing else None,
+        "elapsed_seconds": elapsed_seconds,
+        "days_present_this_month": int(days_present),
         "total_working_days": 26,
+        "hub_location": hub_location,
     }
 
 

@@ -958,7 +958,7 @@ export function CrmTelecallerPortalPage() {
     return central?.outT || "";
   });
 
-  const [attendanceDaysPresent, setAttendanceDaysPresent] = useState(22);
+  const [attendanceDaysPresent, setAttendanceDaysPresent] = useState(0);
   const [punchSeconds, setPunchSeconds] = useState<number>(() => {
     if (typeof window === "undefined") return 0;
     const central = getCentralStaffRecord();
@@ -1716,17 +1716,28 @@ export function CrmTelecallerPortalPage() {
       }
       const res = await apiClient.get<{
         is_punched: boolean;
+        is_checked_out?: boolean;
         check_in_time: string | null;
+        check_out_time?: string | null;
+        elapsed_seconds?: number;
         days_present_this_month: number;
       }>("/api/v1/admin/crm/attendance-status");
-      if (res.data.is_punched) {
-        setAttendancePunched(true);
-        // Only override if central/local didn't already have an accurate time
-        if (res.data.check_in_time && !central?.inT) {
-          setAttendanceTime(res.data.check_in_time);
-        }
+      setAttendancePunched(Boolean(res.data.is_punched));
+      setAttendanceCheckedOut(Boolean(res.data.is_checked_out));
+      if (res.data.check_in_time) {
+        setAttendanceTime(res.data.check_in_time);
+      } else if (!res.data.is_punched) {
+        setAttendanceTime("");
       }
-      setAttendanceDaysPresent(res.data.days_present_this_month || 22);
+      if (res.data.check_out_time) {
+        setCheckOutTime(res.data.check_out_time);
+      } else if (!res.data.is_checked_out) {
+        setCheckOutTime("");
+      }
+      if (typeof res.data.elapsed_seconds === "number" && res.data.is_punched && !res.data.is_checked_out) {
+        setPunchSeconds(res.data.elapsed_seconds);
+      }
+      setAttendanceDaysPresent(Number(res.data.days_present_this_month) || 0);
     } catch {
       // Fallback
     }
@@ -1772,51 +1783,63 @@ export function CrmTelecallerPortalPage() {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, "0");
     const mm = String(now.getMinutes()).padStart(2, "0");
-    const currentTime = `${hh}:${mm}`;
+    const fallbackTime = `${hh}:${mm}`;
 
-    // 1. Sync to Central Attendance storage so Admin Attendance & List see it immediately
     try {
-      const emps = getStoredEmployees();
-      const pushpa = emps.find((e) => e.name.toLowerCase().includes("pushpa")) || emps[4];
-      const empId = pushpa?.id || 1792851929338774;
-      const allAtt = getStoredAttendance();
-      const existingIdx = allAtt.findIndex((a) => a.emp === empId && a.date === todayIso);
+      const res = await apiClient.post<{
+        success?: boolean;
+        check_in_time?: string | null;
+        check_out_time?: string | null;
+        message?: string;
+      }>("/api/v1/admin/crm/punch-attendance", { action });
+
+      const inTime = res.data?.check_in_time || attendanceTime || fallbackTime;
+      const outTime = res.data?.check_out_time || fallbackTime;
+
+      // Sync to local Central Attendance cache for the current staff member
+      try {
+        const emps = getStoredEmployees();
+        const me = emps.find((e) => e.name.toLowerCase().trim() === userName.toLowerCase().trim());
+        if (me?.id) {
+          const allAtt = getStoredAttendance();
+          const existingIdx = allAtt.findIndex((a) => a.emp === me.id && a.date === todayIso);
+          if (action === "in") {
+            if (existingIdx >= 0 && allAtt[existingIdx]) {
+              allAtt[existingIdx].inT = inTime;
+            } else {
+              allAtt.push({ id: Date.now(), emp: me.id, date: todayIso, inT: inTime });
+            }
+          } else {
+            if (existingIdx >= 0 && allAtt[existingIdx]) {
+              allAtt[existingIdx].outT = outTime;
+            } else {
+              allAtt.push({ id: Date.now(), emp: me.id, date: todayIso, inT: inTime, outT: outTime });
+            }
+          }
+          saveStoredAttendance(allAtt);
+          window.dispatchEvent(new Event("attendance_updated"));
+        }
+      } catch {
+        // Non-blocking local cache sync
+      }
 
       if (action === "in") {
-        if (existingIdx >= 0) {
-          const rec = allAtt[existingIdx];
-          if (rec) rec.inT = currentTime;
-        } else {
-          allAtt.push({ id: Date.now(), emp: empId, date: todayIso, inT: currentTime });
-        }
+        setAttendancePunched(true);
+        setAttendanceTime(inTime);
+        setPunchSeconds(0);
+        setAttendanceDaysPresent((prev) => (prev === 0 ? 1 : prev));
+        toast.success("Check-In Recorded!", {
+          description: res.data?.message || `Check-in recorded at ${inTime} for ${userName}`,
+        });
       } else {
-        if (existingIdx >= 0) {
-          const rec = allAtt[existingIdx];
-          if (rec) rec.outT = currentTime;
-        } else {
-          allAtt.push({ id: Date.now(), emp: empId, date: todayIso, inT: attendanceTime || currentTime, outT: currentTime });
-        }
+        setAttendanceCheckedOut(true);
+        setCheckOutTime(outTime);
+        toast.success("Check-Out Recorded!", {
+          description: res.data?.message || `Check-out recorded at ${outTime} for ${userName}`,
+        });
       }
-      saveStoredAttendance(allAtt);
-      window.dispatchEvent(new Event("attendance_updated"));
-    } catch (e) {
-      console.error("Failed to sync central attendance", e);
-    }
-
-    if (action === "in") {
-      setAttendancePunched(true);
-      setAttendanceTime(currentTime);
-      setPunchSeconds(0);
-      apiClient.post("/api/v1/admin/crm/punch-attendance").catch(() => { });
-      toast.success("Check-In Recorded!", {
-        description: `Check-in recorded at ${currentTime} for ${userName}`,
-      });
-    } else {
-      setAttendanceCheckedOut(true);
-      setCheckOutTime(currentTime);
-      toast.success("Check-Out Recorded!", {
-        description: `Check-out recorded at ${currentTime} for ${userName}`,
-      });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || `Failed to record check-${action}`);
     }
   };
 
@@ -6227,7 +6250,7 @@ export function CrmTelecallerPortalPage() {
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-50 text-center">
                       <span className="text-[10px] text-slate-400 block font-semibold">Hub Location</span>
-                      <span className="font-black text-slate-900 text-xs truncate block">Vijayapura Main Depot</span>
+                      <span className="font-black text-slate-900 text-xs truncate block">{activeBranch?.name || "Main Branch"}</span>
                     </div>
                   </div>
                 </div>
