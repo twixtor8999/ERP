@@ -134,9 +134,9 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
   const transportationCharges = purchase.transportCharges || 0;
   const roundUp = purchase.roundUp || 0;
 
-  const grandNetAmount = purchase.totalAmount > 0
-    ? purchase.totalAmount
-    : Math.round((itemsNetAmount + transportationCharges + roundUp) * 100) / 100;
+  const grandNetAmount = itemsNetAmount > 0
+    ? Math.round((itemsNetAmount + roundUp) * 100) / 100
+    : purchase.totalAmount;
 
   const totalUnloading = purchase.unloadingTotal !== undefined
     ? purchase.unloadingTotal
@@ -144,7 +144,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
 
   const netLandingAmount = purchase.netLandingAmount !== undefined && purchase.netLandingAmount > 0
     ? purchase.netLandingAmount
-    : Math.round((grandNetAmount + totalUnloading) * 100) / 100;
+    : Math.round((grandNetAmount + transportationCharges + totalUnloading) * 100) / 100;
 
   const handlePrint = async () => {
     if (isPrinting) return;
@@ -535,21 +535,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="flex justify-between items-center text-slate-700 font-semibold pt-1 border-t border-slate-100">
-              <span>Items Net Amount</span>
-              <span className="font-mono text-slate-900">
-                ₹{itemsNetAmount.toFixed(2)}
-              </span>
-            </div>
-
-            <div className="flex justify-between items-center text-slate-600">
-              <span>Transportation Charges</span>
-              <span className="font-mono font-medium text-slate-900">
-                ₹{transportationCharges.toFixed(2)}
-              </span>
-            </div>
-
-            <div className="flex justify-between items-center text-slate-600">
+            <div className="flex justify-between items-center text-slate-600 pt-1 border-t border-slate-100">
               <span>Round Up</span>
               <span className="font-mono font-medium text-slate-900">
                 ₹{roundUp.toFixed(2)}
@@ -564,6 +550,13 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
             </div>
 
             <div className="flex justify-between items-center text-slate-600 pt-1">
+              <span>Transportation Charges</span>
+              <span className="font-mono font-medium text-slate-900">
+                ₹{transportationCharges.toFixed(2)}
+              </span>
+            </div>
+
+            <div className="flex justify-between items-center text-slate-600 pt-1">
               <span>Total Unloading Charges</span>
               <span className="font-mono font-medium text-slate-900">
                 ₹{totalUnloading.toFixed(2)}
@@ -571,7 +564,7 @@ export const WholesalePurchaseInvoiceDetailView: React.FC<Props> = ({
             </div>
 
             <div className="flex justify-between items-center text-emerald-800 font-black text-sm pt-2 border-t border-emerald-100 bg-emerald-50/50 -mx-4 -mb-4 p-4 rounded-b-xl">
-              <span>Net Landing Amount</span>
+              <span>Net Landing</span>
               <span className="font-mono text-base">
                 ₹{netLandingAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>

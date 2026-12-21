@@ -178,12 +178,15 @@ export function WholesalePurchaseListView() {
       "SGST",
       "IGST",
       "Including Tax",
-      "Invoice Total",
+      "Net Amount",
     ];
     const r2 = (n: number | undefined) => Math.round((Number(n) || 0) * 100) / 100;
     let sl = 0;
     const rows = filteredPurchases.flatMap((p) => {
       const lines = p.lines && p.lines.length > 0 ? p.lines : [null];
+      const pTaxable = lines.reduce((s, x) => s + (x ? Number(x.taxableValue || x.qty * (x.rateExclGst || 0)) : 0), 0);
+      const pTax = lines.reduce((s, x) => s + (x ? (Number(x.cgst) || 0) + (Number(x.sgst) || 0) + (Number(x.igst) || 0) : 0), 0);
+      const pNetAmount = p.lines && p.lines.length > 0 ? r2(pTaxable + pTax + (Number(p.roundUp) || 0)) : r2(p.totalAmount);
       return lines.map((l) => {
         sl += 1;
         const taxable = l ? r2(l.taxableValue || l.qty * (l.rateExclGst || 0)) : 0;
@@ -203,7 +206,7 @@ export function WholesalePurchaseListView() {
           l ? r2(l.sgst) : "",
           l ? r2(l.igst) : "",
           l ? r2(l.netAmount || taxable + tax) : "",
-          r2(p.totalAmount),
+          pNetAmount,
         ];
       });
     });
@@ -228,7 +231,7 @@ export function WholesalePurchaseListView() {
       "SGST",
       "IGST",
       "Total Tax",
-      "Invoice Total",
+      "Net Amount",
     ];
     const r2 = (n: number | undefined) => Math.round((Number(n) || 0) * 100) / 100;
     const rows = filteredPurchases.map((p, idx) => {
@@ -242,6 +245,7 @@ export function WholesalePurchaseListView() {
       const lineIgst = lines.reduce((sum, l) => sum + (Number(l.igst) || 0), 0);
       const totalTax = r2(lines.length > 0 ? lineCgst + lineSgst + lineIgst : 0);
       const taxable = r2(lines.length > 0 ? lineTaxable : (Number(p.totalAmount) || 0) - totalTax);
+      const netAmount = lines.length > 0 ? r2(taxable + totalTax + (Number(p.roundUp) || 0)) : r2(p.totalAmount);
       return [
         idx + 1,
         p.date,
@@ -254,7 +258,7 @@ export function WholesalePurchaseListView() {
         r2(lineSgst),
         r2(lineIgst),
         totalTax,
-        r2(p.totalAmount),
+        netAmount,
       ];
     });
     downloadCsv(`Purchase_Entries_${fromDate}_to_${toDate}`, headers, rows);

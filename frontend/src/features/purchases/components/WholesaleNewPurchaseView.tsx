@@ -601,7 +601,7 @@ export function WholesaleNewPurchaseView() {
     }
 
     const transport = Math.max(0, Number(transportationCharges) || 0);
-    const rawTotal = itemsNetAmount + transport;
+    const rawTotal = itemsNetAmount;
     const autoVal = Math.round((Math.round(rawTotal) - rawTotal) * 100) / 100;
     const roundUp = autoRoundOff
       ? autoVal
@@ -609,7 +609,7 @@ export function WholesaleNewPurchaseView() {
       ? Math.round((Number(manualRoundUp) || 0) * 100) / 100
       : 0;
     const netAmount = Math.round((rawTotal + roundUp) * 100) / 100;
-    const netLandingAmount = Math.round((netAmount + unloadingTotal) * 100) / 100;
+    const netLandingAmount = Math.round((netAmount + transport + unloadingTotal) * 100) / 100;
 
     return {
       taxableValue: Math.round(taxableValue * 100) / 100,
@@ -1225,28 +1225,9 @@ export function WholesaleNewPurchaseView() {
                       </div>
                     </>
                   )}
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Items Net Amount</span>
-                    <span className="font-mono font-bold text-slate-900">{summary.itemsNetAmount.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="text-slate-600">Transportation Charges</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="0.00"
-                      value={transportationCharges}
-                      onChange={(e) => setTransportationCharges(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
-                      }}
-                      className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
-                    />
-                  </div>
                   <div className="flex justify-between items-center gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-slate-600">Round off</span>
+                      <span className="text-slate-600">Round Up</span>
                       <label className="inline-flex items-center gap-1 text-[10px] text-slate-500 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -1282,17 +1263,32 @@ export function WholesaleNewPurchaseView() {
                     <span className="font-semibold text-slate-800">Net Amount</span>
                     <span className="font-mono font-bold text-slate-900">{summary.netAmount.toFixed(2)}</span>
                   </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-slate-600">Transportation Charges</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={transportationCharges}
+                      onChange={(e) => setTransportationCharges(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                      }}
+                      className="w-24 px-2 py-1 text-right text-xs border border-slate-300 rounded-md font-mono"
+                    />
+                  </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Unloading Charges (total)</span>
+                    <span className="text-slate-600">Total Unloading Charges</span>
                     <span className="font-mono font-bold text-slate-900">{summary.unloadingTotal.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-semibold text-slate-800">Net Landing Amount</span>
+                    <span className="font-semibold text-slate-800">Net Landing</span>
                     <span className="font-mono font-bold text-slate-900">{summary.netLandingAmount.toFixed(2)}</span>
                   </div>
                   <p className="text-[10px] text-slate-500 pt-1 leading-relaxed">
-                    Net Amount = Items Net Amount + Transportation Charges + Round Off. Net Landing
-                    Amount = Net Amount + Unloading Charges.
+                    Net Amount = Taxable Value + Tax + Round Up. Net Landing = Net Amount +
+                    Transportation Charges + Total Unloading Charges.
                   </p>
                 </div>
 
