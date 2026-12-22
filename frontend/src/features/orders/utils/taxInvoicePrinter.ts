@@ -221,7 +221,7 @@ export function generateTaxInvoiceInnerHtml(
             <div>M/s: ${custName}<br /><span class="knl">Name: ${custNameKn}</span></div>
             <div>Shop: ${custShop}</div>
             <div>Village: ${custVillage}<br /><span class="knl">Village: ${custVillageKn}</span></div>
-            ${cfg.showCustomerPhone === true && custPhone ? `<div>Mob: ${custPhone}</div>` : ""}
+            ${cfg.showCustomerPhone !== false && custPhone ? `<div>Mob: ${custPhone}</div>` : ""}
             ${cfg.showVehicle ? `
               <div>Vehicle No: ${vehicleNo}</div>
               <div>Order Taken By: ${orderTakenBy}</div>

@@ -52,7 +52,7 @@ export const DEFAULT_INVOICE_CONFIG: InvoiceTemplateConfig = {
   showGstSplit: true,
   showQrCode: true,
   showCompanyPhone: false,
-  showCustomerPhone: false,
+  showCustomerPhone: true,
   showStaffPhone: false,
   upiId: "",
   upiPayeeName: "",
