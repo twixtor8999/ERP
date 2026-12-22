@@ -465,6 +465,12 @@ export function WholesaleNewPurchaseView() {
   const [autoRoundOff, setAutoRoundOff] = useState<boolean>(true);
 
   const handleSelectSku = (index: number, sku: LiveSkuOption) => {
+    const isDuplicate = lines.some(
+      (l, idx) => idx !== index && l.skuName && l.skuName.trim().toLowerCase() === sku.name.trim().toLowerCase()
+    );
+    if (isDuplicate) {
+      toast.warning(`"${sku.name}" is already added on another row — please check if you meant a different SKU.`);
+    }
     setLines((prev) => {
       const copy = [...prev];
       const cur = copy[index];
