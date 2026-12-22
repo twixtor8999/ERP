@@ -11391,10 +11391,18 @@ def update_crm_order_stage(
                         status_code=400,
                         detail="Cannot move back to Dispatch: items from this delivery were already returned/restocked.",
                     )
+                invoice = _order_invoice_for_update(db, order)
+                if invoice is not None:
+                    invoice.paid_amount = Decimal("0.00")
+                    set_invoice_outstanding(
+                        db,
+                        invoice,
+                        Decimal(str(invoice.total_amount or order.total_amount or 0)),
+                    )
                 order.delivered_at = None
                 order.delivery_started_at = None
                 order.payment_status = "UNPAID"
-                order.payment_method = None
+                order.payment_method = "CASH"
                 order.payment_transaction_id = None
                 order.delivery_notes = _remove_delivery_note_tag(order.delivery_notes, "PAY")
                 order.delivery_notes = _remove_delivery_note_tag(order.delivery_notes, "SLIP")
