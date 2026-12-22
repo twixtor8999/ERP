@@ -908,6 +908,18 @@ export function WholesaleOrdersPipelineView() {
     return Array.from(vSet).filter(Boolean);
   }, [orders, apiVehicles]);
 
+  const deliveryVehicleOptions = useMemo(() => {
+    const vSet = new Set<string>();
+    orders.forEach((o) => {
+      if (o.stage !== "delivery") return;
+      const orderIso = extractIsoDate(getStageEffectiveDate(o, "delivery") || o.orderTime);
+      if (!isDateInRange(orderIso, appliedFromDate, appliedToDate)) return;
+      const v = o.vehicleNo?.trim();
+      if (v && !/^\d{10,}$/.test(v)) vSet.add(v);
+    });
+    return Array.from(vSet).sort();
+  }, [orders, appliedFromDate, appliedToDate]);
+
   const handleUpdateOrderVehicle = (orderId: string, vehicleNo: string) => {
     setDispatchError(null);
     const targetOrder = orders.find((o) => o.id === orderId);
@@ -3080,7 +3092,7 @@ export function WholesaleOrdersPipelineView() {
                 className="border border-slate-200 bg-[#f8fafc] rounded-md px-2.5 py-1 text-slate-800 focus:outline-none"
               >
                 <option value="0">All Vehicle(s)</option>
-                {availableVehicleOptions.map((veh) => (
+                {deliveryVehicleOptions.map((veh) => (
                   <option key={veh} value={veh}>
                     {veh}
                   </option>
