@@ -4445,7 +4445,17 @@ async def import_customers_excel(
     skipped = 0
     imported_knames: dict[str, str] = {}
     for r in parsed:
-        name = (r.get("name") or r.get("customer name") or r.get("shop name") or r.get("shop") or "").strip()
+        name = (
+            r.get("name")
+            or r.get("customer name")
+            or r.get("full name")
+            or r.get("contact name")
+            or r.get("person name")
+            or r.get("customer")
+            or r.get("shop name")
+            or r.get("shop")
+            or ""
+        ).strip()
         raw_phone = (r.get("phone") or r.get("mobile") or "").strip().replace(" ", "")
         if raw_phone.endswith(".0") and raw_phone[:-2].isdigit():
             raw_phone = raw_phone[:-2]
