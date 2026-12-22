@@ -805,6 +805,7 @@ def create_admin_product(
             product_variant_id=variant.id,
             quantity_on_hand=initial_variant.initial_stock,
             quantity_reserved=Decimal("0.0000"),
+            quantity_available=max(Decimal("0.0000"), Decimal(str(initial_variant.initial_stock or 0))),
         )
         db.add(stock_bal)
 
