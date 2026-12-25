@@ -779,6 +779,7 @@ export function CrmTelecallerPortalPage() {
   // CRM Reports state
   const [, setCurrentDayDate] = useState<string>(getTodayIsoDate);
   const [reportStartDate, setReportStartDate] = useState<string>(getTodayIsoDate);
+  const [viewedTeamMember, setViewedTeamMember] = useState<string | null>(null);
   const [reportEndDate, setReportEndDate] = useState<string>(getTodayIsoDate);
   const [showVisitedModal, setShowVisitedModal] = useState<boolean>(false);
   // Helper: compute authoritative personal report data directly from real CRM orders
@@ -1386,31 +1387,44 @@ export function CrmTelecallerPortalPage() {
     }
   };
 
-  const loadReportsAndOrders = async (sDate = reportStartDate, eDate = reportEndDate) => {
-    // Always compute baseline authoritative report from local orders
-    const localReport = computePersonalReportFromOrders(sDate, eDate, userName);
+  const loadReportsAndOrders = async (
+    sDate = reportStartDate,
+    eDate = reportEndDate,
+    targetMember: string | null = viewedTeamMember
+  ) => {
+    const normStaff = (raw: string) =>
+      String(raw || "").replace(/\s*\([^)]*\)\s*$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+    const effectiveStaff = (targetMember || "").trim() || userName;
+    const isViewingOther = Boolean(
+      targetMember && targetMember.trim() && normStaff(targetMember) !== normStaff(userName)
+    );
+    // Always compute baseline authoritative report from local orders for the target staff
+    const localReport = computePersonalReportFromOrders(sDate, eDate, effectiveStaff);
 
     try {
       const [repSettled, ordSettled] = await Promise.allSettled([
-        apiClient.get<CrmReportData>(`/api/v1/admin/crm/reports?start_date=${sDate}&end_date=${eDate}`),
+        isViewingOther
+          ? Promise.resolve(null)
+          : apiClient.get<CrmReportData>(`/api/v1/admin/crm/reports?start_date=${sDate}&end_date=${eDate}`),
         apiClient.get<CrmOrder[]>(`/api/v1/admin/crm/orders?start_date=${sDate}&end_date=${eDate}&date_mode=order_date&limit=500`),
       ]);
       const repRes = repSettled.status === "fulfilled" ? repSettled.value : null;
       const ordRes = ordSettled.status === "fulfilled" ? ordSettled.value : null;
 
       if (repRes?.data || (ordRes && Array.isArray(ordRes.data))) {
-        // Merge orders strictly belonging to the logged-in CRM staff member in [sDate, eDate]
-        const normStaff = (raw: string) =>
-          String(raw || "").replace(/\s*\([^)]*\)\s*$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-        const myNameKey = normStaff(userName);
-        const backendOrders = Array.isArray(repRes?.data?.my_orders) ? repRes!.data.my_orders : [];
+        // Merge orders strictly belonging to the target CRM staff member in [sDate, eDate]
+        const targetKey = normStaff(effectiveStaff);
+        const backendOrders = !isViewingOther && Array.isArray(repRes?.data?.my_orders) ? repRes!.data.my_orders : [];
         const ordListOrders = (ordRes && Array.isArray(ordRes.data) ? ordRes.data : []).filter((o: any) => {
           if (String(o.status || "").toLowerCase() === "cancelled") return false;
-          if (!myNameKey) return false;
+          if (!targetKey) return false;
           const createdKey = normStaff(o.created_by || o.staffName || "");
-          return createdKey === myNameKey;
+          if (targetKey === "direct / other") {
+            return !createdKey || createdKey === "storefront" || createdKey === "direct / other";
+          }
+          return createdKey === targetKey;
         });
-        const localOrders = Array.isArray(localReport.my_orders) ? localReport.my_orders : [];
+        const localOrders = !isViewingOther && Array.isArray(localReport.my_orders) ? localReport.my_orders : [];
         const mergedByNo = new Map<string, any>();
         for (const o of [...localOrders, ...backendOrders, ...ordListOrders] as any[]) {
           if (String(o.status || "").toLowerCase() === "cancelled") continue;
@@ -1456,11 +1470,14 @@ export function CrmTelecallerPortalPage() {
 
         const reportWithSortedOrders: CrmReportData = {
           ...(repRes?.data || localReport),
+          customer_created: isViewingOther ? 0 : (repRes?.data?.customer_created ?? localReport.customer_created ?? 0),
           total_orders: mergedOrders.length,
           order_total: totalAmount,
-          customer_visited: Math.max(repRes?.data?.customer_visited || 0, mergedVisited.length),
-          visited_customers: mergedVisited,
-          incentive_today: repRes?.data?.incentive_today ?? repRes?.data?.incentive ?? localReport.incentive_today ?? 0,
+          customer_visited: isViewingOther
+            ? new Set(mergedOrders.map((o: any) => o.customer_phone || o.customer_name).filter(Boolean)).size
+            : Math.max(repRes?.data?.customer_visited || 0, mergedVisited.length),
+          visited_customers: isViewingOther ? [] : mergedVisited,
+          incentive_today: isViewingOther ? 0 : (repRes?.data?.incentive_today ?? repRes?.data?.incentive ?? localReport.incentive_today ?? 0),
           my_orders: mergedOrders,
         };
         setReportData(reportWithSortedOrders);
@@ -5054,7 +5071,7 @@ export function CrmTelecallerPortalPage() {
 
                   <button
                     type="button"
-                    onClick={() => loadReportsAndOrders(reportStartDate, reportEndDate)}
+                    onClick={() => loadReportsAndOrders(reportStartDate, reportEndDate, viewedTeamMember)}
                     className="px-4 py-2 text-xs font-bold uppercase rounded-lg border border-blue-900 text-blue-950 hover:bg-blue-50 transition-colors cursor-pointer shrink-0 h-[38px] active:scale-95 shadow-xs"
                   >
                     SUBMIT
@@ -5062,28 +5079,41 @@ export function CrmTelecallerPortalPage() {
                 </div>
 
                 {/* Team CRM Report Pill matching Screenshot 1 */}
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
+                      setViewedTeamMember(null);
                       loadTeamReports(reportStartDate, reportEndDate);
                       setActiveView("team-reports");
                     }}
                     className="px-3.5 py-1.5 rounded-full bg-[#132038] hover:bg-[#0c1626] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-all active:scale-95"
                   >
                     <Users className="w-3.5 h-3.5 text-blue-300" />
-                    <span>👥 Team CRM Report ›</span>
+                    <span>{viewedTeamMember ? "‹ Back to Team CRM Report" : "👥 Team CRM Report ›"}</span>
                   </button>
+                  {viewedTeamMember && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewedTeamMember(null);
+                        loadReportsAndOrders(reportStartDate, reportEndDate, null);
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-all"
+                    >
+                      My Report
+                    </button>
+                  )}
                 </div>
 
                 {/* Staff Profile Card */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex items-center gap-3.5">
                   <div className="w-13 h-13 rounded-full bg-[#132038] text-[#facc15] font-black text-2xl flex items-center justify-center shrink-0 shadow-xs">
-                    {userInitial}
+                    {(viewedTeamMember || userName).charAt(0).toUpperCase() || userInitial}
                   </div>
                   <div className="space-y-0.5">
                     <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
-                      {userName}
+                      {viewedTeamMember || userName}
                     </h3>
                     <p className="text-xs text-slate-500">
                       Last seen: {reportData.last_seen || "23/11/2026, 11:35 pm"}
@@ -5454,7 +5484,11 @@ export function CrmTelecallerPortalPage() {
                             <td className="py-2.5 px-3 text-center">
                               <button
                                 type="button"
-                                onClick={() => setActiveView("reports")}
+                                onClick={() => {
+                                  setViewedTeamMember(row.name);
+                                  loadReportsAndOrders(reportStartDate, reportEndDate, row.name);
+                                  setActiveView("reports");
+                                }}
                                 className="px-3.5 py-0.5 rounded-full bg-[#132038] hover:bg-[#0c1626] text-white text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95"
                               >
                                 View
