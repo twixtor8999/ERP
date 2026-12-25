@@ -4760,60 +4760,158 @@ def list_admin_audit_logs(
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    stmt = select(AuditLog).where(AuditLog.organization_id == current_user.organization_id)
+    org_id = current_user.organization_id
+    stmt = select(AuditLog).where(AuditLog.organization_id == org_id)
 
     req_bid = (x_branch_id or "").strip()
-    if req_bid and req_bid.lower() != "all":
+    has_branch = bool(req_bid and req_bid.lower() != "all")
+    if has_branch:
         stmt = stmt.where((AuditLog.branch_id == req_bid) | (AuditLog.branch_id.is_(None)))
 
     ist_tz = ZoneInfo("Asia/Kolkata")
+    s_utc: datetime | None = None
+    e_utc: datetime | None = None
     if start_date:
         try:
-            s_dt = datetime.strptime(start_date.strip()[:10], "%Y-%m-%d").replace(tzinfo=ist_tz)
-            stmt = stmt.where(AuditLog.created_at >= s_dt.astimezone(UTC))
+            s_utc = datetime.strptime(start_date.strip()[:10], "%Y-%m-%d").replace(tzinfo=ist_tz).astimezone(UTC)
+            stmt = stmt.where(AuditLog.created_at >= s_utc)
         except Exception:
             pass
     if end_date:
         try:
-            e_dt = (datetime.strptime(end_date.strip()[:10], "%Y-%m-%d") + timedelta(days=1)).replace(tzinfo=ist_tz)
-            stmt = stmt.where(AuditLog.created_at < e_dt.astimezone(UTC))
+            e_utc = (datetime.strptime(end_date.strip()[:10], "%Y-%m-%d") + timedelta(days=1)).replace(tzinfo=ist_tz).astimezone(UTC)
+            stmt = stmt.where(AuditLog.created_at < e_utc)
         except Exception:
             pass
-    if entity_type and entity_type.strip().lower() != "all":
-        stmt = stmt.where(func.lower(AuditLog.entity_type) == entity_type.strip().lower())
+    et_filter = (entity_type or "").strip().lower()
+    if et_filter and et_filter != "all":
+        stmt = stmt.where(func.lower(AuditLog.entity_type) == et_filter)
 
     logs = db.scalars(stmt.order_by(AuditLog.created_at.desc()).limit(limit)).all()
 
-    user_ids = {entry.user_id for entry in logs if entry.user_id}
-    users = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()} if user_ids else {}
-    branch_ids = {entry.branch_id for entry in logs if entry.branch_id}
+    all_users = {u.id: u.full_name for u in db.scalars(select(User).where(User.organization_id == org_id)).all()}
     branches = {
         b.id: b.branch_name
-        for b in db.scalars(select(Branch).where(Branch.id.in_(branch_ids))).all()
-    } if branch_ids else {}
+        for b in db.scalars(select(Branch).where(Branch.organization_id == org_id)).all()
+    }
 
-    q = (search or "").strip().lower()
-    out = []
+    out: list[dict[str, Any]] = []
+    seen_creates: set[tuple[str, str]] = set()
     for entry in logs:
-        user_name = users.get(entry.user_id, "System / Administrator") if entry.user_id else "System / Administrator"
-        branch_name = branches.get(entry.branch_id, "All / Org") if entry.branch_id else "All / Org"
-        if q:
-            hay = f"{user_name} {branch_name} {entry.action} {entry.entity_type} {entry.entity_id} {entry.new_values or ''} {entry.old_values or ''}".lower()
-            if q not in hay:
-                continue
+        et_low = (entry.entity_type or "").lower()
+        if (entry.action or "").upper() == "CREATE":
+            seen_creates.add((et_low, str(entry.entity_id)))
+            ref_val = (entry.new_values or {}).get("ref") if isinstance(entry.new_values, dict) else None
+            if ref_val:
+                seen_creates.add((et_low, str(ref_val)))
         out.append({
             "id": entry.id,
             "action": entry.action,
             "entity_type": entry.entity_type,
             "entity_id": entry.entity_id,
-            "user_name": user_name,
-            "branch_name": branch_name,
+            "user_name": all_users.get(entry.user_id, "System / Administrator") if entry.user_id else "System / Administrator",
+            "branch_name": branches.get(entry.branch_id, "All / Org") if entry.branch_id else "All / Org",
             "old_values": entry.old_values,
             "new_values": entry.new_values,
             "ip_address": entry.ip_address,
             "created_at": entry.created_at.isoformat() if entry.created_at else None,
         })
-    return out
+
+    # Include live Orders / Purchases / Expenses for the selected date range if not already logged in AuditLog
+    if s_utc is None and e_utc is None:
+        s_utc = (datetime.now(ist_tz) - timedelta(days=7)).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+    if not et_filter or et_filter in ("all", "order"):
+        o_stmt = select(Order).where(Order.organization_id == org_id)
+        if has_branch:
+            o_stmt = o_stmt.where(Order.branch_id == req_bid)
+        if s_utc:
+            o_stmt = o_stmt.where(Order.created_at >= s_utc)
+        if e_utc:
+            o_stmt = o_stmt.where(Order.created_at < e_utc)
+        for o in db.scalars(o_stmt.order_by(Order.created_at.desc()).limit(limit)).all():
+            if ("order", str(o.id)) in seen_creates:
+                continue
+            staff_name = "Staff / System"
+            if o.notes and "(" in o.notes and ")" in o.notes:
+                uid = o.notes.rsplit("(", 1)[-1].split(")", 1)[0].strip()
+                staff_name = all_users.get(uid, staff_name)
+            out.append({
+                "id": f"live-ord-{o.id}",
+                "action": "CANCEL" if (o.status or "").upper() == "CANCELLED" else "CREATE",
+                "entity_type": "order",
+                "entity_id": o.id,
+                "user_name": staff_name,
+                "branch_name": branches.get(o.branch_id, "Main") if o.branch_id else "Main",
+                "old_values": None,
+                "new_values": {
+                    "ref": o.order_number,
+                    "customer": o.shipping_recipient_name or "",
+                    "amount": float(o.total_amount or 0),
+                    "to": o.status,
+                },
+                "ip_address": None,
+                "created_at": o.created_at.isoformat() if o.created_at else None,
+            })
+
+    if not et_filter or et_filter in ("all", "purchase"):
+        p_stmt = select(PurchaseOrder).where(PurchaseOrder.organization_id == org_id)
+        if has_branch:
+            p_stmt = p_stmt.where(PurchaseOrder.branch_id == req_bid)
+        if s_utc:
+            p_stmt = p_stmt.where(PurchaseOrder.created_at >= s_utc)
+        if e_utc:
+            p_stmt = p_stmt.where(PurchaseOrder.created_at < e_utc)
+        for po in db.scalars(p_stmt.order_by(PurchaseOrder.created_at.desc()).limit(limit)).all():
+            if ("purchase", str(po.id)) in seen_creates or ("purchase", str(po.po_number)) in seen_creates:
+                continue
+            out.append({
+                "id": f"live-po-{po.id}",
+                "action": "CREATE",
+                "entity_type": "purchase",
+                "entity_id": po.id,
+                "user_name": "Admin / Purchase",
+                "branch_name": branches.get(po.branch_id, "Main") if po.branch_id else "Main",
+                "old_values": None,
+                "new_values": {"ref": po.po_number, "amount": float(po.total_amount or 0)},
+                "ip_address": None,
+                "created_at": po.created_at.isoformat() if po.created_at else None,
+            })
+
+    if not et_filter or et_filter in ("all", "expense"):
+        ex_stmt = select(Expense).where(Expense.organization_id == org_id)
+        if has_branch:
+            ex_stmt = ex_stmt.where(Expense.branch_id == req_bid)
+        if s_utc:
+            ex_stmt = ex_stmt.where(Expense.created_at >= s_utc)
+        if e_utc:
+            ex_stmt = ex_stmt.where(Expense.created_at < e_utc)
+        for ex in db.scalars(ex_stmt.order_by(Expense.created_at.desc()).limit(limit)).all():
+            if ("expense", str(ex.id)) in seen_creates:
+                continue
+            out.append({
+                "id": f"live-exp-{ex.id}",
+                "action": "CREATE",
+                "entity_type": "expense",
+                "entity_id": ex.id,
+                "user_name": "Admin / Accounts",
+                "branch_name": branches.get(ex.branch_id, "Main") if ex.branch_id else "Main",
+                "old_values": None,
+                "new_values": {"ref": ex.expense_number, "amount": float(ex.total_amount or 0), "category": ex.paid_to or ""},
+                "ip_address": None,
+                "created_at": ex.created_at.isoformat() if ex.created_at else None,
+            })
+
+    q = (search or "").strip().lower()
+    if q:
+        out = [
+            row
+            for row in out
+            if q in f"{row['user_name']} {row['branch_name']} {row['action']} {row['entity_type']} {row['entity_id']} {row['new_values'] or ''}".lower()
+        ]
+
+    out.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return out[:limit]
 
 
 # ---------------------------------------------------------------------------
