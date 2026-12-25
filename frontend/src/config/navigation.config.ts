@@ -207,6 +207,7 @@ export const navigationItems: NavItem[] = [
   { title: "Deleted Records", href: "/deleted-records" },
   { title: "HSN & GST", href: "/hsn-gst" },
   { title: "Role Management", href: "/roles" },
+  { title: "Activity Log", href: "/audit-logs" },
   { title: "Data Backup", href: "/data-backup" },
 ];
 

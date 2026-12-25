@@ -4719,35 +4719,101 @@ def receive_customer_payment(
 # ---------------------------------------------------------------------------
 
 
+def _log_activity(
+    db: Session,
+    current_user: AuthContext,
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    *,
+    branch_id: str | None = None,
+    details: dict[str, Any] | None = None,
+    old_values: dict[str, Any] | None = None,
+) -> None:
+    """Append an immutable activity log row without ever failing the main transaction."""
+    try:
+        db.add(
+            AuditLog(
+                id=str(uuid.uuid4()),
+                organization_id=current_user.organization_id,
+                branch_id=branch_id,
+                user_id=current_user.user_id,
+                action=action[:50],
+                entity_type=entity_type[:100],
+                entity_id=str(entity_id)[:36],
+                old_values=old_values,
+                new_values=details,
+            )
+        )
+    except Exception:
+        pass
+
+
 @router.get("/audit-logs", dependencies=[Depends(require_admin_user)])
 def list_admin_audit_logs(
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(100, ge=1, le=500),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    entity_type: str | None = None,
+    search: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    logs = db.scalars(
-        select(AuditLog)
-        .where(AuditLog.organization_id == current_user.organization_id)
-        .order_by(AuditLog.created_at.desc())
-        .limit(limit)
-    ).all()
+    stmt = select(AuditLog).where(AuditLog.organization_id == current_user.organization_id)
 
-    # Preload user map
+    req_bid = (x_branch_id or "").strip()
+    if req_bid and req_bid.lower() != "all":
+        stmt = stmt.where((AuditLog.branch_id == req_bid) | (AuditLog.branch_id.is_(None)))
+
+    ist_tz = ZoneInfo("Asia/Kolkata")
+    if start_date:
+        try:
+            s_dt = datetime.strptime(start_date.strip()[:10], "%Y-%m-%d").replace(tzinfo=ist_tz)
+            stmt = stmt.where(AuditLog.created_at >= s_dt.astimezone(UTC))
+        except Exception:
+            pass
+    if end_date:
+        try:
+            e_dt = (datetime.strptime(end_date.strip()[:10], "%Y-%m-%d") + timedelta(days=1)).replace(tzinfo=ist_tz)
+            stmt = stmt.where(AuditLog.created_at < e_dt.astimezone(UTC))
+        except Exception:
+            pass
+    if entity_type and entity_type.strip().lower() != "all":
+        stmt = stmt.where(func.lower(AuditLog.entity_type) == entity_type.strip().lower())
+
+    logs = db.scalars(stmt.order_by(AuditLog.created_at.desc()).limit(limit)).all()
+
     user_ids = {entry.user_id for entry in logs if entry.user_id}
     users = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()} if user_ids else {}
+    branch_ids = {entry.branch_id for entry in logs if entry.branch_id}
+    branches = {
+        b.id: b.branch_name
+        for b in db.scalars(select(Branch).where(Branch.id.in_(branch_ids))).all()
+    } if branch_ids else {}
 
-    return [
-        {
+    q = (search or "").strip().lower()
+    out = []
+    for entry in logs:
+        user_name = users.get(entry.user_id, "System / Administrator") if entry.user_id else "System / Administrator"
+        branch_name = branches.get(entry.branch_id, "All / Org") if entry.branch_id else "All / Org"
+        if q:
+            hay = f"{user_name} {branch_name} {entry.action} {entry.entity_type} {entry.entity_id} {entry.new_values or ''} {entry.old_values or ''}".lower()
+            if q not in hay:
+                continue
+        out.append({
             "id": entry.id,
             "action": entry.action,
             "entity_type": entry.entity_type,
             "entity_id": entry.entity_id,
-            "user_name": users.get(entry.user_id, "System / Administrator") if entry.user_id else "System / Administrator",
+            "user_name": user_name,
+            "branch_name": branch_name,
+            "old_values": entry.old_values,
+            "new_values": entry.new_values,
             "ip_address": entry.ip_address,
             "created_at": entry.created_at.isoformat() if entry.created_at else None,
-        }
-        for entry in logs
-    ]
+        })
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -6335,6 +6401,15 @@ def create_admin_expense(
         status="APPROVED",
     )
     db.add(exp)
+    _log_activity(
+        db,
+        current_user,
+        "CREATE",
+        "expense",
+        exp.id,
+        branch_id=target_branch,
+        details={"ref": exp_num, "amount": float(payload.amount), "category": exp_cat.name, "paid_to": paid_to_clean},
+    )
     db.commit()
     return {"message": "Expense logged", "expense_id": exp.id, "expense_number": exp_num}
 
@@ -7163,6 +7238,15 @@ def receive_purchase_stock(
                     po_item.purchase_order_id = new_po.id
                     db.add(po_item)
 
+    _log_activity(
+        db,
+        current_user,
+        "CREATE",
+        "purchase",
+        inv_num_check or str(uuid.uuid4()),
+        branch_id=touched_branch_id,
+        details={"ref": inv_num_check, "vendor": payload.vendor_name, "items": updated_count},
+    )
     db.commit()
     broadcast_inventory_updates_sync(
         db=db,
@@ -9972,6 +10056,15 @@ def place_crm_quick_order(
     # Update customer Udhaar balance
     customer.current_balance = (customer.current_balance or Decimal("0.00")) + balance_due
 
+    _log_activity(
+        db,
+        current_user,
+        "CREATE",
+        "order",
+        order.id,
+        branch_id=branch_id,
+        details={"ref": order_no, "customer": customer.display_name, "amount": float(subtotal), "items": len(payload.items)},
+    )
     db.commit()
     invalidate_crm_orders_cache(org_id)
     background_tasks.add_task(
@@ -11565,6 +11658,21 @@ def update_crm_order_stage(
             )
             _close_order_invoice(db, order, "CANCELLED")
 
+        _log_activity(
+            db,
+            current_user,
+            "CANCEL" if stage == "cancelled" else "UPDATE",
+            "order",
+            order.id,
+            branch_id=order.branch_id,
+            old_values={"status": prev_status},
+            details={
+                "ref": order.order_number,
+                "from": prev_status,
+                "to": order.status,
+                "vehicle": _extract_delivery_note_tag(order.delivery_notes, "VEH") or "",
+            },
+        )
         db.commit()
         invalidate_crm_orders_cache(org_id)
         order_variant_ids = [
