@@ -730,18 +730,7 @@ export function WholesaleOrdersPipelineView() {
         o.vehicleNo === selectedVehicle;
 
       return matchDate && matchSearch && matchRoute && matchVillage && matchVehicle;
-    }).sort((a, b) => {
-      // In Packing, Invoice, Dispatch, and Delivery: group geographically by Route -> Village -> Customer (matching AISB v5.02 / v5.07)
-      if (
-        activeTab.includes("pack") ||
-        activeTab.includes("inv") ||
-        activeTab.includes("disp") ||
-        activeTab.includes("dlv")
-      ) {
-        return compareOrdersRouteVillageCustomer(a, b);
-      }
-      return compareOrdersNewestFirst(a, b);
-    });
+    }).sort(compareOrdersNewestFirst);
   }, [orders, activeTab, appliedFromDate, appliedToDate, pageSearch, routeFilter, villageFilter, selectedVehicle, justMovedToInvoiceIds]);
 
   // Stage Totals
@@ -979,8 +968,63 @@ export function WholesaleOrdersPipelineView() {
         stage: "packing",
         order_no: ordRef?.orderNo,
       })
-      .catch(() => { });
+      .catch((err: any) => {
+        toast.error(err?.response?.data?.detail || `Failed to move ${ordRef?.orderNo || "order"} back to Packing`);
+      });
     setViewingOrder(null);
+  };
+
+  const handleBulkBackToPacking = async (targetIds: string[]) => {
+    if (targetIds.length === 0) return;
+    const idSet = new Set(targetIds);
+    const targets = orders.filter((o) => idSet.has(o.id));
+    if (targets.length === 0) return;
+
+    setJustMovedToInvoiceIds((prev) => {
+      const next = new Set(prev);
+      targetIds.forEach((id) => next.delete(id));
+      return next;
+    });
+
+    const nowStr = new Date().toISOString().replace("T", " ").substring(0, 16);
+    const byName = stripRoleSuffix(useAuthStore.getState().user?.fullName || "Admin");
+    setOrders((prev) => {
+      const updated = prev.map((o) => {
+        if (!idSet.has(o.id)) return o;
+        const historyEntry: OrderHistoryItem = {
+          when: nowStr,
+          from: "Invoice",
+          to: "Packing",
+          by: byName,
+          where: "packing",
+        };
+        return {
+          ...o,
+          stage: "packing" as const,
+          status: "packed",
+          history: [...(o.history || []), historyEntry],
+        };
+      });
+      safeSavePipelineOrders(updated);
+      window.dispatchEvent(new Event("settlements_updated"));
+      return updated;
+    });
+    setSelectedOrderIds(new Set());
+
+    const results = await Promise.allSettled(
+      targets.map((o) =>
+        apiClient.post(`/api/v1/admin/crm/orders/${o.id}/stage`, {
+          stage: "packing",
+          order_no: o.orderNo,
+        })
+      )
+    );
+    const failed = results.filter((r) => r.status === "rejected").length;
+    if (failed > 0) {
+      toast.error(`${targets.length - failed} moved back; ${failed} failed on server`);
+    } else {
+      toast.success(`Moved ${targets.length} order(s) back to Packing`);
+    }
   };
 
   const handleBackToDispatch = (orderId: string) => {
@@ -2825,10 +2869,44 @@ export function WholesaleOrdersPipelineView() {
             </label>
           </div>
 
-          {/* KPI Summary Bar */}
-          <div className="flex items-center gap-4 text-xs font-bold text-slate-800 px-1">
-            <span>Orders <b className="text-slate-900 font-black">{currentStageOrders.length}</b></span>
-            <span>Order total <b className="text-slate-900 font-black font-mono">₹{totalAmount.toLocaleString("en-IN")}</b></span>
+          {/* KPI Summary Bar + Bulk Move Back Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-4 text-xs font-bold text-slate-800">
+              <span>Orders <b className="text-slate-900 font-black">{currentStageOrders.length}</b></span>
+              <span>Order total <b className="text-slate-900 font-black font-mono">₹{totalAmount.toLocaleString("en-IN")}</b></span>
+            </div>
+            {currentStageOrders.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedOrderIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = currentStageOrders.filter((o) => selectedOrderIds.has(o.id)).map((o) => o.id);
+                      if (ids.length > 0) void handleBulkBackToPacking(ids);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                  >
+                    ↶ Move Selected Back ({currentStageOrders.filter((o) => selectedOrderIds.has(o.id)).length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Move all ${currentStageOrders.length} shown invoice order(s) back to Packing?`
+                      )
+                    ) {
+                      return;
+                    }
+                    void handleBulkBackToPacking(currentStageOrders.map((o) => o.id));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 text-xs font-bold shadow-2xs cursor-pointer transition-colors"
+                >
+                  ↶ All Orders Move Back ({currentStageOrders.length})
+                </button>
+              </div>
+            )}
           </div>
 
           {dispatchError && (
@@ -2851,7 +2929,15 @@ export function WholesaleOrdersPipelineView() {
                 <thead>
                   <tr className="bg-[#2563eb] text-white font-extrabold text-[12px]">
                     <th className="py-2.5 px-3 text-left w-10">Sl</th>
-                    <th className="py-2.5 px-2 text-center w-8">✔</th>
+                    <th className="py-2.5 px-2 text-center w-8">
+                      <input
+                        type="checkbox"
+                        checked={selectedOrderIds.size === currentStageOrders.length && currentStageOrders.length > 0}
+                        onChange={handleToggleSelectAll}
+                        className="rounded cursor-pointer"
+                        title="Select All"
+                      />
+                    </th>
                     <th className="py-2.5 px-3 text-left">Invoice No</th>
                     <th className="py-2.5 px-3 text-left">Order No</th>
                     <th className="py-2.5 px-3 text-left">Customer</th>
@@ -2975,10 +3061,44 @@ export function WholesaleOrdersPipelineView() {
       {/* ======================================================== */}
       {activeTab.includes("disp") && (
         <div className="space-y-3">
-          {/* KPI Summary Bar */}
-          <div className="flex items-center gap-4 text-xs font-bold text-slate-800 px-1">
-            <span>Orders <b className="text-slate-900 font-black">{currentStageOrders.length}</b></span>
-            <span>Order total <b className="text-slate-900 font-black font-mono">₹{totalAmount.toLocaleString("en-IN")}</b></span>
+          {/* KPI Summary Bar + Bulk Move Back Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-4 text-xs font-bold text-slate-800">
+              <span>Orders <b className="text-slate-900 font-black">{currentStageOrders.length}</b></span>
+              <span>Order total <b className="text-slate-900 font-black font-mono">₹{totalAmount.toLocaleString("en-IN")}</b></span>
+            </div>
+            {currentStageOrders.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedOrderIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = currentStageOrders.filter((o) => selectedOrderIds.has(o.id)).map((o) => o.id);
+                      if (ids.length > 0) void handleBulkBackToPacking(ids);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                  >
+                    ↶ Move Selected Back ({currentStageOrders.filter((o) => selectedOrderIds.has(o.id)).length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Move all ${currentStageOrders.length} shown invoice order(s) back to Packing?`
+                      )
+                    ) {
+                      return;
+                    }
+                    void handleBulkBackToPacking(currentStageOrders.map((o) => o.id));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 text-xs font-bold shadow-2xs cursor-pointer transition-colors"
+                >
+                  ↶ All Orders Move Back ({currentStageOrders.length})
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Dispatch Orders Table */}
@@ -3101,10 +3221,44 @@ export function WholesaleOrdersPipelineView() {
             </label>
           </div>
 
-          {/* KPI Summary Bar */}
-          <div className="flex items-center gap-4 text-xs font-bold text-slate-800 px-1">
-            <span>Orders <b className="text-slate-900 font-black">{currentStageOrders.length}</b></span>
-            <span>Order total <b className="text-slate-900 font-black font-mono">₹{totalAmount.toLocaleString("en-IN")}</b></span>
+          {/* KPI Summary Bar + Bulk Move Back Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-4 text-xs font-bold text-slate-800">
+              <span>Orders <b className="text-slate-900 font-black">{currentStageOrders.length}</b></span>
+              <span>Order total <b className="text-slate-900 font-black font-mono">₹{totalAmount.toLocaleString("en-IN")}</b></span>
+            </div>
+            {currentStageOrders.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedOrderIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = currentStageOrders.filter((o) => selectedOrderIds.has(o.id)).map((o) => o.id);
+                      if (ids.length > 0) void handleBulkBackToPacking(ids);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer transition-colors"
+                  >
+                    ↶ Move Selected Back ({currentStageOrders.filter((o) => selectedOrderIds.has(o.id)).length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Move all ${currentStageOrders.length} shown invoice order(s) back to Packing?`
+                      )
+                    ) {
+                      return;
+                    }
+                    void handleBulkBackToPacking(currentStageOrders.map((o) => o.id));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-amber-300 text-xs font-bold shadow-2xs cursor-pointer transition-colors"
+                >
+                  ↶ All Orders Move Back ({currentStageOrders.length})
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Delivery Orders Table */}

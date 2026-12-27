@@ -11560,6 +11560,7 @@ def update_crm_order_stage(
         restocked_qty = 0.0
         if stage in ("packing", "placed"):
             order.status = "CONFIRMED"
+            order.packed_at = None
         elif stage == "invoice":
             order.status = "PACKED"
             order.packed_at = now_utc
