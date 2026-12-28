@@ -434,9 +434,21 @@ def list_admin_products(
                 }
                 for v in variants
             ],
-            "selling_price": float(variants[0].selling_price) if variants else 0.0,
-            "cost_price": float(variants[0].cost_price) if variants else 0.0,
-            "mrp": float(variants[0].mrp or variants[0].selling_price) if variants else 0.0,
+            "selling_price": (
+                branch_sell_by_variant.get(variants[0].id, 0.0)
+                if is_secondary_branch
+                else float(variants[0].selling_price)
+            ) if variants else 0.0,
+            "cost_price": (
+                branch_cost_by_variant.get(variants[0].id, 0.0)
+                if is_secondary_branch
+                else float(variants[0].cost_price)
+            ) if variants else 0.0,
+            "mrp": (
+                branch_sell_by_variant.get(variants[0].id, 0.0)
+                if is_secondary_branch
+                else float(variants[0].mrp or variants[0].selling_price)
+            ) if variants else 0.0,
             "current_stock": prod_available,
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "min_stock": float(
@@ -978,13 +990,22 @@ def update_admin_product(
         new_min = payload.min_selling_price if payload.min_selling_price is not None else variant.min_selling_price
 
         if any(p is not None for p in (payload.cost_price, payload.selling_price, payload.mrp, payload.wholesale_price, payload.min_selling_price)):
-            validate_pricing(
-                cost_price=new_cost,
-                selling_price=new_selling,
-                mrp=new_mrp,
-                wholesale_price=new_wholesale,
-                min_selling_price=new_min,
-            )
+            if is_secondary_branch and eff_branch_id:
+                validate_pricing(
+                    cost_price=new_cost,
+                    selling_price=new_selling,
+                    mrp=max(new_selling, new_mrp or Decimal("0.00")),
+                    wholesale_price=None,
+                    min_selling_price=None,
+                )
+            else:
+                validate_pricing(
+                    cost_price=new_cost,
+                    selling_price=new_selling,
+                    mrp=new_mrp,
+                    wholesale_price=new_wholesale,
+                    min_selling_price=new_min,
+                )
 
         if is_secondary_branch and eff_branch_id:
             if payload.selling_price is not None:

@@ -195,10 +195,7 @@ export function WholesaleSkuListView() {
       toast.error("Enter a valid GRN price and selling rate");
       return;
     }
-    if (Number.isFinite(mrpNum) && mrpNum < p) {
-      toast.error("MRP cannot be lower than the selling rate");
-      return;
-    }
+    const effectiveMrp = Number.isFinite(mrpNum) ? Math.max(mrpNum, p) : undefined;
     if (!Number.isFinite(newStock) || newStock < 0) {
       toast.error("Stock cannot be negative");
       return;
@@ -217,7 +214,7 @@ export function WholesaleSkuListView() {
         cost_price: c,
         min_stock: m,
         ...(trimmedCat ? { category_name: trimmedCat } : {}),
-        ...(Number.isFinite(mrpNum) ? { mrp: mrpNum } : {}),
+        ...(effectiveMrp !== undefined ? { mrp: effectiveMrp } : {}),
         ...(stockDelta !== 0 ? { stock_adjustment: stockDelta } : {}),
         ...(editImage && editImage !== editingSku.image ? { image_url: editImage } : {}),
       });
