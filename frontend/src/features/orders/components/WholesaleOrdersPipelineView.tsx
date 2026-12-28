@@ -1429,6 +1429,7 @@ export function WholesaleOrdersPipelineView() {
         });
       });
       const rowsHtml = Array.from(itemMap.values())
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
         .map(
           (it, idx) =>
             `<tr><td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${idx + 1}</td><td style="border:1px solid #cbd5e1;padding:6px;font-weight:600;">${it.name}</td><td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${it.qty} ${it.unit}</td><td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">₹${it.amount.toLocaleString("en-IN")}</td></tr>`
