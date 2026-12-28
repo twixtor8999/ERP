@@ -11041,13 +11041,20 @@ def get_crm_orders_status(
         })
 
     results = []
-    # Preload user names & phones for telecaller notes like "Punched by Telecaller CRM (<user_id>)"
+    # Preload user names & phones for notes like "Punched by Telecaller CRM (<uid>)" or "Punched via Admin Store (<uid>)"
+    def _extract_punched_uid(notes_str: str | None) -> str:
+        if not notes_str:
+            return ""
+        for prefix in ("Punched by Telecaller CRM (", "Punched via Admin Store ("):
+            if prefix in notes_str:
+                return notes_str.split(prefix)[-1].split(")")[0].strip()
+        return ""
+
     note_user_ids: set[str] = set()
     for o in orders:
-        if o.notes and "Punched by Telecaller CRM (" in o.notes:
-            raw_uid = o.notes.replace("Punched by Telecaller CRM (", "").replace(")", "").strip()
-            if raw_uid:
-                note_user_ids.add(raw_uid)
+        raw_uid = _extract_punched_uid(o.notes)
+        if raw_uid:
+            note_user_ids.add(raw_uid)
     users_name_map: dict[str, str] = {}
     users_phone_map: dict[str, str] = {}
     if note_user_ids:
@@ -11126,8 +11133,7 @@ def get_crm_orders_status(
         if o.delivery_notes and "Punched via Telecaller CRM by " in o.delivery_notes:
             raw_cb = o.delivery_notes.split("Punched via Telecaller CRM by ")[-1].split("[")[0].strip()
             created_by_name = raw_cb or created_by_name
-        elif o.notes and "Punched by Telecaller CRM (" in o.notes:
-            raw_uid = o.notes.split("Punched by Telecaller CRM (")[-1].split(")")[0].strip()
+        elif (raw_uid := _extract_punched_uid(o.notes)):
             resolved = users_name_map.get(raw_uid)
             if resolved:
                 created_by_name = resolved.split("[")[0].strip()
@@ -11184,11 +11190,7 @@ def get_crm_orders_status(
                         pass
 
         br_code, br_name = branch_meta_by_id.get(o.branch_id or "", ("", ""))
-        note_uid_for_phone = (
-            o.notes.replace("Punched by Telecaller CRM (", "").replace(")", "").strip()
-            if (o.notes and "Punched by Telecaller CRM (" in o.notes)
-            else ""
-        )
+        note_uid_for_phone = _extract_punched_uid(o.notes)
         results.append({
             "id": o.id,
             "branch_id": o.branch_id,
