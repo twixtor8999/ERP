@@ -1337,8 +1337,8 @@ export function WholesaleSettlementView() {
                     totalAmt += amt;
                     rows.push([
                       sl,
-                      idx === 0 ? ord.customerName : "",
-                      idx === 0 ? ord.village : "",
+                      ord.customerName,
+                      ord.village,
                       it.name || "Item",
                       unit,
                       qty,
