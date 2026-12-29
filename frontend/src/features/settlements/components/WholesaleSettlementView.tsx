@@ -1488,7 +1488,7 @@ export function WholesaleSettlementView() {
                 let totalAmt = 0;
                 vehicleOrders.forEach((ord) => {
                   const items = ord.items || [];
-                  items.forEach((it: any, idx: number) => {
+                  items.forEach((it: any) => {
                     sl += 1;
                     const qty = Number(it.qty ?? it.quantity) || 0;
                     const rate = Number(it.rate ?? it.price) || 0;
