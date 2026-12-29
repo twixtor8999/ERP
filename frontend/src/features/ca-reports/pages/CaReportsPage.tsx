@@ -51,12 +51,14 @@ export function CaReportsPage() {
       {/* Render selected view directly driven by sidebar sub-tabs */}
       {isGstReturnTab ? (
         <WholesaleGstReturnsView
+          key={activeTab}
           initialReturnTab={getGstrInitialType()}
           onNavigateToReport={(repId) => handleTabChange(repId as CaTabKey)}
           onBack={() => navigate('/dashboard')}
         />
       ) : (
         <WholesaleRegisterView
+          key={activeTab}
           reportId={activeTab}
           onBack={() => navigate('/dashboard')}
         />

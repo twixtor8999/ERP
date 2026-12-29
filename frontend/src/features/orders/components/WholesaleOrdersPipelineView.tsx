@@ -295,26 +295,64 @@ export function WholesaleOrdersPipelineView() {
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
   const [justMovedToInvoiceIds, setJustMovedToInvoiceIds] = useState<Set<string>>(new Set());
 
-  // Date filters defaulting to URL params (preserved across browser refresh) or today (IST)
+  // Per-tab independent date filters (each Orders tab maintains its own From/To range)
   const todayStr = getIstDateString();
   const initialFrom = searchParams.get("from") || todayStr;
   const initialTo = searchParams.get("to") || todayStr;
-  const [fromDate, setFromDate] = useState(initialFrom);
-  const [toDate, setToDate] = useState(initialTo);
-  const [appliedFromDate, setAppliedFromDate] = useState(initialFrom);
-  const [appliedToDate, setAppliedToDate] = useState(initialTo);
+  const [datesByTab, setDatesByTab] = useState<
+    Record<string, { from: string; to: string; appliedFrom: string; appliedTo: string }>
+  >(() => ({
+    [activeTab]: {
+      from: initialFrom,
+      to: initialTo,
+      appliedFrom: initialFrom,
+      appliedTo: initialTo,
+    },
+  }));
+  const curTabDates = datesByTab[activeTab] || {
+    from: todayStr,
+    to: todayStr,
+    appliedFrom: todayStr,
+    appliedTo: todayStr,
+  };
+  const fromDate = curTabDates.from;
+  const toDate = curTabDates.to;
+  const appliedFromDate = curTabDates.appliedFrom;
+  const appliedToDate = curTabDates.appliedTo;
+  const updateTabDates = (
+    patch: Partial<{ from: string; to: string; appliedFrom: string; appliedTo: string }>
+  ) => {
+    setDatesByTab((prev) => ({
+      ...prev,
+      [activeTab]: {
+        ...(prev[activeTab] || { from: todayStr, to: todayStr, appliedFrom: todayStr, appliedTo: todayStr }),
+        ...patch,
+      },
+    }));
+  };
+  const setFromDate = (from: string) => updateTabDates({ from });
+  const setToDate = (to: string) => updateTabDates({ to });
+  const setAppliedFromDate = (appliedFrom: string) => updateTabDates({ appliedFrom });
+  const setAppliedToDate = (appliedTo: string) => updateTabDates({ appliedTo });
   const [pageSearch, setPageSearch] = useState("");
 
   useEffect(() => {
     const urlFrom = searchParams.get("from");
     const urlTo = searchParams.get("to");
-    const today = getIstDateString();
-    const nextFrom = urlFrom || today;
-    const nextTo = urlTo || today;
-    setFromDate(nextFrom);
-    setToDate(nextTo);
-    setAppliedFromDate(nextFrom);
-    setAppliedToDate(nextTo);
+    if (urlFrom || urlTo) {
+      const today = getIstDateString();
+      const nextFrom = urlFrom || today;
+      const nextTo = urlTo || today;
+      setDatesByTab((prev) => ({
+        ...prev,
+        [activeTab]: {
+          from: nextFrom,
+          to: nextTo,
+          appliedFrom: nextFrom,
+          appliedTo: nextTo,
+        },
+      }));
+    }
   }, [activeTab]);
 
   const ordersReqSeqRef = useRef(0);

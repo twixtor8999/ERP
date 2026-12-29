@@ -22,11 +22,22 @@ export function PnlPage() {
     ['pl', 'plo', 'plc', 'plv', 'pls', 'pli'].includes(tabParam) ? tabParam : 'pl'
   );
 
-  // Dynamic date range defaulting to today (IST) and resetting to today on tab switch
+  // Per-tab independent date ranges (each tab keeps its own From/To/Period)
   const todayIst = getIstDateString();
-  const [fromDate, setFromDate] = useState(todayIst);
-  const [toDate, setToDate] = useState(todayIst);
-  const [selectedPeriod, setSelectedPeriod] = useState<string>('today');
+  const [datesByTab, setDatesByTab] = useState<Record<string, { from: string; to: string; period: string }>>({});
+  const curDates = datesByTab[activeTab] || { from: todayIst, to: todayIst, period: 'today' };
+  const fromDate = curDates.from;
+  const toDate = curDates.to;
+  const selectedPeriod = curDates.period;
+  const updateTabDates = (patch: Partial<{ from: string; to: string; period: string }>) => {
+    setDatesByTab((prev) => ({
+      ...prev,
+      [activeTab]: { ...(prev[activeTab] || { from: todayIst, to: todayIst, period: 'today' }), ...patch },
+    }));
+  };
+  const setFromDate = (from: string) => updateTabDates({ from });
+  const setToDate = (to: string) => updateTabDates({ to });
+  const setSelectedPeriod = (period: string) => updateTabDates({ period });
   const [pnlReport, setPnlReport] = useState<PnlReportResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -63,10 +74,6 @@ export function PnlPage() {
     if (tabParam && ['pl', 'plo', 'plc', 'plv', 'pls', 'pli'].includes(tabParam)) {
       setActiveTab(tabParam as PnlTab);
     }
-    const today = getIstDateString();
-    setFromDate(today);
-    setToDate(today);
-    setSelectedPeriod('today');
   }, [tabParam]);
 
   const handlePeriodChange = (period: string) => {
