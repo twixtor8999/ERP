@@ -839,14 +839,16 @@ export function WholesaleSettlementView() {
 
   // Per-vehicle Profit Summary (Sales - Vehicle Expenses) for the selected date range
   const vehicleProfitSummary = useMemo(() => {
-    const salesByVeh = new Map<string, { vehicleNumber: string; totalSales: number }>();
+    const salesByVeh = new Map<string, { vehicleNumber: string; totalSales: number; returned: number }>();
     for (const r of filteredRows) {
       const key = (r.vehicleNumber || "Unassigned").trim().toUpperCase();
+      const rowRet = (r.fullReturn || 0) + (r.partialReturn || 0) + (r.oldReturn || 0);
       const prev = salesByVeh.get(key);
       if (prev) {
         prev.totalSales += r.netAmt;
+        prev.returned += rowRet;
       } else {
-        salesByVeh.set(key, { vehicleNumber: r.vehicleNumber, totalSales: r.netAmt });
+        salesByVeh.set(key, { vehicleNumber: r.vehicleNumber, totalSales: r.netAmt, returned: rowRet });
       }
     }
     const allKeys = new Set<string>([
@@ -865,6 +867,7 @@ export function WholesaleSettlementView() {
           total_expenses: 0,
         };
         const totalSales = Math.round((sEntry?.totalSales || 0) * 100) / 100;
+        const returned = Math.round((sEntry?.returned || 0) * 100) / 100;
         const dieselTollUnloading = Math.round((expEntry.diesel_toll_unloading || 0) * 100) / 100;
         const vehicleDriverCharges = Math.round((expEntry.vehicle_driver_charges || 0) * 100) / 100;
         const totalExpenses = Math.round((dieselTollUnloading + vehicleDriverCharges) * 100) / 100;
@@ -872,6 +875,7 @@ export function WholesaleSettlementView() {
         return {
           vehicleNumber: sEntry?.vehicleNumber || key,
           totalSales,
+          returned,
           dieselTollUnloading,
           vehicleDriverCharges,
           totalExpenses,
@@ -881,12 +885,13 @@ export function WholesaleSettlementView() {
       .sort((a, b) => a.vehicleNumber.localeCompare(b.vehicleNumber));
 
     const overallSales = Math.round(rows.reduce((s, r) => s + r.totalSales, 0) * 100) / 100;
+    const overallReturned = Math.round(rows.reduce((s, r) => s + r.returned, 0) * 100) / 100;
     const overallDieselToll = Math.round(rows.reduce((s, r) => s + r.dieselTollUnloading, 0) * 100) / 100;
     const overallVehDriver = Math.round(rows.reduce((s, r) => s + r.vehicleDriverCharges, 0) * 100) / 100;
     const overallExpenses = Math.round(rows.reduce((s, r) => s + r.totalExpenses, 0) * 100) / 100;
     const overallProfit = Math.round((overallSales - overallExpenses) * 100) / 100;
 
-    return { rows, overallSales, overallDieselToll, overallVehDriver, overallExpenses, overallProfit };
+    return { rows, overallSales, overallReturned, overallDieselToll, overallVehDriver, overallExpenses, overallProfit };
   }, [filteredRows, vehicleProfitExpenses, pageSearch]);
 
   const handleExport = (type = "Vehicle") => {
@@ -932,11 +937,12 @@ export function WholesaleSettlementView() {
       r.enteredBy || "-",
     ]);
     rows.push([]);
-    rows.push(["VEHICLE PROFIT SUMMARY", "Total Sales", "Diesel/Toll/Unloading", "Vehicle/Driver Charges", "Total Expenses", "Net Profit"]);
+    rows.push(["VEHICLE PROFIT SUMMARY", "Total Sales", "Returned", "Diesel/Toll/Unloading", "Vehicle/Driver Charges", "Total Expenses", "Net Profit"]);
     for (const p of vehicleProfitSummary.rows) {
       rows.push([
         p.vehicleNumber,
         p.totalSales,
+        p.returned,
         p.dieselTollUnloading,
         p.vehicleDriverCharges,
         p.totalExpenses,
@@ -946,6 +952,7 @@ export function WholesaleSettlementView() {
     rows.push([
       "OVERALL PROFIT",
       vehicleProfitSummary.overallSales,
+      vehicleProfitSummary.overallReturned,
       vehicleProfitSummary.overallDieselToll,
       vehicleProfitSummary.overallVehDriver,
       vehicleProfitSummary.overallExpenses,
@@ -1944,11 +1951,17 @@ export function WholesaleSettlementView() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
             <span className="text-[11px] font-semibold text-slate-500 block">Total Sales</span>
             <span className="text-lg font-extrabold font-mono text-slate-900">
               ₹{vehicleProfitSummary.overallSales.toLocaleString("en-IN")}
+            </span>
+          </div>
+          <div className="bg-amber-50/60 border border-amber-200 rounded-lg px-4 py-3">
+            <span className="text-[11px] font-semibold text-amber-700 block">Total Returned</span>
+            <span className="text-lg font-extrabold font-mono text-amber-700">
+              ₹{vehicleProfitSummary.overallReturned.toLocaleString("en-IN")}
             </span>
           </div>
           <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
@@ -1975,6 +1988,7 @@ export function WholesaleSettlementView() {
               <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
                 <th className="py-2.5 px-3 text-left">Vehicle</th>
                 <th className="py-2.5 px-3 text-right">Total Sales</th>
+                <th className="py-2.5 px-3 text-right">Returned</th>
                 <th className="py-2.5 px-3 text-right">Diesel, Toll &amp; Unloading Charges</th>
                 <th className="py-2.5 px-3 text-right">Vehicle / Driver Charges</th>
                 <th className="py-2.5 px-3 text-right">Total Expenses</th>
@@ -1984,7 +1998,7 @@ export function WholesaleSettlementView() {
             <tbody className="divide-y divide-slate-100 font-semibold">
               {vehicleProfitSummary.rows.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-slate-400 italic">
+                  <td colSpan={7} className="py-6 text-center text-slate-400 italic">
                     No vehicle profit records found for this date range.
                   </td>
                 </tr>
@@ -1994,6 +2008,9 @@ export function WholesaleSettlementView() {
                     <td className="py-2.5 px-3 font-bold text-slate-900 font-mono">{p.vehicleNumber}</td>
                     <td className="py-2.5 px-3 text-right font-mono text-slate-800">
                       ₹{p.totalSales.toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-amber-700">
+                      ₹{p.returned.toLocaleString("en-IN")}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono text-slate-700">
                       ₹{p.dieselTollUnloading.toLocaleString("en-IN")}
@@ -2021,6 +2038,9 @@ export function WholesaleSettlementView() {
                   <td className="py-2.5 px-3">Total</td>
                   <td className="py-2.5 px-3 text-right font-mono">
                     ₹{vehicleProfitSummary.overallSales.toLocaleString("en-IN")}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono text-amber-700">
+                    ₹{vehicleProfitSummary.overallReturned.toLocaleString("en-IN")}
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono">
                     ₹{vehicleProfitSummary.overallDieselToll.toLocaleString("en-IN")}
