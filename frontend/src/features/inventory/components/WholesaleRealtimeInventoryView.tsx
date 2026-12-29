@@ -149,7 +149,7 @@ export function WholesaleRealtimeInventoryView() {
         acc.closing += s.closing;
         acc.punchOrders += s.punchOrders;
         acc.orderCancel += s.orderCancel;
-        acc.available += s.closing - s.punchOrders;
+        acc.available += Math.max(0, s.closing - s.punchOrders);
         acc.stockValue += s.closing * s.cost;
         return acc;
       },
@@ -225,8 +225,9 @@ export function WholesaleRealtimeInventoryView() {
         "Status",
       ],
       ...filteredSkus.map((s) => {
-        const av = s.closing - s.punchOrders;
-        const st = av < 0 ? "Short" : s.closing <= s.minStock ? "Low" : "OK";
+        const netAv = s.closing - s.punchOrders;
+        const av = Math.max(0, netAv);
+        const st = netAv < 0 ? "Short" : s.closing <= s.minStock ? "Low" : "OK";
         return [
           s.name,
           s.category,
@@ -386,9 +387,10 @@ export function WholesaleRealtimeInventoryView() {
                 </tr>
               ) : (
                 filteredSkus.map((s) => {
-                  const available = s.closing - s.punchOrders;
+                  const netAvailable = s.closing - s.punchOrders;
+                  const available = Math.max(0, netAvailable);
                   const stockVal = s.closing * s.cost;
-                  const isShort = available < 0;
+                  const isShort = netAvailable < 0;
                   const isLow = !isShort && s.closing <= s.minStock;
 
                   return (
