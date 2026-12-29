@@ -60,7 +60,11 @@ def invalidate_inventory_caches(org_id: str | None = None) -> None:
         if not org_id:
             _STOCK_MOVEMENT_CACHE.clear()
             return
-        stale_keys = [k for k in _STOCK_MOVEMENT_CACHE if k and k[0] == org_id]
+        stale_keys = [
+            k
+            for k in _STOCK_MOVEMENT_CACHE
+            if k and (k[0] == org_id or (len(k) > 1 and k[0] == "rt" and k[1] == org_id))
+        ]
         for k in stale_keys:
             _STOCK_MOVEMENT_CACHE.pop(k, None)
 

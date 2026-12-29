@@ -41,7 +41,7 @@ export function WholesaleStockMovementView() {
   const [journeyData, setJourneyData] = useState<ApiSkuJourney | null>(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
 
-  const PAGE_SIZE = 100;
+  const PAGE_SIZE = 1000;
 
   const syncMovement = useCallback(async () => {
     setLoading(true);

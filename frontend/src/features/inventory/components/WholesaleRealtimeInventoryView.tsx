@@ -105,7 +105,6 @@ export function WholesaleRealtimeInventoryView() {
           })
         );
         setLastRefreshed(getIstTimeString());
-        return;
       }
       void syncRealtime();
     };
