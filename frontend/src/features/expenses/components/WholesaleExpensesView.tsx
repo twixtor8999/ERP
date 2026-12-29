@@ -23,7 +23,7 @@ import {
   type ExpenseRecord,
 } from "../data/mockExpenses";
 import { WholesaleExpenseDetailView } from "./WholesaleExpenseDetailView";
-import { downloadCsv } from "@/lib/utilities/exportUtils";
+import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { EXPENSE_ACTION_CODES } from "@/features/roles/constants";
 import { loadVehiclesFromApi } from "@/features/vehicles/data/mockVehicles";
@@ -273,6 +273,7 @@ export function WholesaleExpensesView() {
     // Reset Form
     setSub(CATEGORIES[cat]?.[0] || "");
     setAmt("");
+    setVehicleNo("");
     setPaidTo("");
     setAccountNo("");
     setBankName("");
@@ -289,6 +290,8 @@ export function WholesaleExpensesView() {
       return;
     }
     try {
+      const cleanCell = (v: unknown) =>
+        String(v ?? "").replace(/[\r\n\t]+/g, " ").trim() || "-";
       const headers = [
         "Sl No",
         "Date",
@@ -303,22 +306,41 @@ export function WholesaleExpensesView() {
         "Approved By",
         "Remarks",
       ];
-      const rows = filteredExpenses.map((e, idx) => [
-        idx + 1,
-        e.date || "-",
-        e.cat || "-",
-        e.sub || "-",
-        Number(e.amt || 0),
-        e.paymentType || "Cash",
-        e.paidTo || "-",
-        e.veh || "-",
-        e.billNo || "-",
-        e.ap ? "Approved" : "Pending",
-        e.ap?.by || "-",
-        e.remarks || "-",
-      ]);
-      downloadCsv(`Expenses_${fromDate}_to_${toDate}`, headers, rows);
-      toast.success(`Exported ${filteredExpenses.length} Expenses to CSV!`);
+      let totalAmt = 0;
+      const rows: Array<Array<string | number>> = filteredExpenses.map((e, idx) => {
+        const amtNum = Number(e.amt || 0);
+        totalAmt += amtNum;
+        return [
+          idx + 1,
+          cleanCell(e.date),
+          cleanCell(e.cat),
+          cleanCell(e.sub),
+          amtNum,
+          cleanCell(e.paymentType || "Cash"),
+          cleanCell(e.paidTo),
+          cleanCell(e.veh),
+          cleanCell(e.billNo),
+          e.ap ? "Approved" : "Pending",
+          cleanCell(e.ap?.by),
+          cleanCell(e.remarks),
+        ];
+      });
+      const summaryRow: Array<string | number> = [
+        "",
+        "TOTAL",
+        "",
+        "",
+        Math.round(totalAmt * 100) / 100,
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+      ];
+      downloadExcelXlsx(`Expenses_${fromDate}_to_${toDate}.xlsx`, "Expenses", headers, rows, summaryRow);
+      toast.success(`Exported ${filteredExpenses.length} Expenses to Excel!`);
     } catch {
       toast.error("Failed to export expenses. Please try again.");
     }

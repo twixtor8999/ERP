@@ -10,7 +10,7 @@ export function downloadCsv(filename: string, headers: string[], rows: (string |
 
   const escapeCell = (cell: string | number | boolean | null | undefined): string => {
     if (cell === null || cell === undefined) return '""';
-    const str = String(cell);
+    const str = String(cell).replace(/[\r\n\t]+/g, ' ');
     return `"${str.replace(/"/g, '""')}"`;
   };
 
