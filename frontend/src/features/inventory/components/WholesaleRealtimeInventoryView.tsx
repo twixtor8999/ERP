@@ -4,6 +4,7 @@ import { ArrowLeft, RefreshCw, Download, Search, X, Loader2, AlertCircle } from 
 import { toast } from "sonner";
 import { getIstDateString, getIstTimeString } from "@/lib/utilities/istTime";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import {
@@ -18,6 +19,10 @@ type LiveRealtimeSku = ApiRealtimeSku;
 export function WholesaleRealtimeInventoryView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
+  const activeBranch = useBranchStore((s) => s.activeBranch);
+  const isSecondaryBranch = Boolean(
+    activeBranch && activeBranch.code !== "BR-MAIN" && !activeBranch.isHeadquarters
+  );
   const canRealtimeExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.REALTIME_EXPORT);
   const canRealtimeSaveAdj = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.REALTIME_SAVE_ADJUSTMENT);
   const todayIso = getIstDateString();
@@ -147,7 +152,8 @@ export function WholesaleRealtimeInventoryView() {
         acc.splitIn += s.splitIn;
         acc.splitOut += s.splitOut;
         acc.adjustment += s.adjustment || 0;
-        acc.closing += s.closing;
+        const rowClosing = isSecondaryBranch ? Math.max(0, s.closing - s.punchOrders) : s.closing;
+        acc.closing += rowClosing;
         acc.punchOrders += s.punchOrders;
         acc.orderCancel += s.orderCancel;
         acc.available += Math.max(0, s.closing - s.punchOrders);
@@ -170,7 +176,7 @@ export function WholesaleRealtimeInventoryView() {
         stockValue: 0,
       }
     );
-  }, [filteredSkus]);
+  }, [filteredSkus, isSecondaryBranch]);
 
   const handleRefresh = async () => {
     await syncRealtime();
@@ -230,7 +236,8 @@ export function WholesaleRealtimeInventoryView() {
       ...filteredSkus.map((s) => {
         const netAv = s.closing - s.punchOrders;
         const av = Math.max(0, netAv);
-        const st = netAv < 0 ? "Short" : s.closing <= s.minStock ? "Low" : "OK";
+        const rowClosing = isSecondaryBranch ? av : s.closing;
+        const st = netAv < 0 ? "Short" : rowClosing <= s.minStock ? "Low" : "OK";
         return [
           s.name,
           s.category,
@@ -242,7 +249,7 @@ export function WholesaleRealtimeInventoryView() {
           s.splitIn,
           s.splitOut,
           s.adjustment || 0,
-          s.closing,
+          rowClosing,
           s.punchOrders,
           s.orderCancel,
           av,
@@ -328,7 +335,11 @@ export function WholesaleRealtimeInventoryView() {
 
       {/* Formula note */}
       <div className="flex flex-wrap items-center gap-x-4 text-xs text-slate-600 italic">
-        <span>Closing = Opening + Purchase − Pur Return − Sales + Sales Return + Split In − Split Out + Adjustment</span>
+        <span>
+          {isSecondaryBranch
+            ? "Closing = Available (Net Stock − Punch Orders)"
+            : "Closing = Opening + Purchase − Pur Return − Sales + Sales Return + Split In − Split Out + Adjustment"}
+        </span>
         <span>•</span>
         <span>Available = Closing − Punch Orders</span>
       </div>
@@ -394,9 +405,10 @@ export function WholesaleRealtimeInventoryView() {
                 filteredSkus.map((s) => {
                   const netAvailable = s.closing - s.punchOrders;
                   const available = Math.max(0, netAvailable);
+                  const displayedClosing = isSecondaryBranch ? available : s.closing;
                   const stockVal = s.closing * s.cost;
                   const isShort = netAvailable < 0;
-                  const isLow = !isShort && s.closing <= s.minStock;
+                  const isLow = !isShort && displayedClosing <= s.minStock;
 
                   return (
                     <tr key={s.id} className="group hover:bg-blue-50/40 transition">
@@ -431,7 +443,7 @@ export function WholesaleRealtimeInventoryView() {
                         {(s.adjustment || 0) > 0 ? `+${s.adjustment}` : s.adjustment || 0}
                       </td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right font-bold text-slate-900">
-                        {s.closing}
+                        {displayedClosing}
                       </td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right font-semibold text-amber-700">
                         {s.punchOrders}
