@@ -5,6 +5,7 @@
 
 export interface SettlementInvoiceOrder {
   sl: number;
+  id?: string;
   invoiceNo: string;
   orderNo: string;
   customerName: string;
@@ -26,12 +27,16 @@ export interface SettlementInvoiceOrder {
   returnAmount: number;
   qr: number;
   cash: number;
+  utrNumber?: string;
+  screenshotUrl?: string;
   status?: string;
   items: Array<{
     name: string;
     nameKn?: string;
     hsn?: string;
     qty: number;
+    returnedQty?: number;
+    returnReason?: string;
     price: number;
     gst?: number;
     amount?: number;
