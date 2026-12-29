@@ -15297,6 +15297,106 @@ def generate_delivery_qr(
     }
 
 
+@router.get("/settlements/vehicle-profit-summary", dependencies=[Depends(require_admin_user)])
+def get_settlement_vehicle_profit_summary(
+    date_from: str,
+    date_to: str,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Return per-vehicle Diesel/Toll/Unloading & Vehicle/Driver charges for Vehicle Settlement Profit."""
+    try:
+        d_from = date.fromisoformat(date_from[:10])
+        d_to = date.fromisoformat(date_to[:10])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date_from or date_to")
+
+    org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+
+    trip_stmt = (
+        select(DeliveryTrip, Vehicle.registration_number)
+        .outerjoin(Vehicle, DeliveryTrip.vehicle_id == Vehicle.id)
+        .where(
+            DeliveryTrip.organization_id == org_id,
+            DeliveryTrip.trip_date >= d_from,
+            DeliveryTrip.trip_date <= d_to,
+        )
+    )
+    trip_rows = db.execute(
+        _apply_branch_filter(trip_stmt, DeliveryTrip, eff_branch_id, allowed_branches)
+    ).all()
+
+    by_veh: dict[str, dict[str, float]] = {}
+    counted_trip_ids: set[str] = set()
+
+    def _ensure_veh(v_key: str) -> dict[str, float]:
+        return by_veh.setdefault(
+            v_key,
+            {"diesel_toll_unloading": 0.0, "vehicle_driver_charges": 0.0, "total_expenses": 0.0},
+        )
+
+    for trip, veh_no in trip_rows:
+        v_key = (veh_no or "Unassigned").strip().upper() or "UNASSIGNED"
+        meta_notes: dict[str, Any] = {}
+        if trip.notes and trip.notes.strip().startswith("{"):
+            try:
+                meta_notes = json.loads(trip.notes) or {}
+            except Exception:
+                meta_notes = {}
+        rent = float(meta_notes.get("rent") or 0) if (trip.status or "").upper() == "COMPLETED" else 0.0
+        fuel = float(trip.fuel_expense or 0)
+        toll = float(trip.toll_expense or 0)
+        allow = float(trip.driver_allowance or 0)
+        other_c = float(meta_notes.get("other_cost") or 0)
+        extra_c = 0.0 if (fuel > 0 and abs(other_c - fuel) < 0.01) else other_c
+
+        entry = _ensure_veh(v_key)
+        entry["diesel_toll_unloading"] += fuel + toll + extra_c
+        entry["vehicle_driver_charges"] += rent + allow
+        counted_trip_ids.add(trip.id)
+
+    exp_stmt = select(Expense).where(
+        Expense.organization_id == org_id,
+        Expense.expense_date >= d_from,
+        Expense.expense_date <= d_to,
+        func.upper(Expense.status).notin_(["REJECTED", "CANCELLED"]),
+    )
+    exp_rows = db.scalars(
+        _apply_branch_filter(exp_stmt, Expense, eff_branch_id, allowed_branches)
+    ).all()
+
+    for e in exp_rows:
+        tags = _parse_expense_tags(e.description)
+        bill_tag = (tags.get("BILL") or "").strip()
+        if bill_tag.startswith("TRIP-"):
+            trip_ref = bill_tag[5:]
+            for sfx in ("-FUEL", "-TOLL"):
+                if trip_ref.endswith(sfx):
+                    trip_ref = trip_ref[: -len(sfx)]
+                    break
+            if trip_ref in counted_trip_ids:
+                continue
+        veh_tag = (tags.get("VEH") or "").strip().upper()
+        if not veh_tag:
+            continue
+        amt = float(e.total_amount or e.amount or 0)
+        cat_sub_txt = f"{tags.get('CAT', '')} {tags.get('SUB', '')} {tags.get('TEXT', '')}".lower()
+        entry = _ensure_veh(veh_tag)
+        if any(k in cat_sub_txt for k in ("diesel", "fuel", "toll", "unload", "hamali")):
+            entry["diesel_toll_unloading"] += amt
+        else:
+            entry["vehicle_driver_charges"] += amt
+
+    for entry in by_veh.values():
+        entry["diesel_toll_unloading"] = round(entry["diesel_toll_unloading"], 2)
+        entry["vehicle_driver_charges"] = round(entry["vehicle_driver_charges"], 2)
+        entry["total_expenses"] = round(entry["diesel_toll_unloading"] + entry["vehicle_driver_charges"], 2)
+
+    return {"by_vehicle": by_veh}
+
+
 @router.get("/settlements/old-returns", dependencies=[Depends(require_admin_user)])
 def list_settlement_old_returns(
     x_branch_id: str | None = Header(None, alias="X-Branch-ID"),

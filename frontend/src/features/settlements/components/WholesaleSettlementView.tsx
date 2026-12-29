@@ -242,6 +242,9 @@ export function WholesaleSettlementView() {
   const [pipelineRevision, setPipelineRevision] = useState(0);
   const [backendDeliveredOrders, setBackendDeliveredOrders] = useState<any[]>([]);
   const [apiOldReturns, setApiOldReturns] = useState<Map<string, number>>(() => new Map());
+  const [vehicleProfitExpenses, setVehicleProfitExpenses] = useState<
+    Record<string, { diesel_toll_unloading: number; vehicle_driver_charges: number; total_expenses: number }>
+  >({});
   const [returnDetailModal, setReturnDetailModal] = useState<{
     kind: "full" | "partial" | "old";
     vehicleNumber: string;
@@ -352,6 +355,17 @@ export function WholesaleSettlementView() {
 
   const syncDeliveredFromBackend = useCallback(async () => {
     try {
+      apiClient
+        .get<{ by_vehicle: Record<string, { diesel_toll_unloading: number; vehicle_driver_charges: number; total_expenses: number }> }>(
+          "/api/v1/admin/settlements/vehicle-profit-summary",
+          { params: { date_from: appliedFromDate, date_to: appliedToDate } }
+        )
+        .then((pRes) => {
+          setVehicleProfitExpenses(pRes.data?.by_vehicle || {});
+        })
+        .catch(() => {
+          setVehicleProfitExpenses({});
+        });
       apiClient
         .get<Array<{ date: string; vehicle_no: string; amount: number }>>("/api/v1/admin/settlements/old-returns")
         .then((oldRes) => {
@@ -823,6 +837,58 @@ export function WholesaleSettlementView() {
   const totalCash = filteredRows.reduce((a: number, b: SettlementRow) => a + b.cashReceived, 0);
   const totalCounted = filteredRows.reduce((a: number, b: SettlementRow) => a + (b.countedCash || 0), 0);
 
+  // Per-vehicle Profit Summary (Sales - Vehicle Expenses) for the selected date range
+  const vehicleProfitSummary = useMemo(() => {
+    const salesByVeh = new Map<string, { vehicleNumber: string; totalSales: number }>();
+    for (const r of filteredRows) {
+      const key = (r.vehicleNumber || "Unassigned").trim().toUpperCase();
+      const prev = salesByVeh.get(key);
+      if (prev) {
+        prev.totalSales += r.netAmt;
+      } else {
+        salesByVeh.set(key, { vehicleNumber: r.vehicleNumber, totalSales: r.netAmt });
+      }
+    }
+    const allKeys = new Set<string>([
+      ...Array.from(salesByVeh.keys()),
+      ...Object.keys(vehicleProfitExpenses || {}).filter((k) => {
+        if (!pageSearch.trim()) return true;
+        return k.toLowerCase().includes(pageSearch.trim().toLowerCase());
+      }),
+    ]);
+    const rows = Array.from(allKeys)
+      .map((key) => {
+        const sEntry = salesByVeh.get(key);
+        const expEntry = vehicleProfitExpenses[key] || {
+          diesel_toll_unloading: 0,
+          vehicle_driver_charges: 0,
+          total_expenses: 0,
+        };
+        const totalSales = Math.round((sEntry?.totalSales || 0) * 100) / 100;
+        const dieselTollUnloading = Math.round((expEntry.diesel_toll_unloading || 0) * 100) / 100;
+        const vehicleDriverCharges = Math.round((expEntry.vehicle_driver_charges || 0) * 100) / 100;
+        const totalExpenses = Math.round((dieselTollUnloading + vehicleDriverCharges) * 100) / 100;
+        const netProfit = Math.round((totalSales - totalExpenses) * 100) / 100;
+        return {
+          vehicleNumber: sEntry?.vehicleNumber || key,
+          totalSales,
+          dieselTollUnloading,
+          vehicleDriverCharges,
+          totalExpenses,
+          netProfit,
+        };
+      })
+      .sort((a, b) => a.vehicleNumber.localeCompare(b.vehicleNumber));
+
+    const overallSales = Math.round(rows.reduce((s, r) => s + r.totalSales, 0) * 100) / 100;
+    const overallDieselToll = Math.round(rows.reduce((s, r) => s + r.dieselTollUnloading, 0) * 100) / 100;
+    const overallVehDriver = Math.round(rows.reduce((s, r) => s + r.vehicleDriverCharges, 0) * 100) / 100;
+    const overallExpenses = Math.round(rows.reduce((s, r) => s + r.totalExpenses, 0) * 100) / 100;
+    const overallProfit = Math.round((overallSales - overallExpenses) * 100) / 100;
+
+    return { rows, overallSales, overallDieselToll, overallVehDriver, overallExpenses, overallProfit };
+  }, [filteredRows, vehicleProfitExpenses, pageSearch]);
+
   const handleExport = (type = "Vehicle") => {
     setShowExportMenu(false);
     if (!filteredRows.length) {
@@ -864,6 +930,26 @@ export function WholesaleSettlementView() {
       r.diff ?? "-",
       r.remarks || "-",
       r.enteredBy || "-",
+    ]);
+    rows.push([]);
+    rows.push(["VEHICLE PROFIT SUMMARY", "Total Sales", "Diesel/Toll/Unloading", "Vehicle/Driver Charges", "Total Expenses", "Net Profit"]);
+    for (const p of vehicleProfitSummary.rows) {
+      rows.push([
+        p.vehicleNumber,
+        p.totalSales,
+        p.dieselTollUnloading,
+        p.vehicleDriverCharges,
+        p.totalExpenses,
+        p.netProfit,
+      ]);
+    }
+    rows.push([
+      "OVERALL PROFIT",
+      vehicleProfitSummary.overallSales,
+      vehicleProfitSummary.overallDieselToll,
+      vehicleProfitSummary.overallVehDriver,
+      vehicleProfitSummary.overallExpenses,
+      vehicleProfitSummary.overallProfit,
     ]);
     downloadCsv(`Settlement_${type}_${fromDate}_to_${toDate}`, headers, rows);
     toast.success(`Exported ${filteredRows.length} ${type} Settlements to CSV!`);
@@ -1765,6 +1851,122 @@ export function WholesaleSettlementView() {
             </tfoot>
           )}
         </table>
+      </div>
+
+      {/* ======================================================== */}
+      {/* VEHICLE PROFIT SUMMARY SECTION (ADDITIVE, BELOW TABLE)   */}
+      {/* ======================================================== */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3 mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-extrabold text-[#132038]">
+              Vehicle Profit Summary
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              {appliedFromDate.split("-").reverse().join("-")} to {appliedToDate.split("-").reverse().join("-")} · Net Profit = Total Sales − Total Expenses
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
+            <span className="text-[11px] font-semibold text-slate-500 block">Total Sales</span>
+            <span className="text-lg font-extrabold font-mono text-slate-900">
+              ₹{vehicleProfitSummary.overallSales.toLocaleString("en-IN")}
+            </span>
+          </div>
+          <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
+            <span className="text-[11px] font-semibold text-slate-500 block">Total Expenses</span>
+            <span className="text-lg font-extrabold font-mono text-rose-600">
+              ₹{vehicleProfitSummary.overallExpenses.toLocaleString("en-IN")}
+            </span>
+          </div>
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-4 py-3">
+            <span className="text-[11px] font-semibold text-emerald-700 block">Overall Net Profit</span>
+            <span
+              className={`text-lg font-extrabold font-mono ${
+                vehicleProfitSummary.overallProfit < 0 ? "text-rose-600" : "text-emerald-700"
+              }`}
+            >
+              ₹{vehicleProfitSummary.overallProfit.toLocaleString("en-IN")}
+            </span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
+                <th className="py-2.5 px-3 text-left">Vehicle</th>
+                <th className="py-2.5 px-3 text-right">Total Sales</th>
+                <th className="py-2.5 px-3 text-right">Diesel, Toll &amp; Unloading Charges</th>
+                <th className="py-2.5 px-3 text-right">Vehicle / Driver Charges</th>
+                <th className="py-2.5 px-3 text-right">Total Expenses</th>
+                <th className="py-2.5 px-3 text-right">Net Profit</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 font-semibold">
+              {vehicleProfitSummary.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-slate-400 italic">
+                    No vehicle profit records found for this date range.
+                  </td>
+                </tr>
+              ) : (
+                vehicleProfitSummary.rows.map((p) => (
+                  <tr key={p.vehicleNumber} className="hover:bg-slate-50/80 whitespace-nowrap">
+                    <td className="py-2.5 px-3 font-bold text-slate-900 font-mono">{p.vehicleNumber}</td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-800">
+                      ₹{p.totalSales.toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      ₹{p.dieselTollUnloading.toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                      ₹{p.vehicleDriverCharges.toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-rose-600">
+                      ₹{p.totalExpenses.toLocaleString("en-IN")}
+                    </td>
+                    <td
+                      className={`py-2.5 px-3 text-right font-mono font-bold ${
+                        p.netProfit < 0 ? "text-rose-600" : "text-emerald-700"
+                      }`}
+                    >
+                      ₹{p.netProfit.toLocaleString("en-IN")}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {vehicleProfitSummary.rows.length > 0 && (
+              <tfoot>
+                <tr className="bg-slate-50 border-t-2 border-slate-200 font-black text-slate-900 whitespace-nowrap">
+                  <td className="py-2.5 px-3">Total</td>
+                  <td className="py-2.5 px-3 text-right font-mono">
+                    ₹{vehicleProfitSummary.overallSales.toLocaleString("en-IN")}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono">
+                    ₹{vehicleProfitSummary.overallDieselToll.toLocaleString("en-IN")}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono">
+                    ₹{vehicleProfitSummary.overallVehDriver.toLocaleString("en-IN")}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono text-rose-600">
+                    ₹{vehicleProfitSummary.overallExpenses.toLocaleString("en-IN")}
+                  </td>
+                  <td
+                    className={`py-2.5 px-3 text-right font-mono ${
+                      vehicleProfitSummary.overallProfit < 0 ? "text-rose-600" : "text-emerald-700"
+                    }`}
+                  >
+                    ₹{vehicleProfitSummary.overallProfit.toLocaleString("en-IN")}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
       </div>
 
       {/* ======================================================== */}
