@@ -84,6 +84,7 @@ from app.models import (
     RolePermission,
     SalarySlip,
     SalesReturn,
+    SalesReturnItem,
     Settlement,
     VehicleSettlementDenomination,
     StockBalance,
@@ -11113,6 +11114,31 @@ def get_crm_orders_status(
         ).all():
             branch_variant_cost[(sb_branch_id, sb_vid)] = float(avg_cost or 0)
 
+    ret_by_item_id: dict[str, tuple[float, str]] = {}
+    ret_by_order_variant: dict[tuple[str, str], tuple[float, str]] = {}
+    order_status_by_id: dict[str, str] = {o.id: (o.status or "").upper() for o in orders}
+    if order_ids:
+        for sr_oid, sri_item_id, sri_vid, sri_qty, sri_reason in db.execute(
+            select(
+                SalesReturn.order_id,
+                SalesReturnItem.order_item_id,
+                SalesReturnItem.product_variant_id,
+                SalesReturnItem.quantity,
+                SalesReturnItem.return_reason,
+            )
+            .join(SalesReturn, SalesReturnItem.sales_return_id == SalesReturn.id)
+            .where(SalesReturn.order_id.in_(order_ids))
+        ).all():
+            q_ret = float(sri_qty or 0)
+            rsn = (sri_reason or "").strip()
+            if sri_item_id:
+                prev_q, prev_r = ret_by_item_id.get(sri_item_id, (0.0, ""))
+                ret_by_item_id[sri_item_id] = (prev_q + q_ret, rsn or prev_r)
+            elif sr_oid and sri_vid:
+                k_ov = (sr_oid, sri_vid)
+                prev_q, prev_r = ret_by_order_variant.get(k_ov, (0.0, ""))
+                ret_by_order_variant[k_ov] = (prev_q + q_ret, rsn or prev_r)
+
     items_by_order: dict[str, list[dict[str, Any]]] = {}
     for oid, it_id, p_name, sku, qty, u_price, t_amt, vid, item_tax_rate in raw_order_items:
         br_id = order_branch_by_id.get(oid)
@@ -11127,6 +11153,9 @@ def get_crm_orders_status(
             if (vid and vid in variant_gst_by_id)
             else gst_percent(item_tax_rate)
         )
+        ret_qty, ret_reason = ret_by_item_id.get(it_id) or ret_by_order_variant.get((oid, vid), (0.0, ""))
+        if order_status_by_id.get(oid) == "RETURNED" and ret_qty <= 0:
+            ret_qty = float(qty or 0)
         items_by_order.setdefault(oid, []).append({
             "id": it_id,
             "product_name": p_name or "Item",
@@ -11134,6 +11163,8 @@ def get_crm_orders_status(
             "sku": sku or "SKU",
             "hsn_code": variant_hsn_by_id.get(vid, "") if vid else "",
             "quantity": float(qty or 0),
+            "returned_quantity": round(ret_qty, 4),
+            "return_reason": ret_reason,
             "unit_price": float(u_price or 0),
             "total_amount": float(t_amt or 0),
             "cost_price": round(eff_cost, 2),

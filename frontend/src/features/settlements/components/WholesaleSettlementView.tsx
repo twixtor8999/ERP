@@ -111,10 +111,13 @@ function mapPipelineOrdersToInvoiceOrders(orders: any[], fallbackDate: string): 
       qr,
       cash,
       status: isFullRet ? "returned" : "completed",
+      utrNumber: po.utrNumber || undefined,
       items: Array.isArray(po.items)
         ? po.items.map((it: any) => ({
             name: it.name || it.product_name || "Item",
             qty: Number(it.qty || it.quantity || 1),
+            returnedQty: Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0,
+            returnReason: it.returnReason || it.return_reason || "",
             price: Number(it.rate ?? it.price ?? it.unit_price ?? 0),
             gst: typeof it.gst === "number" ? it.gst : parseFloat(String(it.gst || "5")) || 5,
             amount: Number(it.amount ?? (Number(it.qty || 1) * Number(it.rate ?? it.price ?? 0))),
@@ -409,6 +412,8 @@ export function WholesaleSettlementView() {
                 name: it.product_name || it.name || "Item",
                 unit: it.unit || "Unit",
                 qty: Number(it.quantity ?? it.qty) || 1,
+                returnedQty: Number(it.returned_quantity ?? it.return_qty ?? it.returnedQty ?? 0) || 0,
+                returnReason: it.return_reason || it.returnReason || "",
                 price: Number(it.unit_price ?? it.price ?? it.rate) || 0,
                 rate: Number(it.unit_price ?? it.rate ?? it.price) || 0,
                 amount: Number(it.total_amount ?? it.amount) || 0,
@@ -1029,7 +1034,10 @@ export function WholesaleSettlementView() {
             </span>
           </div>
           <p className="text-xs text-slate-600 font-medium">
-            {selectedInvoiceOrder.customerName}, {selectedInvoiceOrder.village} · {selectedInvoiceOrder.orderDate} · taken by {selectedInvoiceOrder.createdBy || "Staff"} · Vehicle {selectedInvoiceOrder.vehicleNo} · Paid Cash {selectedInvoiceOrder.cash.toLocaleString("en-IN")}
+            {selectedInvoiceOrder.customerName}, {selectedInvoiceOrder.village} · {selectedInvoiceOrder.orderDate} · taken by {selectedInvoiceOrder.createdBy || "Staff"} · Vehicle {selectedInvoiceOrder.vehicleNo} · Paid Cash ₹{selectedInvoiceOrder.cash.toLocaleString("en-IN")}
+            {selectedInvoiceOrder.qr > 0 ? ` · QR ₹${selectedInvoiceOrder.qr.toLocaleString("en-IN")}` : ""}
+            {(selectedInvoiceOrder as any).utrNumber ? ` · UTR ${(selectedInvoiceOrder as any).utrNumber}` : ""}
+            {selectedInvoiceOrder.returnAmount > 0 ? ` · Returned ₹${selectedInvoiceOrder.returnAmount.toLocaleString("en-IN")}` : ""}
           </p>
         </div>
 
@@ -1041,24 +1049,52 @@ export function WholesaleSettlementView() {
                 <th className="py-2.5 px-3 text-left">Sl</th>
                 <th className="py-2.5 px-3 text-left">Item</th>
                 <th className="py-2.5 px-3 text-right">Qty</th>
+                <th className="py-2.5 px-3 text-right">Returned</th>
                 <th className="py-2.5 px-3 text-right">Rate</th>
                 <th className="py-2.5 px-3 text-right">GST</th>
                 <th className="py-2.5 px-3 text-right">Amount</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-semibold">
-              {selectedInvoiceOrder.items.map((it: any, idx: number) => (
-                <tr key={idx} className="hover:bg-slate-50/80 transition-colors whitespace-nowrap">
+              {selectedInvoiceOrder.items.map((it: any, idx: number) => {
+                const isFullOrderReturn = String(selectedInvoiceOrder.status || "").toLowerCase() === "returned";
+                const retQty = Number(it.returnedQty || 0) > 0 ? Number(it.returnedQty) : isFullOrderReturn ? Number(it.qty || 0) : 0;
+                const isReturnedItem = retQty > 0;
+                return (
+                <tr
+                  key={idx}
+                  className={`transition-colors whitespace-nowrap ${
+                    isReturnedItem ? "bg-rose-50/70 hover:bg-rose-100/70" : "hover:bg-slate-50/80"
+                  }`}
+                >
                   <td className="py-3 px-3 text-slate-500 font-bold">{idx + 1}</td>
-                  <td className="py-3 px-3 font-bold text-slate-900">{it.name}</td>
+                  <td className="py-3 px-3 font-bold text-slate-900">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{it.name}</span>
+                      {isReturnedItem && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                          {retQty >= Number(it.qty || 0) ? "Returned" : `Partial Return (${retQty})`}
+                        </span>
+                      )}
+                      {isReturnedItem && it.returnReason && (
+                        <span className="text-[10px] font-medium text-rose-600">
+                          ({it.returnReason})
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="py-3 px-3 text-right font-mono text-slate-800">{it.qty}</td>
+                  <td className={`py-3 px-3 text-right font-mono ${isReturnedItem ? "font-bold text-rose-700" : "text-slate-400"}`}>
+                    {retQty > 0 ? retQty : 0}
+                  </td>
                   <td className="py-3 px-3 text-right font-mono text-slate-800">{it.price.toFixed(2)}</td>
                   <td className="py-3 px-3 text-right font-mono text-slate-600">{it.gst || 5}%</td>
                   <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
                     {(it.amount != null ? it.amount : it.qty * it.price).toFixed(2)}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
             <tfoot>
               <tr className="bg-slate-50 border-t-2 border-slate-200 font-black text-slate-900 whitespace-nowrap">
@@ -1067,6 +1103,13 @@ export function WholesaleSettlementView() {
                 </td>
                 <td className="py-3 px-3 text-right font-mono">
                   {selectedInvoiceOrder.items.reduce((sum: number, it: any) => sum + it.qty, 0)}
+                </td>
+                <td className="py-3 px-3 text-right font-mono text-rose-700">
+                  {selectedInvoiceOrder.items.reduce((sum: number, it: any) => {
+                    const isFull = String(selectedInvoiceOrder.status || "").toLowerCase() === "returned";
+                    const rq = Number(it.returnedQty || 0) > 0 ? Number(it.returnedQty) : isFull ? Number(it.qty || 0) : 0;
+                    return sum + rq;
+                  }, 0)}
                 </td>
                 <td className="py-3 px-3"></td>
                 <td className="py-3 px-3"></td>
