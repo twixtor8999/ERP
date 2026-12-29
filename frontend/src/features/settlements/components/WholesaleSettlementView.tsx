@@ -1175,6 +1175,81 @@ export function WholesaleSettlementView() {
     }
   };
 
+  const qrPreviewModal = qrPreviewOrder ? (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      onClick={() => setQrPreviewOrder(null)}
+    >
+      <div
+        className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-3.5 bg-[#132038] text-white flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold">
+              QR Payment Proof · {qrPreviewOrder.orderNo}
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              {qrPreviewOrder.customerName} · {qrPreviewOrder.invoiceNo}
+              {qrPreviewOrder.qr > 0 ? ` · QR ₹${qrPreviewOrder.qr.toLocaleString("en-IN")}` : ""}
+              {qrPreviewOrder.utrNumber ? ` · UTR ${qrPreviewOrder.utrNumber}` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQrPreviewOrder(null)}
+            className="p-1 rounded hover:bg-white/10 text-slate-200 hover:text-white cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-4 bg-slate-50 flex items-center justify-center max-h-[65vh] overflow-auto">
+          <img
+            src={qrPreviewOrder.screenshotUrl}
+            alt={`QR Proof for ${qrPreviewOrder.orderNo}`}
+            className="max-h-[55vh] w-auto rounded-lg border border-slate-200 shadow-xs object-contain"
+          />
+        </div>
+        <div className="px-4 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md text-xs font-semibold text-slate-800 cursor-pointer">
+            <Upload className="w-3.5 h-3.5 text-blue-600" />
+            <span>{uploadingQrKey ? "Uploading..." : "Replace Proof"}</span>
+            <input
+              type="file"
+              accept="image/*"
+              disabled={Boolean(uploadingQrKey)}
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) {
+                  void handleUploadSettlementQrSlip(
+                    {
+                      id: qrPreviewOrder.orderId,
+                      orderNo: qrPreviewOrder.orderNo,
+                      invoiceNo: qrPreviewOrder.invoiceNo,
+                      customerName: qrPreviewOrder.customerName,
+                      qr: qrPreviewOrder.qr,
+                      utrNumber: qrPreviewOrder.utrNumber,
+                    },
+                    f
+                  );
+                }
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setQrPreviewOrder(null)}
+            className="px-4 py-1.5 bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white rounded-md text-xs font-bold cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (selectedInvoiceOrder) {
     return (
       <div className="space-y-4 font-sans antialiased text-[#0f172a] pb-10">
@@ -1562,6 +1637,7 @@ export function WholesaleSettlementView() {
             </tbody>
           </table>
         </div>
+        {qrPreviewModal}
       </div>
     );
   }
@@ -2046,80 +2122,7 @@ export function WholesaleSettlementView() {
         </div>
       )}
 
-      {qrPreviewOrder && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-          onClick={() => setQrPreviewOrder(null)}
-        >
-          <div
-            className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-3.5 bg-[#132038] text-white flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold">
-                  QR Payment Proof · {qrPreviewOrder.orderNo}
-                </h3>
-                <p className="text-[11px] text-slate-300">
-                  {qrPreviewOrder.customerName} · {qrPreviewOrder.invoiceNo}
-                  {qrPreviewOrder.qr > 0 ? ` · QR ₹${qrPreviewOrder.qr.toLocaleString("en-IN")}` : ""}
-                  {qrPreviewOrder.utrNumber ? ` · UTR ${qrPreviewOrder.utrNumber}` : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQrPreviewOrder(null)}
-                className="p-1 rounded hover:bg-white/10 text-slate-200 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 bg-slate-50 flex items-center justify-center max-h-[65vh] overflow-auto">
-              <img
-                src={qrPreviewOrder.screenshotUrl}
-                alt={`QR Proof for ${qrPreviewOrder.orderNo}`}
-                className="max-h-[55vh] w-auto rounded-lg border border-slate-200 shadow-xs object-contain"
-              />
-            </div>
-            <div className="px-4 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md text-xs font-semibold text-slate-800 cursor-pointer">
-                <Upload className="w-3.5 h-3.5 text-blue-600" />
-                <span>{uploadingQrKey ? "Uploading..." : "Replace Proof"}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={Boolean(uploadingQrKey)}
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    if (f) {
-                      void handleUploadSettlementQrSlip(
-                        {
-                          id: qrPreviewOrder.orderId,
-                          orderNo: qrPreviewOrder.orderNo,
-                          invoiceNo: qrPreviewOrder.invoiceNo,
-                          customerName: qrPreviewOrder.customerName,
-                          qr: qrPreviewOrder.qr,
-                          utrNumber: qrPreviewOrder.utrNumber,
-                        },
-                        f
-                      );
-                    }
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => setQrPreviewOrder(null)}
-                className="px-4 py-1.5 bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white rounded-md text-xs font-bold cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {qrPreviewModal}
 
       {returnDetailModal && (
         <div
