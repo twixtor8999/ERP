@@ -40,24 +40,29 @@ export function WholesalePurchaseListView() {
   const [vendors, setVendors] = useState<VendorRecord[]>(() => getStoredVendors());
   const approvingRef = useRef<Set<number>>(new Set());
 
-  // Dynamic today (IST)
+  // Dynamic today (IST) & month-start default so recent branch purchases are visible immediately
   const todayIso = getIstDateString();
+  const monthStartIso = `${todayIso.slice(0, 8)}01`;
 
-  const [fromDate, setFromDate] = useState(todayIso);
+  const [fromDate, setFromDate] = useState(monthStartIso);
   const [toDate, setToDate] = useState(todayIso);
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Load from Railway backend on mount (preserving newly created pending entries)
+  // Load from Railway backend on mount (clearing stale state even if branch has 0 rows)
   useEffect(() => {
+    let cancelled = false;
     loadPurchasesFromApi().then((data) => {
-      if (data && data.length > 0) {
+      if (!cancelled && Array.isArray(data)) {
         setPurchases(data);
       }
     }).catch(() => { /* keep in-memory */ });
 
     loadVendorsFromApi().then((data) => {
-      if (data && data.length > 0) setVendors(data);
+      if (!cancelled && Array.isArray(data)) setVendors(data);
     }).catch(() => { /* keep in-memory */ });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const [selectedPurchase, setSelectedPurchase] = useState<PurchaseRecord | null>(null);

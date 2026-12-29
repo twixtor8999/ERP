@@ -6894,18 +6894,22 @@ def delete_admin_supplier(
 def delete_admin_purchase(
     purchase_id: str,
     invoice_no: str | None = None,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     org_id = current_user.organization_id
-    po = db.scalar(
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    po_stmt = (
         select(PurchaseOrder)
         .options(joinedload(PurchaseOrder.items))
         .where(PurchaseOrder.id == purchase_id, PurchaseOrder.organization_id == org_id)
     )
+    po_stmt = _apply_branch_filter(po_stmt, PurchaseOrder, eff_branch_id, allowed_branches)
+    po = db.scalar(po_stmt)
     if not po and invoice_no and invoice_no.strip():
         inv_clean = invoice_no.strip().lower()
-        po = db.scalar(
+        inv_stmt = (
             select(PurchaseOrder)
             .options(joinedload(PurchaseOrder.items))
             .where(
@@ -6913,6 +6917,8 @@ def delete_admin_purchase(
                 func.lower(func.trim(PurchaseOrder.po_number)) == inv_clean,
             )
         )
+        inv_stmt = _apply_branch_filter(inv_stmt, PurchaseOrder, eff_branch_id, allowed_branches)
+        po = db.scalar(inv_stmt)
     if not po:
         inv_norm_fallback = (invoice_no or "").strip().lower()
         orphan_mvs = (

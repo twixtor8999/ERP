@@ -1,4 +1,5 @@
 import { apiClient } from "@/lib/api/client";
+import { useBranchStore } from "@/stores/branch.store";
 export interface VendorRecord {
   id: number;
   name: string;
@@ -85,33 +86,38 @@ export const INITIAL_PURCHASES: PurchaseRecord[] = [];
 
 export const INITIAL_DEBIT_NOTES: DebitNoteRecord[] = [];
 
-let memVendors: VendorRecord[] = [];
-let memPurchases: PurchaseRecord[] = [];
-let memDebitNotes: DebitNoteRecord[] = [];
+let memVendorsByBranch: Record<string, VendorRecord[]> = {};
+let memPurchasesByBranch: Record<string, PurchaseRecord[]> = {};
+let memDebitNotesByBranch: Record<string, DebitNoteRecord[]> = {};
+
+function activeBranchKey(): string {
+  return useBranchStore.getState().activeBranch?.id || "default";
+}
 
 export function getStoredVendors(): VendorRecord[] {
-  return memVendors;
+  return memVendorsByBranch[activeBranchKey()] || [];
 }
 
 export function saveStoredVendors(list: VendorRecord[]) {
-  memVendors = Array.isArray(list) ? list : [];
+  memVendorsByBranch[activeBranchKey()] = Array.isArray(list) ? list : [];
 }
 
 export function getStoredPurchases(): PurchaseRecord[] {
-  return memPurchases;
+  return memPurchasesByBranch[activeBranchKey()] || [];
 }
 
 export function saveStoredPurchases(list: PurchaseRecord[]) {
-  memPurchases = Array.isArray(list) ? list : [];
+  memPurchasesByBranch[activeBranchKey()] = Array.isArray(list) ? list : [];
 }
 
 export function getStoredDebitNotes(): DebitNoteRecord[] {
-  if (memDebitNotes.length > 0) return memDebitNotes;
+  const list = memDebitNotesByBranch[activeBranchKey()];
+  if (list && list.length > 0) return list;
   return INITIAL_DEBIT_NOTES;
 }
 
 export function saveStoredDebitNotes(list: DebitNoteRecord[]) {
-  memDebitNotes = Array.isArray(list) ? list : [];
+  memDebitNotesByBranch[activeBranchKey()] = Array.isArray(list) ? list : [];
 }
 
 export const STATE_CODE_MAP: Record<string, string> = {
@@ -145,8 +151,9 @@ export function getStoredAutoPo(): AutoPoItem[] {
 import { fetchPurchases as _fetchPurchases, fetchSuppliers as _fetchSuppliers } from "@/lib/api/apiService";
 
 export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): Promise<PurchaseRecord[]> {
+  const branchKey = activeBranchKey();
   const apiData = await _fetchPurchases(dateFrom, dateTo);
-  const existingLocal = getStoredPurchases();
+  const existingLocal = memPurchasesByBranch[branchKey] || [];
   const initialMap = new Map(INITIAL_PURCHASES.map((p) => [p.invoiceNo.trim().toUpperCase(), p]));
   const localMap = new Map(existingLocal.map((p) => [p.invoiceNo.trim().toUpperCase(), p]));
 
@@ -241,7 +248,7 @@ export async function loadPurchasesFromApi(dateFrom?: string, dateTo?: string): 
     ...existingLocal.filter((l) => !seenInv.has((l.invoiceNo || "").trim().toUpperCase())),
     ...mapped,
   ];
-  saveStoredPurchases(merged);
+  memPurchasesByBranch[branchKey] = merged;
   return merged;
 }
 
