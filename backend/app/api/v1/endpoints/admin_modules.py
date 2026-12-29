@@ -10814,6 +10814,66 @@ def get_live_crm_staff(
     return staff_list
 
 
+def _load_order_return_item_maps(
+    db: Session, org_id: str, order_ids: list[str]
+) -> tuple[dict[str, tuple[float, str]], dict[tuple[str, str], tuple[float, str]]]:
+    """Load per-item returned qty & reason from SalesReturnItem and Delivery StockMovement(RETURN/ORDER_RETURN)."""
+    ret_by_item_id: dict[str, tuple[float, str]] = {}
+    ret_by_order_variant: dict[tuple[str, str], tuple[float, str]] = {}
+    if not order_ids:
+        return ret_by_item_id, ret_by_order_variant
+
+    for sr_oid, sri_item_id, sri_vid, sri_qty, sri_reason in db.execute(
+        select(
+            SalesReturn.order_id,
+            SalesReturnItem.order_item_id,
+            SalesReturnItem.product_variant_id,
+            SalesReturnItem.quantity,
+            SalesReturnItem.return_reason,
+        )
+        .join(SalesReturn, SalesReturnItem.sales_return_id == SalesReturn.id)
+        .where(
+            SalesReturn.organization_id == org_id,
+            SalesReturn.order_id.in_(order_ids),
+        )
+    ).all():
+        q_ret = float(sri_qty or 0)
+        rsn = (sri_reason or "").strip()
+        if sri_item_id:
+            prev_q, prev_r = ret_by_item_id.get(sri_item_id, (0.0, ""))
+            ret_by_item_id[sri_item_id] = (prev_q + q_ret, rsn or prev_r)
+        elif sr_oid and sri_vid:
+            k_ov = (sr_oid, sri_vid)
+            prev_q, prev_r = ret_by_order_variant.get(k_ov, (0.0, ""))
+            ret_by_order_variant[k_ov] = (prev_q + q_ret, rsn or prev_r)
+
+    for mv_oid, mv_vid, mv_qty, mv_notes in db.execute(
+        select(
+            StockMovement.reference_id,
+            StockMovement.product_variant_id,
+            StockMovement.quantity,
+            StockMovement.notes,
+        ).where(
+            StockMovement.organization_id == org_id,
+            StockMovement.movement_type == "RETURN",
+            StockMovement.reference_type == "ORDER_RETURN",
+            StockMovement.reference_id.in_(order_ids),
+        )
+    ).all():
+        if not mv_oid or not mv_vid:
+            continue
+        k_ov = (mv_oid, mv_vid)
+        if k_ov in ret_by_order_variant:
+            continue
+        q_ret = abs(float(mv_qty or 0))
+        raw_note = (mv_notes or "").strip()
+        rsn = raw_note.split(":", 1)[1].strip() if raw_note.upper().startswith("ORD-") and ":" in raw_note else raw_note
+        prev_q, prev_r = ret_by_order_variant.get(k_ov, (0.0, ""))
+        ret_by_order_variant[k_ov] = (prev_q + q_ret, rsn or prev_r)
+
+    return ret_by_item_id, ret_by_order_variant
+
+
 @router.get("/crm/orders")
 def get_crm_orders_status(
     limit: int = 100,
@@ -11114,30 +11174,8 @@ def get_crm_orders_status(
         ).all():
             branch_variant_cost[(sb_branch_id, sb_vid)] = float(avg_cost or 0)
 
-    ret_by_item_id: dict[str, tuple[float, str]] = {}
-    ret_by_order_variant: dict[tuple[str, str], tuple[float, str]] = {}
+    ret_by_item_id, ret_by_order_variant = _load_order_return_item_maps(db, org_id, order_ids)
     order_status_by_id: dict[str, str] = {o.id: (o.status or "").upper() for o in orders}
-    if order_ids:
-        for sr_oid, sri_item_id, sri_vid, sri_qty, sri_reason in db.execute(
-            select(
-                SalesReturn.order_id,
-                SalesReturnItem.order_item_id,
-                SalesReturnItem.product_variant_id,
-                SalesReturnItem.quantity,
-                SalesReturnItem.return_reason,
-            )
-            .join(SalesReturn, SalesReturnItem.sales_return_id == SalesReturn.id)
-            .where(SalesReturn.order_id.in_(order_ids))
-        ).all():
-            q_ret = float(sri_qty or 0)
-            rsn = (sri_reason or "").strip()
-            if sri_item_id:
-                prev_q, prev_r = ret_by_item_id.get(sri_item_id, (0.0, ""))
-                ret_by_item_id[sri_item_id] = (prev_q + q_ret, rsn or prev_r)
-            elif sr_oid and sri_vid:
-                k_ov = (sr_oid, sri_vid)
-                prev_q, prev_r = ret_by_order_variant.get(k_ov, (0.0, ""))
-                ret_by_order_variant[k_ov] = (prev_q + q_ret, rsn or prev_r)
 
     items_by_order: dict[str, list[dict[str, Any]]] = {}
     for oid, it_id, p_name, sku, qty, u_price, t_amt, vid, item_tax_rate in raw_order_items:
@@ -15627,43 +15665,16 @@ def _build_hsn_gst_order_report_rows(
                 addr_map[a.customer_id] = a
 
     ret_by_order: dict[str, float] = {}
-    ret_notes_by_order: dict[str, str] = {}
-    ret_item_by_id: dict[str, tuple[float, str]] = {}
-    ret_item_by_ov: dict[tuple[str, str], tuple[float, str]] = {}
-    for oid, r_amt, r_notes in db.execute(
-        select(SalesReturn.order_id, SalesReturn.total_amount, SalesReturn.notes).where(
+    for oid, r_amt in db.execute(
+        select(SalesReturn.order_id, SalesReturn.total_amount).where(
             SalesReturn.organization_id == org_id,
             SalesReturn.order_id.in_(order_ids),
         )
     ).all():
         if oid and r_amt:
             ret_by_order[oid] = ret_by_order.get(oid, 0.0) + float(r_amt)
-        if oid and r_notes and oid not in ret_notes_by_order:
-            ret_notes_by_order[oid] = str(r_notes).strip()
 
-    for sr_oid, sri_item_id, sri_vid, sri_qty, sri_reason in db.execute(
-        select(
-            SalesReturn.order_id,
-            SalesReturnItem.order_item_id,
-            SalesReturnItem.product_variant_id,
-            SalesReturnItem.quantity,
-            SalesReturnItem.return_reason,
-        )
-        .join(SalesReturn, SalesReturnItem.sales_return_id == SalesReturn.id)
-        .where(
-            SalesReturn.organization_id == org_id,
-            SalesReturn.order_id.in_(order_ids),
-        )
-    ).all():
-        q_ret = float(sri_qty or 0)
-        rsn = (sri_reason or "").strip()
-        if sri_item_id:
-            prev_q, prev_r = ret_item_by_id.get(sri_item_id, (0.0, ""))
-            ret_item_by_id[sri_item_id] = (prev_q + q_ret, rsn or prev_r)
-        elif sr_oid and sri_vid:
-            k_ov = (sr_oid, sri_vid)
-            prev_q, prev_r = ret_item_by_ov.get(k_ov, (0.0, ""))
-            ret_item_by_ov[k_ov] = (prev_q + q_ret, rsn or prev_r)
+    ret_item_by_id, ret_item_by_ov = _load_order_return_item_maps(db, org_id, order_ids)
 
     emp_by_name: dict[str, tuple[str, str]] = {}
     emp_by_id: dict[str, tuple[str, str, str]] = {}
@@ -15834,7 +15845,7 @@ def _build_hsn_gst_order_report_rows(
             ret_tax = round(ret_amt - ret_taxable, 2)
             ret_half_tax = round(ret_tax / 2.0, 2)
 
-            eff_reason = ret_reason or ret_notes_by_order.get(o.id, "")
+            eff_reason = ret_reason
             part_reason = eff_reason if (ret_qty > 0 and not is_full_ret) else ""
             full_reason = eff_reason if (ret_qty > 0 and is_full_ret) else ""
 
