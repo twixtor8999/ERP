@@ -11673,43 +11673,7 @@ def update_crm_order_stage(
             order.payment_transaction_id = payload.utr_number.strip()[:100]
 
         if payload.screenshot_url and payload.screenshot_url.strip():
-            slip_val = payload.screenshot_url.strip()
-            r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
-            if (
-                slip_val.startswith("data:image/")
-                and r2_pub
-                and settings.S3_ENDPOINT_URL
-                and settings.S3_ACCESS_KEY_ID
-                and settings.S3_SECRET_ACCESS_KEY
-                and settings.S3_BUCKET_NAME
-            ):
-                try:
-                    import boto3
-                    header, b64_body = slip_val.split(",", 1)
-                    mime = header.split(";")[0].split(":", 1)[1] if ":" in header else "image/jpeg"
-                    ext = "png" if "png" in mime else "webp" if "webp" in mime else "jpg"
-                    raw_bytes = base64.b64decode(b64_body)
-                    obj_key = f"slips/{order.organization_id}/{order.id}.{ext}"
-                    s3_client = boto3.client(
-                        "s3",
-                        endpoint_url=settings.S3_ENDPOINT_URL,
-                        aws_access_key_id=settings.S3_ACCESS_KEY_ID,
-                        aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
-                        region_name=settings.S3_REGION_NAME or "auto",
-                    )
-                    s3_client.put_object(
-                        Bucket=settings.S3_BUCKET_NAME,
-                        Key=obj_key,
-                        Body=raw_bytes,
-                        ContentType=mime,
-                        CacheControl="public, max-age=31536000",
-                    )
-                    slip_val = f"{r2_pub}/{obj_key}"
-                except Exception:
-                    pass
-            order.delivery_notes = _upsert_delivery_note_tag(
-                order.delivery_notes, "SLIP", slip_val.replace("]", "")
-            )
+            _store_order_qr_slip(order, payload.screenshot_url)
 
         restocked_qty = 0.0
         if stage in ("packing", "placed"):
@@ -11952,6 +11916,86 @@ def update_crm_order_stage(
         return {"status": "success", "order_id": order.id, "stage": stage, "db_status": order.status, "restocked_qty": restocked_qty}
 
     return {"status": "cached", "order_id": order_id, "stage": stage}
+
+
+def _store_order_qr_slip(order: Order, raw_slip: str) -> str:
+    """Upload base64 QR slip to R2 when configured and persist `[SLIP:...]` on Order.delivery_notes."""
+    slip_val = raw_slip.strip()
+    r2_pub = (os.environ.get("R2_PUBLIC_URL") or "").strip().rstrip("/")
+    if (
+        slip_val.startswith("data:image/")
+        and r2_pub
+        and settings.S3_ENDPOINT_URL
+        and settings.S3_ACCESS_KEY_ID
+        and settings.S3_SECRET_ACCESS_KEY
+        and settings.S3_BUCKET_NAME
+    ):
+        try:
+            import boto3
+
+            header, b64_body = slip_val.split(",", 1)
+            mime = header.split(";")[0].split(":", 1)[1] if ":" in header else "image/jpeg"
+            ext = "png" if "png" in mime else "webp" if "webp" in mime else "jpg"
+            raw_bytes = base64.b64decode(b64_body)
+            obj_key = f"slips/{order.organization_id}/{order.id}.{ext}"
+            s3_client = boto3.client(
+                "s3",
+                endpoint_url=settings.S3_ENDPOINT_URL,
+                aws_access_key_id=settings.S3_ACCESS_KEY_ID,
+                aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
+                region_name=settings.S3_REGION_NAME or "auto",
+            )
+            s3_client.put_object(
+                Bucket=settings.S3_BUCKET_NAME,
+                Key=obj_key,
+                Body=raw_bytes,
+                ContentType=mime,
+                CacheControl="public, max-age=31536000",
+            )
+            slip_val = f"{r2_pub}/{obj_key}"
+        except Exception:
+            pass
+    order.delivery_notes = _upsert_delivery_note_tag(
+        order.delivery_notes, "SLIP", slip_val.replace("]", "")
+    )
+    return slip_val
+
+
+class UpdateOrderQrSlipPayload(BaseModel):
+    screenshot_url: str = Field(min_length=1)
+    utr_number: str | None = None
+
+
+@router.put("/crm/orders/{order_id}/qr-slip", dependencies=[Depends(require_admin_user)])
+def update_crm_order_qr_slip(
+    order_id: str,
+    payload: UpdateOrderQrSlipPayload,
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Attach or replace a QR payment proof slip on an existing order (used from Settlement)."""
+    order = db.scalar(
+        select(Order).where(
+            Order.organization_id == current_user.organization_id,
+            or_(Order.id == order_id, Order.order_number == order_id),
+        )
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.branch_id and not current_user.can_access_branch(order.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
+
+    slip_url = _store_order_qr_slip(order, payload.screenshot_url)
+    if payload.utr_number and payload.utr_number.strip():
+        order.payment_transaction_id = payload.utr_number.strip()[:100]
+    db.commit()
+    invalidate_crm_orders_cache(current_user.organization_id)
+    return {
+        "id": order.id,
+        "order_number": order.order_number,
+        "screenshot_url": slip_url,
+        "utr_number": order.payment_transaction_id,
+    }
 
 
 class AdjustOrderItemQtyPayload(BaseModel):

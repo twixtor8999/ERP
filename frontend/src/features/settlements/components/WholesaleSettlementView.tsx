@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { ArrowLeft, Search, Download, X, Calculator } from "lucide-react";
+import { ArrowLeft, Search, Download, X, Calculator, Upload, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
 import { fetchSettlements, saveSettlementToApi, saveVehicleDenomination } from "@/lib/api/apiService";
@@ -12,6 +12,33 @@ import { KA28AB3425_SETTLEMENT_ORDERS, SettlementInvoiceOrder } from "../data/mo
 import { openTaxInvoiceWindow, TaxInvoiceOrder } from "@/features/orders/utils/taxInvoicePrinter";
 import { downloadCsv } from "@/lib/utilities/exportUtils";
 import { downloadExcelXlsx } from "@/lib/utilities/excelExport";
+
+async function compressQrSlipFile(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Read failed"));
+    reader.readAsDataURL(file);
+  });
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1200;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(dataUrl);
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
 
 function isDeliveredPipelineOrder(po: any): boolean {
   if (!po) return false;
@@ -95,6 +122,7 @@ function mapPipelineOrdersToInvoiceOrders(orders: any[], fallbackDate: string): 
 
     return {
       sl: idx + 1,
+      id: po.id,
       invoiceNo: po.invoiceNo || (po.orderNo ? String(po.orderNo).replace("ORD-", "INV-") : `INV-${idx + 1}`),
       orderNo: po.orderNo || `ORD-${idx + 1}`,
       customerName: po.customerName || po.shopName || "Customer",
@@ -112,6 +140,7 @@ function mapPipelineOrdersToInvoiceOrders(orders: any[], fallbackDate: string): 
       cash,
       status: isFullRet ? "returned" : "completed",
       utrNumber: po.utrNumber || undefined,
+      screenshotUrl: po.screenshotUrl || undefined,
       items: Array.isArray(po.items)
         ? po.items.map((it: any) => ({
             name: it.name || it.product_name || "Item",
@@ -197,6 +226,16 @@ export function WholesaleSettlementView() {
   // Drill-down states matching Reference App Image 8, 9, 10
   const [selectedVehicleSettlement, setSelectedVehicleSettlement] = useState<SettlementRow | null>(null);
   const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<SettlementInvoiceOrder | null>(null);
+  const [qrPreviewOrder, setQrPreviewOrder] = useState<{
+    orderId?: string;
+    orderNo: string;
+    invoiceNo: string;
+    customerName: string;
+    qr: number;
+    utrNumber?: string;
+    screenshotUrl: string;
+  } | null>(null);
+  const [uploadingQrKey, setUploadingQrKey] = useState<string | null>(null);
 
   const [settlements, setSettlements] = useState<SettlementRow[]>(INITIAL_SETTLEMENTS);
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -407,6 +446,7 @@ export function WholesaleSettlementView() {
           returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : undefined,
           totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : undefined,
           utrNumber: bo.utr_number || undefined,
+          screenshotUrl: bo.screenshot_url || undefined,
           items: Array.isArray(bo.items)
             ? bo.items.map((it: any) => ({
                 name: it.product_name || it.name || "Item",
@@ -1010,6 +1050,45 @@ export function WholesaleSettlementView() {
     );
   }
 
+  const handleUploadSettlementQrSlip = async (
+    ord: { id?: string; orderNo: string; invoiceNo: string; customerName: string; qr: number; utrNumber?: string },
+    file: File
+  ) => {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file (JPG, PNG, etc.)");
+      return;
+    }
+    const orderKey = String(ord.id || ord.orderNo || "").trim();
+    if (!orderKey) return;
+    setUploadingQrKey(orderKey);
+    try {
+      const compressed = await compressQrSlipFile(file);
+      const res = await apiClient.put<{ screenshot_url: string; utr_number?: string }>(
+        `/api/v1/admin/crm/orders/${encodeURIComponent(orderKey)}/qr-slip`,
+        { screenshot_url: compressed }
+      );
+      const savedUrl = res.data?.screenshot_url || compressed;
+      setBackendDeliveredOrders((prev) =>
+        prev.map((o) =>
+          o.id === ord.id || o.orderNo === ord.orderNo ? { ...o, screenshotUrl: savedUrl } : o
+        )
+      );
+      setSelectedInvoiceOrder((prev) =>
+        prev && (prev.orderNo === ord.orderNo || (prev as any).id === ord.id)
+          ? ({ ...prev, screenshotUrl: savedUrl } as SettlementInvoiceOrder)
+          : prev
+      );
+      setQrPreviewOrder((prev) =>
+        prev && prev.orderNo === ord.orderNo ? { ...prev, screenshotUrl: savedUrl } : prev
+      );
+      toast.success(`QR payment proof attached to ${ord.orderNo}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to upload QR payment proof");
+    } finally {
+      setUploadingQrKey(null);
+    }
+  };
+
   if (selectedInvoiceOrder) {
     return (
       <div className="space-y-4 font-sans antialiased text-[#0f172a] pb-10">
@@ -1312,6 +1391,7 @@ export function WholesaleSettlementView() {
                 <th className="py-2.5 px-3 text-right">Invoice Amount</th>
                 <th className="py-2.5 px-3 text-right">Return Amount</th>
                 <th className="py-2.5 px-3 text-right">QR</th>
+                <th className="py-2.5 px-3 text-center">QR Proof</th>
                 <th className="py-2.5 px-3 text-right">Cash</th>
                 <th className="py-2.5 px-3 text-center"></th>
               </tr>
@@ -1332,6 +1412,53 @@ export function WholesaleSettlementView() {
                   </td>
                   <td className="py-3 px-3 text-right font-mono text-blue-600">
                     {ord.qr > 0 ? ord.qr.toLocaleString("en-IN") : "0"}
+                  </td>
+                  <td className="py-3 px-3 text-center">
+                    {(() => {
+                      const slipUrl = (ord as any).screenshotUrl as string | undefined;
+                      const orderKey = String((ord as any).id || ord.orderNo || "");
+                      const isUploading = uploadingQrKey === orderKey;
+                      return (
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                          {slipUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQrPreviewOrder({
+                                  orderId: (ord as any).id,
+                                  orderNo: ord.orderNo,
+                                  invoiceNo: ord.invoiceNo,
+                                  customerName: ord.customerName,
+                                  qr: ord.qr,
+                                  utrNumber: (ord as any).utrNumber,
+                                  screenshotUrl: slipUrl,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>View</span>
+                            </button>
+                          ) : (
+                            <label className="inline-flex items-center gap-1 px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded text-[11px] font-semibold cursor-pointer">
+                              <Upload className="w-3 h-3 text-blue-600" />
+                              <span>{isUploading ? "Saving..." : "Attach"}</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={isUploading}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = "";
+                                  if (f) void handleUploadSettlementQrSlip(ord as any, f);
+                                }}
+                              />
+                            </label>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
                     {ord.cash.toLocaleString("en-IN")}
@@ -1712,6 +1839,81 @@ export function WholesaleSettlementView() {
                   {isFixingDups ? "Fixing Double Returns…" : "Fix all (keep one each)"}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {qrPreviewOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+          onClick={() => setQrPreviewOrder(null)}
+        >
+          <div
+            className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-[#132038] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">
+                  QR Payment Proof · {qrPreviewOrder.orderNo}
+                </h3>
+                <p className="text-[11px] text-slate-300">
+                  {qrPreviewOrder.customerName} · {qrPreviewOrder.invoiceNo}
+                  {qrPreviewOrder.qr > 0 ? ` · QR ₹${qrPreviewOrder.qr.toLocaleString("en-IN")}` : ""}
+                  {qrPreviewOrder.utrNumber ? ` · UTR ${qrPreviewOrder.utrNumber}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrPreviewOrder(null)}
+                className="p-1 rounded hover:bg-white/10 text-slate-200 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-50 flex items-center justify-center max-h-[65vh] overflow-auto">
+              <img
+                src={qrPreviewOrder.screenshotUrl}
+                alt={`QR Proof for ${qrPreviewOrder.orderNo}`}
+                className="max-h-[55vh] w-auto rounded-lg border border-slate-200 shadow-xs object-contain"
+              />
+            </div>
+            <div className="px-4 py-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md text-xs font-semibold text-slate-800 cursor-pointer">
+                <Upload className="w-3.5 h-3.5 text-blue-600" />
+                <span>{uploadingQrKey ? "Uploading..." : "Replace Proof"}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={Boolean(uploadingQrKey)}
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) {
+                      void handleUploadSettlementQrSlip(
+                        {
+                          id: qrPreviewOrder.orderId,
+                          orderNo: qrPreviewOrder.orderNo,
+                          invoiceNo: qrPreviewOrder.invoiceNo,
+                          customerName: qrPreviewOrder.customerName,
+                          qr: qrPreviewOrder.qr,
+                          utrNumber: qrPreviewOrder.utrNumber,
+                        },
+                        f
+                      );
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setQrPreviewOrder(null)}
+                className="px-4 py-1.5 bg-[#0d1b4c] hover:bg-[#1a2d6d] text-white rounded-md text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>
