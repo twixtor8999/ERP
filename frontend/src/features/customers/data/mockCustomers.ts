@@ -1,3 +1,5 @@
+import { useBranchStore } from "@/stores/branch.store";
+
 export interface CustomerRecord {
   id: number;
   name: string;
@@ -39,23 +41,27 @@ export const INITIAL_ROUTES: RouteRecord[] = [];
 
 export const INITIAL_CUSTOMERS: CustomerRecord[] = [];
 
-let memCustomers: CustomerRecord[] = [];
-let memRoutes: RouteRecord[] = [];
+let memCustomersByBranch: Record<string, CustomerRecord[]> = {};
+let memRoutesByBranch: Record<string, RouteRecord[]> = {};
+
+function activeCustomerBranchKey(): string {
+  return useBranchStore.getState().activeBranch?.id || "default";
+}
 
 export function getStoredCustomers(): CustomerRecord[] {
-  return memCustomers;
+  return memCustomersByBranch[activeCustomerBranchKey()] || [];
 }
 
 export function saveStoredCustomers(list: CustomerRecord[]) {
-  memCustomers = Array.isArray(list) ? list : [];
+  memCustomersByBranch[activeCustomerBranchKey()] = Array.isArray(list) ? list : [];
 }
 
 export function getStoredRoutes(): RouteRecord[] {
-  return memRoutes;
+  return memRoutesByBranch[activeCustomerBranchKey()] || [];
 }
 
 export function saveStoredRoutes(list: RouteRecord[]) {
-  memRoutes = Array.isArray(list) ? list : [];
+  memRoutesByBranch[activeCustomerBranchKey()] = Array.isArray(list) ? list : [];
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────
@@ -86,15 +92,15 @@ export async function loadCustomersFromApi(): Promise<CustomerRecord[]> {
       nameKn: nameKnVal,
       shop: String(raw.shop_name || raw.company_name || c.full_name || "").trim(),
       ph: c.phone || "",
-      adh: "",
-      gstin: "",
-      lm: c.email || "",
-      state: "Karnataka",
-      district: "Vijayapura",
-      taluka: "Bijapur",
+      adh: String(raw.aadhaar_number || raw.pan || "").trim(),
+      gstin: String(raw.gstin || "").trim(),
+      lm: String(raw.landmark || c.email || "").trim(),
+      state: String(raw.state || "").trim() || "Karnataka",
+      district: String(raw.district || "").trim() || "Vijayapura",
+      taluka: String(raw.taluk || "").trim() || "Bijapur",
       village: villageVal,
       villageKey: villageKeyVal,
-      pincode: "586101",
+      pincode: String(raw.postal_code || "").trim() || "586101",
       route: routeVal,
       beat: "Monday",
       status: c.is_active ? "active" : "inactive",

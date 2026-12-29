@@ -3875,6 +3875,7 @@ def list_admin_customers(
         Customer.phone,
         Customer.email,
         Customer.gstin,
+        Customer.pan,
         Customer.credit_limit,
         Customer.current_balance,
         Customer.is_active,
@@ -3908,13 +3909,22 @@ def list_admin_customers(
         return []
 
     cust_ids = [r[0] for r in cust_rows]
-    addr_by_cid: dict[str, tuple[str | None, str | None]] = {}
-    for cid, city, line2 in db.execute(
-        select(CustomerAddress.customer_id, CustomerAddress.city, CustomerAddress.address_line2)
+    addr_by_cid: dict[str, tuple[str | None, str | None, str | None, str | None, str | None, str | None, str | None]] = {}
+    for cid, city, line2, landmark, district, taluk, state, postal_code in db.execute(
+        select(
+            CustomerAddress.customer_id,
+            CustomerAddress.city,
+            CustomerAddress.address_line2,
+            CustomerAddress.landmark,
+            CustomerAddress.district,
+            CustomerAddress.taluk,
+            CustomerAddress.state,
+            CustomerAddress.postal_code,
+        )
         .where(CustomerAddress.customer_id.in_(cust_ids))
         .order_by(CustomerAddress.is_default.desc())
     ).all():
-        addr_by_cid.setdefault(cid, (city, line2))
+        addr_by_cid.setdefault(cid, (city, line2, landmark, district, taluk, state, postal_code))
 
     vkey_lookup = _route_village_key_lookup(db, org_id)
 
@@ -3944,6 +3954,7 @@ def list_admin_customers(
         c_phone,
         c_email,
         c_gstin,
+        c_pan,
         c_credit_limit,
         c_balance,
         c_active,
@@ -3954,7 +3965,9 @@ def list_admin_customers(
         if not is_valid_real_customer(disp_name, c_phone):
             continue
         company = c_comp or disp_name
-        raw_city, raw_line2 = addr_by_cid.get(c_id, (None, None))
+        raw_city, raw_line2, raw_landmark, raw_district, raw_taluk, raw_state, raw_postal = addr_by_cid.get(
+            c_id, (None, None, None, None, None, None, None)
+        )
         village = (raw_city or "Bijapur").strip()
         if "http" in village or "maps" in village:
             village = "Bijapur"
@@ -3978,6 +3991,12 @@ def list_admin_customers(
             "phone": c_phone,
             "email": c_email,
             "gstin": c_gstin or "",
+            "aadhaar_number": c_pan or "",
+            "landmark": (raw_landmark or "").strip(),
+            "district": (raw_district or "").strip(),
+            "taluk": (raw_taluk or "").strip(),
+            "state": (raw_state or "").strip(),
+            "postal_code": (raw_postal or "").strip(),
             "credit_limit": float(c_credit_limit),
             "current_balance": float(c_balance),
             "is_active": c_active,
@@ -4152,12 +4171,19 @@ def move_village_to_route(
 
 class CustomerUpdatePayload(BaseModel):
     name: str | None = Field(default=None, max_length=200)
+    name_kannada: str | None = Field(default=None, max_length=200)
     shop_name: str | None = Field(default=None, max_length=200)
     phone: str | None = Field(default=None, max_length=50)
     email: str | None = Field(default=None, max_length=255)
     gstin: str | None = Field(default=None, max_length=30)
+    aadhaar_number: str | None = Field(default=None, max_length=30)
     village: str | None = Field(default=None, max_length=150)
     route: str | None = Field(default=None, max_length=255)
+    landmark: str | None = Field(default=None, max_length=255)
+    district: str | None = Field(default=None, max_length=100)
+    taluk: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    postal_code: str | None = Field(default=None, max_length=20)
     credit_limit: float | None = Field(default=None, ge=0)
 
 
@@ -4176,6 +4202,8 @@ def update_admin_customer(
     )
     if not c:
         raise HTTPException(status_code=404, detail="Customer not found")
+    if c.branch_id and not current_user.can_access_branch(c.branch_id):
+        raise HTTPException(status_code=403, detail="Access denied to requested branch")
 
     if payload.name is not None:
         clean_name = payload.name.strip()
@@ -4197,12 +4225,57 @@ def update_admin_customer(
         c.email = payload.email.strip()[:255] or None
     if payload.gstin is not None:
         c.gstin = payload.gstin.strip().upper()[:30] or None
+    if payload.aadhaar_number is not None:
+        c.pan = payload.aadhaar_number.strip()[:30] or None
     if payload.credit_limit is not None:
         c.credit_limit = Decimal(str(round(payload.credit_limit, 2)))
 
+    if payload.name_kannada is not None:
+        phone_key = (c.phone or "").strip().replace(" ", "")
+        if phone_key:
+            k_setting = db.scalar(
+                select(OrganizationSetting).where(
+                    OrganizationSetting.organization_id == current_user.organization_id,
+                    OrganizationSetting.setting_key == "customer_kannada_names",
+                )
+            )
+            k_map: dict[str, str] = {}
+            if k_setting and k_setting.setting_value:
+                try:
+                    loaded = json.loads(k_setting.setting_value)
+                    if isinstance(loaded, dict):
+                        k_map = {str(k): str(v) for k, v in loaded.items()}
+                except Exception:
+                    k_map = {}
+            clean_kn = payload.name_kannada.strip()[:200]
+            if clean_kn:
+                k_map[phone_key] = clean_kn
+            else:
+                k_map.pop(phone_key, None)
+            if k_setting:
+                k_setting.setting_value = json.dumps(k_map, ensure_ascii=False)
+            elif k_map:
+                db.add(
+                    OrganizationSetting(
+                        id=str(uuid.uuid4()),
+                        organization_id=current_user.organization_id,
+                        setting_key="customer_kannada_names",
+                        setting_value=json.dumps(k_map, ensure_ascii=False),
+                    )
+                )
+
     new_village_in = payload.village.strip() if payload.village is not None else None
     new_route_in = payload.route.strip() if payload.route is not None else None
-    if new_village_in is not None or new_route_in is not None:
+    new_landmark_in = payload.landmark.strip() if payload.landmark is not None else None
+    new_district_in = payload.district.strip() if payload.district is not None else None
+    new_taluk_in = payload.taluk.strip() if payload.taluk is not None else None
+    new_state_in = payload.state.strip() if payload.state is not None else None
+    new_postal_in = payload.postal_code.strip() if payload.postal_code is not None else None
+    has_addr_update = any(
+        x is not None
+        for x in (new_village_in, new_route_in, new_landmark_in, new_district_in, new_taluk_in, new_state_in, new_postal_in)
+    )
+    if has_addr_update:
         if not c.addresses:
             v_val = new_village_in or ""
             r_val = new_route_in or ""
@@ -4213,10 +4286,12 @@ def update_admin_customer(
                     address_type="shipping",
                     address_line1=v_val or r_val or "—",
                     address_line2=r_val,
-                    landmark=r_val,
+                    landmark=(new_landmark_in or "")[:255] or None,
                     city=v_val or r_val,
-                    state="Karnataka",
-                    postal_code="",
+                    district=(new_district_in or "")[:100] or None,
+                    taluk=(new_taluk_in or "")[:100] or None,
+                    state=(new_state_in or "Karnataka")[:100],
+                    postal_code=(new_postal_in or "")[:20],
                     country="India",
                     is_default=True,
                 )
@@ -4227,21 +4302,40 @@ def update_admin_customer(
                     addr.city = new_village_in[:150]
                 if new_route_in is not None and new_route_in:
                     addr.address_line2 = new_route_in[:255]
-                    addr.landmark = new_route_in[:255]
+                if new_landmark_in is not None:
+                    addr.landmark = new_landmark_in[:255] or None
+                if new_district_in is not None:
+                    addr.district = new_district_in[:100] or None
+                if new_taluk_in is not None:
+                    addr.taluk = new_taluk_in[:100] or None
+                if new_state_in is not None and new_state_in:
+                    addr.state = new_state_in[:100]
+                if new_postal_in is not None:
+                    addr.postal_code = new_postal_in[:20]
 
     db.commit()
     db.refresh(c)
-    _, new_village, new_route = _customer_village_route(c)
+    addr0, new_village, new_route = _customer_village_route(c)
+    saved_kn = ""
+    if payload.name_kannada is not None:
+        saved_kn = payload.name_kannada.strip()[:200]
     return {
         "id": c.id,
         "name": c.display_name or c.first_name,
+        "name_kannada": saved_kn,
         "shop_name": c.company_name or c.display_name or c.first_name,
         "phone": c.phone,
         "email": c.email or "",
         "gstin": c.gstin or "",
+        "aadhaar_number": c.pan or "",
         "credit_limit": float(c.credit_limit or 0),
         "village": new_village,
         "route": new_route,
+        "landmark": (addr0.landmark or "") if addr0 else "",
+        "district": (addr0.district or "") if addr0 else "",
+        "taluk": (addr0.taluk or "") if addr0 else "",
+        "state": (addr0.state or "Karnataka") if addr0 else "Karnataka",
+        "postal_code": (addr0.postal_code or "") if addr0 else "",
     }
 
 

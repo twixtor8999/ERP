@@ -27,21 +27,35 @@ export const CustomerDetailView: React.FC<Props> = ({
   const [savingEdit, setSavingEdit] = useState(false);
   const [form, setForm] = useState({
     name: customer.name || "",
+    nameKn: customer.nameKn || "",
     shop: customer.shop || "",
     ph: customer.ph || "",
+    adh: customer.adh || "",
     village: customer.village || "",
     route: customer.route || "",
     gstin: customer.gstin || "",
+    lm: customer.lm || "",
+    district: customer.district || "",
+    taluka: customer.taluka || "",
+    state: customer.state || "Karnataka",
+    pincode: customer.pincode || "",
   });
 
   const openEditModal = () => {
     setForm({
       name: customer.name || "",
+      nameKn: customer.nameKn || "",
       shop: customer.shop || "",
       ph: customer.ph || "",
+      adh: customer.adh || "",
       village: customer.village || "",
       route: customer.route || "",
       gstin: customer.gstin || "",
+      lm: customer.lm || "",
+      district: customer.district || "",
+      taluka: customer.taluka || "",
+      state: customer.state || "Karnataka",
+      pincode: customer.pincode || "",
     });
     setEditOpen(true);
   };
@@ -56,21 +70,35 @@ export const CustomerDetailView: React.FC<Props> = ({
     try {
       const res = await apiClient.put(`/api/v1/admin/customers/${customer.id}`, {
         name: form.name.trim(),
+        name_kannada: form.nameKn.trim(),
         shop_name: form.shop.trim(),
         phone: form.ph.trim(),
+        aadhaar_number: form.adh.trim(),
         village: form.village.trim(),
         route: form.route.trim(),
         gstin: form.gstin.trim(),
+        landmark: form.lm.trim(),
+        district: form.district.trim(),
+        taluk: form.taluka.trim(),
+        state: form.state.trim(),
+        postal_code: form.pincode.trim(),
       });
       const d = res.data || {};
       onUpdated?.({
         ...customer,
         name: d.name || form.name.trim(),
+        nameKn: d.name_kannada ?? form.nameKn.trim(),
         shop: d.shop_name || form.shop.trim() || form.name.trim(),
         ph: d.phone || form.ph.trim(),
+        adh: d.aadhaar_number ?? form.adh.trim(),
         village: d.village ?? form.village.trim(),
         route: d.route ?? form.route.trim(),
         gstin: d.gstin ?? form.gstin.trim().toUpperCase(),
+        lm: d.landmark ?? form.lm.trim(),
+        district: d.district ?? form.district.trim(),
+        taluka: d.taluk ?? form.taluka.trim(),
+        state: d.state ?? form.state.trim(),
+        pincode: d.postal_code ?? form.pincode.trim(),
       });
       setRouteDraft(d.route ?? form.route.trim());
       setEditOpen(false);
@@ -324,8 +352,8 @@ export const CustomerDetailView: React.FC<Props> = ({
 
       {editOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
               <h3 className="text-sm font-bold text-slate-900">Edit Customer</h3>
               <button
                 type="button"
@@ -335,16 +363,28 @@ export const CustomerDetailView: React.FC<Props> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveCustomer} className="p-5 space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Customer Full Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
+            <form onSubmit={handleSaveCustomer} className="p-5 space-y-3 text-xs overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Customer Full Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Name in Kannada</label>
+                  <input
+                    type="text"
+                    value={form.nameKn}
+                    onChange={(e) => setForm({ ...form, nameKn: e.target.value })}
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Shop / Firm Name</label>
@@ -355,15 +395,27 @@ export const CustomerDetailView: React.FC<Props> = ({
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Mobile Number *</label>
-                <input
-                  type="text"
-                  required
-                  value={form.ph}
-                  onChange={(e) => setForm({ ...form, ph: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Mobile Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={form.ph}
+                    onChange={(e) => setForm({ ...form, ph: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Aadhaar Number</label>
+                  <input
+                    type="text"
+                    value={form.adh}
+                    onChange={(e) => setForm({ ...form, adh: e.target.value })}
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -389,6 +441,54 @@ export const CustomerDetailView: React.FC<Props> = ({
                       <option key={r} value={r} />
                     ))}
                   </datalist>
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Prominent Landmark</label>
+                <input
+                  type="text"
+                  value={form.lm}
+                  onChange={(e) => setForm({ ...form, lm: e.target.value })}
+                  placeholder="Optional"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Taluka</label>
+                  <input
+                    type="text"
+                    value={form.taluka}
+                    onChange={(e) => setForm({ ...form, taluka: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">District</label>
+                  <input
+                    type="text"
+                    value={form.district}
+                    onChange={(e) => setForm({ ...form, district: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">State</label>
+                  <input
+                    type="text"
+                    value={form.state}
+                    onChange={(e) => setForm({ ...form, state: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Pincode</label>
+                  <input
+                    type="text"
+                    value={form.pincode}
+                    onChange={(e) => setForm({ ...form, pincode: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
                 </div>
               </div>
               <div>
