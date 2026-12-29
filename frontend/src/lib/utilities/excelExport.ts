@@ -304,3 +304,183 @@ export function downloadExcelXlsx(
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+
+export interface XlsxSheetInput {
+  sheetName: string;
+  headers: string[];
+  rows: Array<Array<string | number>>;
+  summaryRow?: Array<string | number>;
+}
+
+export function downloadMultiSheetExcelXlsx(
+  filename: string,
+  sheets: XlsxSheetInput[],
+  options?: { plainNumbers?: boolean }
+): void {
+  if (!sheets.length) return;
+  if (sheets.length === 1) {
+    const s = sheets[0]!;
+    downloadExcelXlsx(filename, s.sheetName, s.headers, s.rows, s.summaryRow, options);
+    return;
+  }
+
+  const renderCell = (colIdx: number, rowNum: number, val: string | number, styleIdx: number) => {
+    const ref = `${colLetter(colIdx)}${rowNum}`;
+    if (typeof val === "number" && Number.isFinite(val)) {
+      return `<c r="${ref}" s="${styleIdx}" t="n"><v>${val}</v></c>`;
+    }
+    return `<c r="${ref}" s="${styleIdx}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(val)}</t></is></c>`;
+  };
+
+  const buildOneSheetXml = (s: XlsxSheetInput) => {
+    const allRows: Array<Array<string | number>> = [s.headers, ...s.rows];
+    if (s.summaryRow) allRows.push(s.summaryRow);
+    const colWidths = s.headers.map((h, colIdx) => {
+      let maxLen = String(h).length;
+      for (const r of allRows) {
+        const cellStr = String(r[colIdx] ?? "");
+        if (cellStr.length > maxLen) maxLen = cellStr.length;
+      }
+      return Math.min(50, Math.max(14, maxLen + 5));
+    });
+    const colsXml = colWidths
+      .map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`)
+      .join("");
+    const rowsXml = allRows
+      .map((rowVals, idx) => {
+        const rowNum = idx + 1;
+        const isHeader = idx === 0;
+        const isSummary = Boolean(s.summaryRow && idx === allRows.length - 1);
+        const heightAttr = isHeader ? ' ht="24" customHeight="1"' : ' ht="20" customHeight="1"';
+        const cellsXml = s.headers
+          .map((_, cIdx) => {
+            const val = rowVals[cIdx] ?? "";
+            const styleIdx = isHeader
+              ? 1
+              : isSummary
+              ? typeof val === "number"
+                ? 4
+                : 3
+              : typeof val === "number"
+              ? 2
+              : 0;
+            return renderCell(cIdx, rowNum, val, styleIdx);
+          })
+          .join("");
+        return `<row r="${rowNum}"${heightAttr}>${cellsXml}</row>`;
+      })
+      .join("");
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <cols>${colsXml}</cols>
+  <sheetData>${rowsXml}</sheetData>
+</worksheet>`;
+  };
+
+  const numberFormatCode = options?.plainNumbers ? "0" : "#,##0";
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="${numberFormatCode}"/>
+  </numFmts>
+  <fonts count="3">
+    <font><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF2563EB"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left style="thin"><color rgb="FFE2E8F0"/></left><right style="thin"><color rgb="FFE2E8F0"/></right><top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom></border>
+    <border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="medium"><color rgb="FF94A3B8"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom></border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="5">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>`;
+
+  const sheetOverrides = sheets
+    .map(
+      (_, i) =>
+        `  <Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join("\n");
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+${sheetOverrides}
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const sheetTags = sheets
+    .map(
+      (s, i) =>
+        `    <sheet name="${escapeXml(sanitizeSheetName(s.sheetName))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
+    )
+    .join("\n");
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+${sheetTags}
+  </sheets>
+</workbook>`;
+
+  const sheetRels = sheets
+    .map(
+      (_, i) =>
+        `  <Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+    )
+    .join("\n");
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${sheetRels}
+  <Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  const enc = new TextEncoder();
+  const entries = [
+    { name: "[Content_Types].xml", data: enc.encode(contentTypesXml) },
+    { name: "_rels/.rels", data: enc.encode(rootRelsXml) },
+    { name: "xl/workbook.xml", data: enc.encode(workbookXml) },
+    { name: "xl/_rels/workbook.xml.rels", data: enc.encode(workbookRelsXml) },
+    { name: "xl/styles.xml", data: enc.encode(stylesXml) },
+    ...sheets.map((s, i) => ({
+      name: `xl/worksheets/sheet${i + 1}.xml`,
+      data: enc.encode(buildOneSheetXml(s)),
+    })),
+  ];
+  const zipBytes = createStoreZip(entries);
+  const blob = new Blob([new Uint8Array(zipBytes).buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const safeFilename = filename.replace(/\.csv$/i, ".xlsx").endsWith(".xlsx")
+    ? filename.replace(/\.csv$/i, ".xlsx")
+    : `${filename}.xlsx`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = safeFilename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}

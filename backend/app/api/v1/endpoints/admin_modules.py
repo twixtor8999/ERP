@@ -15627,14 +15627,43 @@ def _build_hsn_gst_order_report_rows(
                 addr_map[a.customer_id] = a
 
     ret_by_order: dict[str, float] = {}
-    for oid, r_amt in db.execute(
-        select(SalesReturn.order_id, SalesReturn.total_amount).where(
+    ret_notes_by_order: dict[str, str] = {}
+    ret_item_by_id: dict[str, tuple[float, str]] = {}
+    ret_item_by_ov: dict[tuple[str, str], tuple[float, str]] = {}
+    for oid, r_amt, r_notes in db.execute(
+        select(SalesReturn.order_id, SalesReturn.total_amount, SalesReturn.notes).where(
             SalesReturn.organization_id == org_id,
             SalesReturn.order_id.in_(order_ids),
         )
     ).all():
         if oid and r_amt:
             ret_by_order[oid] = ret_by_order.get(oid, 0.0) + float(r_amt)
+        if oid and r_notes and oid not in ret_notes_by_order:
+            ret_notes_by_order[oid] = str(r_notes).strip()
+
+    for sr_oid, sri_item_id, sri_vid, sri_qty, sri_reason in db.execute(
+        select(
+            SalesReturn.order_id,
+            SalesReturnItem.order_item_id,
+            SalesReturnItem.product_variant_id,
+            SalesReturnItem.quantity,
+            SalesReturnItem.return_reason,
+        )
+        .join(SalesReturn, SalesReturnItem.sales_return_id == SalesReturn.id)
+        .where(
+            SalesReturn.organization_id == org_id,
+            SalesReturn.order_id.in_(order_ids),
+        )
+    ).all():
+        q_ret = float(sri_qty or 0)
+        rsn = (sri_reason or "").strip()
+        if sri_item_id:
+            prev_q, prev_r = ret_item_by_id.get(sri_item_id, (0.0, ""))
+            ret_item_by_id[sri_item_id] = (prev_q + q_ret, rsn or prev_r)
+        elif sr_oid and sri_vid:
+            k_ov = (sr_oid, sri_vid)
+            prev_q, prev_r = ret_item_by_ov.get(k_ov, (0.0, ""))
+            ret_item_by_ov[k_ov] = (prev_q + q_ret, rsn or prev_r)
 
     emp_by_name: dict[str, tuple[str, str]] = {}
     emp_by_id: dict[str, tuple[str, str, str]] = {}
@@ -15782,13 +15811,32 @@ def _build_hsn_gst_order_report_rows(
                 else ""
             )
             qty = float(oi.quantity or 0)
-            net_amt = round(float(oi.total_amount or (qty * float(oi.unit_price or 0))), 2)
+            gross_amt = round(float(oi.total_amount or (qty * float(oi.unit_price or 0))), 2)
+            unit_eff = (gross_amt / qty) if qty > 0 else float(oi.unit_price or 0)
+
+            ret_qty, ret_reason = ret_item_by_id.get(oi.id) or ret_item_by_ov.get(
+                (o.id, oi.product_variant_id or ""), (0.0, "")
+            )
+            if ((o.status or "").upper() == "RETURNED" or is_full_ret) and ret_qty <= 0:
+                ret_qty = qty
+            ret_qty = min(qty, max(0.0, ret_qty))
+            net_qty = max(0.0, round(qty - ret_qty, 4))
+            ret_amt = round(gross_amt if (qty > 0 and ret_qty >= qty) else (ret_qty * unit_eff), 2)
+            net_amt = round(max(0.0, gross_amt - ret_amt), 2)
 
             gst_rate = gst_percent(tc.tax_rate if (tc and tc.tax_rate is not None) else oi.tax_rate)
             cess_rate = float(tc.cess_rate or 0) if tc else 0.0
             taxable_val = round(net_amt / (1.0 + gst_rate / 100.0), 2) if gst_rate > 0 else net_amt
             tax_amt = round(net_amt - taxable_val, 2)
             half_tax = round(tax_amt / 2.0, 2)
+
+            ret_taxable = round(ret_amt / (1.0 + gst_rate / 100.0), 2) if gst_rate > 0 else ret_amt
+            ret_tax = round(ret_amt - ret_taxable, 2)
+            ret_half_tax = round(ret_tax / 2.0, 2)
+
+            eff_reason = ret_reason or ret_notes_by_order.get(o.id, "")
+            part_reason = eff_reason if (ret_qty > 0 and not is_full_ret) else ""
+            full_reason = eff_reason if (ret_qty > 0 and is_full_ret) else ""
 
             row_cash = round(o_cash, 2) if item_idx == 0 else 0
             row_bank = bank_name if (item_idx == 0 and o_qr > 0) else ""
@@ -15817,9 +15865,12 @@ def _build_hsn_gst_order_report_rows(
                 "Local Name": local_name,
                 "UOM": (uom.symbol or uom.name) if uom else "Unit",
                 "Quantity": qty,
-                "Move Back": 0,
+                "Return Qty": round(ret_qty, 4),
+                "Net Qty": net_qty,
+                "Return Amount": ret_amt,
+                "Move Back": round(ret_qty, 4),
                 "Prime Qty": 1,
-                "Total Prime Qty": qty,
+                "Total Prime Qty": net_qty,
                 "GST Rate": gst_rate,
                 "CESS Rate": cess_rate,
                 "Tax Amount": tax_amt,
@@ -15829,13 +15880,18 @@ def _build_hsn_gst_order_report_rows(
                 "CESS": 0,
                 "IGST Amount": 0,
                 "Net Amount": net_amt,
+                "Return Taxable Value": ret_taxable,
+                "Return Tax Amount": ret_tax,
+                "Return SGST Amount": ret_half_tax,
+                "Return CGST Amount": ret_half_tax,
+                "Return Reason": eff_reason,
                 "Cash Received": row_cash,
                 "Bank Name": row_bank,
                 "Bank Paid": row_qr,
                 "Partial Return Remarks": part_ret_rem,
-                "Reason for Partial Return Remarks": "",
+                "Reason for Partial Return Remarks": part_reason,
                 "Full Return Remarks": full_ret_rem,
-                "Reason for Full Return Remarks": "",
+                "Reason for Full Return Remarks": full_reason,
                 "Route": route,
                 "Pincode": pincode,
                 "ShopName": shop_name,
