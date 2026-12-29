@@ -437,6 +437,7 @@ export interface ApiRealtimeSku {
   salesReturn: number;
   splitIn: number;
   splitOut: number;
+  adjustment?: number;
   closing: number;
   baseClosing: number;
   cost: number;
@@ -461,6 +462,7 @@ export interface ApiStockMovementRow {
   salesReturn: number;
   splitIn: number;
   splitOut: number;
+  adjustment?: number;
   closing: number;
   cost: number;
   stockValue: number;

@@ -146,6 +146,7 @@ export function WholesaleRealtimeInventoryView() {
         acc.salesReturn += s.salesReturn;
         acc.splitIn += s.splitIn;
         acc.splitOut += s.splitOut;
+        acc.adjustment += s.adjustment || 0;
         acc.closing += s.closing;
         acc.punchOrders += s.punchOrders;
         acc.orderCancel += s.orderCancel;
@@ -161,6 +162,7 @@ export function WholesaleRealtimeInventoryView() {
         salesReturn: 0,
         splitIn: 0,
         splitOut: 0,
+        adjustment: 0,
         closing: 0,
         punchOrders: 0,
         orderCancel: 0,
@@ -216,6 +218,7 @@ export function WholesaleRealtimeInventoryView() {
         "Sales Return",
         "Split In",
         "Split Out",
+        "Adjustment",
         "Closing",
         "Punch Orders",
         "Order Cancel",
@@ -238,6 +241,7 @@ export function WholesaleRealtimeInventoryView() {
           s.salesReturn,
           s.splitIn,
           s.splitOut,
+          s.adjustment || 0,
           s.closing,
           s.punchOrders,
           s.orderCancel,
@@ -324,7 +328,7 @@ export function WholesaleRealtimeInventoryView() {
 
       {/* Formula note */}
       <div className="flex flex-wrap items-center gap-x-4 text-xs text-slate-600 italic">
-        <span>Closing = Opening + Purchase − Pur Return − Sales + Sales Return + Split In − Split Out</span>
+        <span>Closing = Opening + Purchase − Pur Return − Sales + Sales Return + Split In − Split Out + Adjustment</span>
         <span>•</span>
         <span>Available = Closing − Punch Orders</span>
       </div>
@@ -343,6 +347,7 @@ export function WholesaleRealtimeInventoryView() {
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Sales Return</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Split In</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Split Out</th>
+                <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Adjustment</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Closing</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right">Punch Orders (pending)</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-center">Order Cancel</th>
@@ -356,7 +361,7 @@ export function WholesaleRealtimeInventoryView() {
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {loading && skus.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="py-12 text-center text-slate-500 font-medium">
+                  <td colSpan={17} className="py-12 text-center text-slate-500 font-medium">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
                       <span className="text-xs">Loading live inventory from Railway PostgreSQL...</span>
@@ -365,7 +370,7 @@ export function WholesaleRealtimeInventoryView() {
                 </tr>
               ) : loadError && skus.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="py-10 text-center">
+                  <td colSpan={17} className="py-10 text-center">
                     <div className="flex flex-col items-center justify-center gap-2.5">
                       <AlertCircle className="w-5 h-5 text-rose-500" />
                       <span className="text-xs font-medium text-rose-700">{loadError}</span>
@@ -381,7 +386,7 @@ export function WholesaleRealtimeInventoryView() {
                 </tr>
               ) : filteredSkus.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="py-8 text-center text-slate-400">
+                  <td colSpan={17} className="py-8 text-center text-slate-400">
                     No SKUs found.
                   </td>
                 </tr>
@@ -414,6 +419,17 @@ export function WholesaleRealtimeInventoryView() {
                       </td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right">{s.splitIn}</td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right">{s.splitOut}</td>
+                      <td
+                        className={`py-2 px-2 border-r border-slate-100 text-right font-medium ${
+                          (s.adjustment || 0) > 0
+                            ? "text-emerald-700"
+                            : (s.adjustment || 0) < 0
+                            ? "text-rose-600"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        {(s.adjustment || 0) > 0 ? `+${s.adjustment}` : s.adjustment || 0}
+                      </td>
                       <td className="py-2 px-2 border-r border-slate-100 text-right font-bold text-slate-900">
                         {s.closing}
                       </td>
@@ -487,6 +503,17 @@ export function WholesaleRealtimeInventoryView() {
                   </td>
                   <td className="py-2.5 px-2 border-r border-slate-200 text-right">{totals.splitIn}</td>
                   <td className="py-2.5 px-2 border-r border-slate-200 text-right">{totals.splitOut}</td>
+                  <td
+                    className={`py-2.5 px-2 border-r border-slate-200 text-right ${
+                      totals.adjustment > 0
+                        ? "text-emerald-700"
+                        : totals.adjustment < 0
+                        ? "text-rose-600"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    {totals.adjustment > 0 ? `+${totals.adjustment}` : totals.adjustment}
+                  </td>
                   <td className="py-2.5 px-2 border-r border-slate-200 text-right">{totals.closing}</td>
                   <td className="py-2.5 px-2 border-r border-slate-200 text-right text-amber-700">
                     {totals.punchOrders}

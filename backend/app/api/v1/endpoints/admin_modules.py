@@ -12967,6 +12967,7 @@ def get_realtime_inventory(
         sal_ret = maps["sales_return"].get(key, 0.0)
         sp_in = maps["split_in"].get(key, 0.0)
         sp_out = maps["split_out"].get(key, 0.0)
+        adj = maps["adjustment"].get(key, 0.0)
         punch = maps["punch_pending"].get(key, 0.0)
         cancel = maps["order_cancel"].get(key, 0.0)
 
@@ -12988,6 +12989,7 @@ def get_realtime_inventory(
             "salesReturn": round(sal_ret, 2),
             "splitIn": round(sp_in, 2),
             "splitOut": round(sp_out, 2),
+            "adjustment": round(adj, 2),
             "closing": round(closing, 2),
             "baseClosing": round(closing, 2),
             "cost": round(cost, 2),
@@ -13135,6 +13137,7 @@ def get_stock_movements(
                     "salesReturn": round(sal_ret, 2),
                     "splitIn": round(sp_in, 2),
                     "splitOut": round(sp_out, 2),
+                    "adjustment": round(adj, 2),
                     "closing": round(day_closing, 2),
                     "cost": round(cost, 2),
                     "stockValue": round(day_closing * cost, 2),

@@ -68,6 +68,7 @@ export function WholesaleStockMovementView() {
               salesReturn: r.salesReturn,
               splitIn: r.splitIn,
               splitOut: r.splitOut,
+              adjustment: r.adjustment ?? 0,
               closing: r.closing,
               baseClosing: r.closing,
               cost: r.cost,
@@ -179,6 +180,7 @@ export function WholesaleStockMovementView() {
         acc.salesReturn += s.salesReturn;
         acc.splitIn += s.splitIn;
         acc.splitOut += s.splitOut;
+        acc.adjustment += s.adjustment || 0;
         acc.closing += s.closing;
         acc.stockValue += s.stockValue;
         acc.punchOrders += s.punchOrders;
@@ -194,6 +196,7 @@ export function WholesaleStockMovementView() {
         salesReturn: 0,
         splitIn: 0,
         splitOut: 0,
+        adjustment: 0,
         closing: 0,
         stockValue: 0,
         punchOrders: 0,
@@ -219,6 +222,7 @@ export function WholesaleStockMovementView() {
         "Sales Return",
         "Split In",
         "Split Out",
+        "Adjustment",
         "Closing",
         "Stock Value",
         "Punch Orders",
@@ -235,6 +239,7 @@ export function WholesaleStockMovementView() {
         s.salesReturn,
         s.splitIn,
         s.splitOut,
+        s.adjustment || 0,
         s.closing,
         s.stockValue,
         s.punchOrders,
@@ -251,6 +256,7 @@ export function WholesaleStockMovementView() {
         totals.salesReturn,
         totals.splitIn,
         totals.splitOut,
+        totals.adjustment,
         totals.closing,
         totals.stockValue,
         totals.punchOrders,
@@ -372,7 +378,7 @@ export function WholesaleStockMovementView() {
 
       {/* Formula Note */}
       <p className="text-xs text-slate-600 italic">
-        Closing = Opening + Purchase − Purchase Return − Sales + Sales Return + Split In − Split Out.
+        Closing = Opening + Purchase − Purchase Return − Sales + Sales Return + Split In − Split Out + Adjustment.
       </p>
 
       {/* Main Movement Ledger Table with fixed 7-8 visible rows internal scroll + persistent Total */}
@@ -391,6 +397,7 @@ export function WholesaleStockMovementView() {
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right bg-[#1e40af]">Sales Return</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right bg-[#1e40af]">Split In</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right bg-[#1e40af]">Split Out</th>
+                <th className="py-2.5 px-2 border-r border-blue-700/50 text-right bg-[#1e40af]">Adjustment</th>
                 <th className="py-2.5 px-2 border-r border-blue-700/50 text-right bg-[#1e40af]">Closing</th>
                 <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-right bg-[#1e40af]">Stock Value</th>
                 <th className="py-2.5 px-2.5 border-r border-blue-700/50 text-right bg-[#1e40af]">Punch Orders (pending)</th>
@@ -401,13 +408,13 @@ export function WholesaleStockMovementView() {
             <tbody className="divide-y divide-slate-100 text-slate-800">
               {loading ? (
                 <tr>
-                  <td colSpan={14} className="py-8 text-center text-slate-500 font-medium">
+                  <td colSpan={15} className="py-8 text-center text-slate-500 font-medium">
                     Loading live stock movements from Railway PostgreSQL...
                   </td>
                 </tr>
               ) : filteredMovementRows.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="py-8 text-center text-slate-400 italic">
+                  <td colSpan={15} className="py-8 text-center text-slate-400 italic">
                     No stock movement in this range.
                   </td>
                 </tr>
@@ -440,6 +447,17 @@ export function WholesaleStockMovementView() {
                     </td>
                     <td className="py-2 px-2 border-r border-slate-100 text-right">{s.splitIn}</td>
                     <td className="py-2 px-2 border-r border-slate-100 text-right">{s.splitOut}</td>
+                    <td
+                      className={`py-2 px-2 border-r border-slate-100 text-right font-medium ${
+                        (s.adjustment || 0) > 0
+                          ? "text-emerald-700"
+                          : (s.adjustment || 0) < 0
+                          ? "text-rose-600"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      {(s.adjustment || 0) > 0 ? `+${s.adjustment}` : s.adjustment || 0}
+                    </td>
                     <td className="py-2 px-2 border-r border-slate-100 text-right font-bold text-slate-900">
                       {s.closing}
                     </td>
@@ -496,6 +514,17 @@ export function WholesaleStockMovementView() {
                 </td>
                 <td className="py-2.5 px-2 border-r border-slate-200 text-right">{totals.splitIn}</td>
                 <td className="py-2.5 px-2 border-r border-slate-200 text-right">{totals.splitOut}</td>
+                <td
+                  className={`py-2.5 px-2 border-r border-slate-200 text-right font-bold ${
+                    totals.adjustment > 0
+                      ? "text-emerald-700"
+                      : totals.adjustment < 0
+                      ? "text-rose-600"
+                      : "text-slate-600"
+                  }`}
+                >
+                  {totals.adjustment > 0 ? `+${totals.adjustment}` : totals.adjustment}
+                </td>
                 <td className="py-2.5 px-2 border-r border-slate-200 text-right font-black text-slate-900">
                   {totals.closing}
                 </td>
