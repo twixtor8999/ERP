@@ -689,7 +689,7 @@ export function WholesaleOrdersPipelineView() {
   useEffect(() => {
     setItemReturns({});
     setDeliveryPaymentType("QR");
-    setDeliveryQrAmount("");
+    setDeliveryQrAmount(viewingOrder?.qrPaid && viewingOrder.qrPaid > 0 ? viewingOrder.qrPaid : "");
     setQrBoxFocused(false);
     setFullReturnRemarks("");
     setGeneratedQr(null);
@@ -2076,7 +2076,7 @@ export function WholesaleOrdersPipelineView() {
           )}
 
           {/* QR Payment Slip Upload & UTR Number */}
-          {(qrBoxFocused || qrAmountNum > 0 || Boolean(deliverySlipDataUrl) || Boolean(deliveryUtrNumber)) && (
+          {(deliveryPaymentType === "QR" || qrBoxFocused || qrAmountNum > 0 || Boolean(deliverySlipDataUrl) || Boolean(deliveryUtrNumber)) && (
             <div className="flex flex-wrap items-center gap-4 text-xs pt-3 border-t border-slate-100">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-slate-600">UTR Number:</span>
@@ -2336,6 +2336,66 @@ export function WholesaleOrdersPipelineView() {
             </table>
           </div>
         </div>
+
+        {/* Payment Details (for delivered / completed / report orders) */}
+        {(viewingOrder.stage === "completed" ||
+          (viewingOrder.qrPaid ?? 0) > 0 ||
+          (viewingOrder.cashPaid ?? 0) > 0 ||
+          Boolean(viewingOrder.utrNumber) ||
+          Boolean(viewingOrder.screenshotUrl)) && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-2.5">
+            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Payment Details</h4>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+              <div>
+                <span className="text-slate-500 font-semibold">Payment Mode: </span>
+                <span className="font-bold text-slate-900">
+                  {viewingOrder.paymentMode ||
+                    ((viewingOrder.qrPaid ?? 0) > 0 && (viewingOrder.cashPaid ?? 0) > 0
+                      ? "QR + Cash"
+                      : (viewingOrder.qrPaid ?? 0) > 0
+                      ? "QR"
+                      : "Cash")}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 font-semibold">QR Amount: </span>
+                <span className="font-mono font-bold text-emerald-700">
+                  ₹{Number(viewingOrder.qrPaid || 0).toLocaleString("en-IN")}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 font-semibold">Cash Amount: </span>
+                <span className="font-mono font-bold text-slate-900">
+                  ₹{Number(
+                    viewingOrder.cashPaid ??
+                      Math.max(0, effectiveViewingTotal - Number(viewingOrder.qrPaid || 0))
+                  ).toLocaleString("en-IN")}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500 font-semibold">UTR Number: </span>
+                <span className="font-mono font-bold text-slate-900">
+                  {viewingOrder.utrNumber || "—"}
+                </span>
+              </div>
+              {viewingOrder.screenshotUrl && (
+                <a
+                  href={viewingOrder.screenshotUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-blue-700 hover:underline font-semibold"
+                >
+                  <img
+                    src={viewingOrder.screenshotUrl}
+                    alt="QR payment slip"
+                    className="w-6 h-6 object-cover rounded border border-slate-300"
+                  />
+                  <span>View QR Slip</span>
+                </a>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Stage Movement History Trail (AISB v5.11 sth) */}
         {viewingOrder.history && viewingOrder.history.length > 0 && (
