@@ -4,6 +4,7 @@ import { ArrowLeft, Download, Search, X, History } from "lucide-react";
 import { toast } from "sonner";
 import { getIstDateString } from "@/lib/utilities/istTime";
 import { useAuthStore } from "@/stores/auth.store";
+import { useBranchStore } from "@/stores/branch.store";
 import { hasActionPermission } from "@/lib/permissions/screenAccess";
 import { INVENTORY_ACTION_CODES } from "@/features/roles/constants";
 import {
@@ -18,6 +19,10 @@ import {
 export function WholesaleStockMovementView() {
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
+  const activeBranch = useBranchStore((s) => s.activeBranch);
+  const isSecondaryBranch = Boolean(
+    activeBranch && activeBranch.code !== "BR-MAIN" && !activeBranch.isHeadquarters
+  );
   const canMovementExport = hasActionPermission(currentUser, INVENTORY_ACTION_CODES.MOVEMENT_EXPORT);
   const todayIso = getIstDateString();
   const defaultFromDate = useMemo(() => {
@@ -170,10 +175,15 @@ export function WholesaleStockMovementView() {
     );
   }, [movementRows, searchQuery]);
 
+  const rowOpening = (s: ApiStockMovementRow) =>
+    isSecondaryBranch ? Math.max(0, s.opening - s.punchOrders) : s.opening;
+  const rowClosing = (s: ApiStockMovementRow) =>
+    isSecondaryBranch ? Math.max(0, s.available) : s.closing;
+
   const totals = useMemo(() => {
     return filteredMovementRows.reduce(
       (acc, s) => {
-        acc.opening += s.opening;
+        acc.opening += rowOpening(s);
         acc.purchase += s.purchase;
         acc.purchaseReturn += s.purchaseReturn;
         acc.sales += s.sales;
@@ -181,7 +191,7 @@ export function WholesaleStockMovementView() {
         acc.splitIn += s.splitIn;
         acc.splitOut += s.splitOut;
         acc.adjustment += s.adjustment || 0;
-        acc.closing += s.closing;
+        acc.closing += rowClosing(s);
         acc.stockValue += s.stockValue;
         acc.punchOrders += s.punchOrders;
         acc.orderCancel += s.orderCancel;
@@ -204,7 +214,7 @@ export function WholesaleStockMovementView() {
         available: 0,
       }
     );
-  }, [filteredMovementRows]);
+  }, [filteredMovementRows, isSecondaryBranch]);
 
   const handleExport = () => {
     if (movementRows.length === 0) {
@@ -232,7 +242,7 @@ export function WholesaleStockMovementView() {
       ...filteredMovementRows.map((s) => [
         s.date,
         s.skuName,
-        s.opening,
+        rowOpening(s),
         s.purchase,
         s.purchaseReturn,
         s.sales,
@@ -240,7 +250,7 @@ export function WholesaleStockMovementView() {
         s.splitIn,
         s.splitOut,
         s.adjustment || 0,
-        s.closing,
+        rowClosing(s),
         s.stockValue,
         s.punchOrders,
         s.orderCancel,
@@ -378,7 +388,9 @@ export function WholesaleStockMovementView() {
 
       {/* Formula Note */}
       <p className="text-xs text-slate-600 italic">
-        Closing = Opening + Purchase − Purchase Return − Sales + Sales Return + Split In − Split Out + Adjustment.
+        {isSecondaryBranch
+          ? "Opening & Closing reflect Available Stock (Net Stock − Punch Orders)."
+          : "Closing = Opening + Purchase − Purchase Return − Sales + Sales Return + Split In − Split Out + Adjustment."}
       </p>
 
       {/* Main Movement Ledger Table with fixed 7-8 visible rows internal scroll + persistent Total */}
@@ -432,7 +444,7 @@ export function WholesaleStockMovementView() {
                     <td className="py-2 px-3 border-r border-slate-100 font-semibold text-blue-700 hover:underline">
                       {s.skuName}
                     </td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right">{s.opening}</td>
+                    <td className="py-2 px-2 border-r border-slate-100 text-right">{rowOpening(s)}</td>
                     <td className="py-2 px-2 border-r border-slate-100 text-right text-emerald-700 font-medium">
                       {s.purchase}
                     </td>
@@ -459,7 +471,7 @@ export function WholesaleStockMovementView() {
                       {(s.adjustment || 0) > 0 ? `+${s.adjustment}` : s.adjustment || 0}
                     </td>
                     <td className="py-2 px-2 border-r border-slate-100 text-right font-bold text-slate-900">
-                      {s.closing}
+                      {rowClosing(s)}
                     </td>
                     <td className="py-2 px-2.5 border-r border-slate-100 text-right font-medium text-slate-900 whitespace-nowrap">
                       ₹{s.stockValue.toLocaleString("en-IN")}
