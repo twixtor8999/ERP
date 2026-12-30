@@ -341,8 +341,17 @@ export function PlaceOrderWholesaleView() {
         .catch(() => toast.error("Could not load items. Please refresh the page."));
     };
     loadProducts();
+    const onVis = () => {
+      if (!document.hidden) loadProducts();
+    };
     window.addEventListener("inventory_updated", loadProducts);
-    return () => window.removeEventListener("inventory_updated", loadProducts);
+    window.addEventListener("focus", loadProducts);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("inventory_updated", loadProducts);
+      window.removeEventListener("focus", loadProducts);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, []);
 
   // Overlay live AVAILABLE stock from Realtime Inventory (Closing - Punch Orders) when present

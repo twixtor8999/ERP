@@ -1172,6 +1172,16 @@ def update_admin_product(
                 )
 
     db.commit()
+    if product.variants:
+        broadcast_inventory_updates_sync(
+            db=db,
+            org_id=current_user.organization_id,
+            branch_id=eff_branch_id,
+            event_type="INVENTORY_UPDATED",
+            variant_ids=[v.id for v in product.variants],
+            summary=f"Updated {product.name}",
+            actor_id=current_user.user_id,
+        )
     return {"message": "Product master updated successfully", "product_id": product.id}
 
 
@@ -13063,15 +13073,25 @@ def get_realtime_inventory(
             select(Branch.id).where(Branch.id == eff_branch_id, Branch.branch_code == "BR-MAIN")
         )
     )
-    if is_secondary_branch:
+    branch_sell_by_variant: dict[str, float] = {}
+    if is_secondary_branch and eff_branch_id:
         variant_rows = [(v, p) for (v, p) in variant_rows if v.id in balances]
+        for bps_vid, bps_price in db.execute(
+            select(BranchProductSetting.product_variant_id, BranchProductSetting.branch_selling_price).where(
+                BranchProductSetting.organization_id == org_id,
+                BranchProductSetting.branch_id == eff_branch_id,
+                BranchProductSetting.branch_selling_price.is_not(None),
+            )
+        ).all():
+            if bps_vid and bps_price is not None:
+                branch_sell_by_variant[bps_vid] = float(bps_price)
 
     rows = []
     for idx, (v, p) in enumerate(variant_rows, start=1):
         bal = balances.get(v.id)
         closing = bal["on_hand"] if bal else 0.0
         cost = bal["cost"] if bal and bal["cost"] > 0 else float(v.cost_price or 0)
-        price = float(v.selling_price or 0)
+        price = branch_sell_by_variant.get(v.id, float(v.selling_price or 0)) if is_secondary_branch else float(v.selling_price or 0)
         key = (today_iso, v.id)
 
         pur = maps["purchase"].get(key, 0.0)
