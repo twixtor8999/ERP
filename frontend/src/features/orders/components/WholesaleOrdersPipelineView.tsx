@@ -1456,27 +1456,32 @@ export function WholesaleOrdersPipelineView() {
     }
 
     if (type === "Dispatch PDF") {
-      const itemMap = new Map<string, { name: string; unit: string; qty: number; amount: number }>();
+      const itemMap = new Map<string, { name: string; unit: string; qty: number; amount: number; vehicles: Set<string> }>();
+      const allVehicles = new Set<string>();
       exportList.forEach((o) => {
+        const veh = (o.vehicleNo || "").trim();
+        if (veh) allVehicles.add(veh);
         o.items.forEach((it) => {
           const key = it.name;
-          const prev = itemMap.get(key) || { name: it.name, unit: it.unit || "Unit", qty: 0, amount: 0 };
+          const prev = itemMap.get(key) || { name: it.name, unit: it.unit || "Unit", qty: 0, amount: 0, vehicles: new Set<string>() };
           prev.qty += Number(it.qty) || 0;
           prev.amount += Number(it.amount ?? it.qty * it.price) || 0;
+          if (veh) prev.vehicles.add(veh);
           itemMap.set(key, prev);
         });
       });
+      const vehicleSummaryLabel = Array.from(allVehicles).join(", ") || "Unassigned";
       const rowsHtml = Array.from(itemMap.values())
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
         .map(
           (it, idx) =>
-            `<tr><td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${idx + 1}</td><td style="border:1px solid #cbd5e1;padding:6px;font-weight:600;">${it.name}</td><td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${it.qty} ${it.unit}</td><td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">₹${it.amount.toLocaleString("en-IN")}</td></tr>`
+            `<tr><td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${idx + 1}</td><td style="border:1px solid #cbd5e1;padding:6px;font-weight:600;">${it.name}</td><td style="border:1px solid #cbd5e1;padding:6px;">${Array.from(it.vehicles).join(", ") || "-"}</td><td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${it.qty} ${it.unit}</td><td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">₹${it.amount.toLocaleString("en-IN")}</td></tr>`
         )
         .join("");
       const win = window.open("", "_blank");
       if (win) {
         win.document.write(
-          `<!doctype html><html><head><title>Dispatch_Items_${fromDate}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:12px}th{background:#1d4ed8;color:#fff;padding:8px;text-align:left;border:1px solid #1e40af}</style></head><body><h2>Dispatch Summary (${fromDate} to ${toDate})</h2><p>Orders: ${exportList.length} · Total: ₹${exportList.reduce((s, o) => s + o.total, 0).toLocaleString("en-IN")}</p><button onclick="window.print()" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-bottom:10px;">Print / Save PDF</button><table><thead><tr><th style="width:45px;text-align:center;">#</th><th>Item Name</th><th style="text-align:center;">Total Qty</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`
+          `<!doctype html><html><head><title>Dispatch_Items_${fromDate}</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-top:12px}th{background:#1d4ed8;color:#fff;padding:8px;text-align:left;border:1px solid #1e40af}</style></head><body><h2>Dispatch Summary (${fromDate} to ${toDate})</h2><p>Vehicle(s): ${vehicleSummaryLabel} · Orders: ${exportList.length} · Total: ₹${exportList.reduce((s, o) => s + o.total, 0).toLocaleString("en-IN")}</p><button onclick="window.print()" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;margin-bottom:10px;">Print / Save PDF</button><table><thead><tr><th style="width:45px;text-align:center;">#</th><th>Item Name</th><th>Vehicle No</th><th style="text-align:center;">Total Qty</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`
         );
         win.document.close();
       }

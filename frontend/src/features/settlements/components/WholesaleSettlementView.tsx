@@ -1456,6 +1456,7 @@ export function WholesaleSettlementView() {
                 }
                 const rows = vehicleOrders.map((ord, idx) => [
                   idx + 1,
+                  targetVeh,
                   ord.invoiceNo || "",
                   ord.orderNo || "",
                   ord.customerName || "",
@@ -1472,9 +1473,9 @@ export function WholesaleSettlementView() {
                 downloadExcelXlsx(
                   `Settlement_${targetVeh}_Customer_${appliedFromDate}_to_${appliedToDate}.xlsx`,
                   "Customer Wise",
-                  ["Sl No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Return Amount", "QR", "Cash"],
+                  ["Sl No", "Vehicle No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Return Amount", "QR", "Cash"],
                   rows,
-                  ["Total", "", `${rows.length} orders`, "", "", totInv, totRet, totQr, totCash],
+                  ["Total", "", "", `${rows.length} orders`, "", "", totInv, totRet, totQr, totCash],
                   { plainNumbers: true }
                 );
                 toast.success(`Exported Customer wise (.xlsx · ${rows.length} orders)`);
@@ -1505,6 +1506,7 @@ export function WholesaleSettlementView() {
                     totalAmt += amt;
                     rows.push([
                       sl,
+                      targetVeh,
                       ord.customerName,
                       ord.village,
                       it.name || "Item",
@@ -1522,9 +1524,9 @@ export function WholesaleSettlementView() {
                 downloadExcelXlsx(
                   `Settlement_${targetVeh}_Items_${appliedFromDate}_to_${appliedToDate}.xlsx`,
                   "Item Wise",
-                  ["Sl", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"],
+                  ["Sl", "Vehicle No", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"],
                   rows,
-                  ["Total", "", "", `${rows.length} items`, "", totalQty, "", totalAmt],
+                  ["Total", "", "", "", `${rows.length} items`, "", totalQty, "", totalAmt],
                   { plainNumbers: true }
                 );
                 toast.success(`Exported Item wise (.xlsx · ${rows.length} items)`);
