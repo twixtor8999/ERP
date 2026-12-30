@@ -1454,18 +1454,43 @@ export function WholesaleSettlementView() {
                   toast.error("No orders to export for this vehicle");
                   return;
                 }
-                const rows = vehicleOrders.map((ord, idx) => [
-                  idx + 1,
-                  targetVeh,
-                  ord.invoiceNo || "",
-                  ord.orderNo || "",
-                  ord.customerName || "",
-                  ord.village || "",
-                  Number(ord.invoiceAmount) || 0,
-                  Number(ord.returnAmount) || 0,
-                  Number(ord.qr) || 0,
-                  Number(ord.cash) || 0,
-                ]);
+                const rows = vehicleOrders.map((ord, idx) => {
+                  const invAmt = Number(ord.invoiceAmount) || 0;
+                  const retAmt = Number(ord.returnAmount) || 0;
+                  const isFullOrderReturn =
+                    retAmt > 0 && (ord.status === "returned" || (invAmt > 0 && retAmt >= invAmt));
+                  const items = ord.items || [];
+                  const hasItemRet = items.some(
+                    (it: any) => (Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0) > 0
+                  );
+                  const returnedItemsList = items
+                    .map((it: any) => {
+                      const q = Number(it.qty ?? it.quantity) || 0;
+                      const rq = Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0;
+                      const effRq = rq > 0 ? rq : isFullOrderReturn && !hasItemRet ? q : 0;
+                      return effRq > 0 ? `${it.name || "Item"} (${effRq})` : "";
+                    })
+                    .filter(Boolean);
+                  const returnedItemsText =
+                    returnedItemsList.length > 0
+                      ? returnedItemsList.join(", ")
+                      : retAmt > 0
+                        ? "Returned"
+                        : "-";
+                  return [
+                    idx + 1,
+                    targetVeh,
+                    ord.invoiceNo || "",
+                    ord.orderNo || "",
+                    ord.customerName || "",
+                    ord.village || "",
+                    invAmt,
+                    returnedItemsText,
+                    retAmt,
+                    Number(ord.qr) || 0,
+                    Number(ord.cash) || 0,
+                  ];
+                });
                 const totInv = vehicleOrders.reduce((s, o) => s + (Number(o.invoiceAmount) || 0), 0);
                 const totRet = vehicleOrders.reduce((s, o) => s + (Number(o.returnAmount) || 0), 0);
                 const totQr = vehicleOrders.reduce((s, o) => s + (Number(o.qr) || 0), 0);
@@ -1473,9 +1498,9 @@ export function WholesaleSettlementView() {
                 downloadExcelXlsx(
                   `Settlement_${targetVeh}_Customer_${appliedFromDate}_to_${appliedToDate}.xlsx`,
                   "Customer Wise",
-                  ["Sl No", "Vehicle No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Return Amount", "QR", "Cash"],
+                  ["Sl No", "Vehicle No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Returned Items", "Return Amount", "QR", "Cash"],
                   rows,
-                  ["Total", "", "", `${rows.length} orders`, "", "", totInv, totRet, totQr, totCash],
+                  ["Total", "", "", `${rows.length} orders`, "", "", totInv, "", totRet, totQr, totCash],
                   { plainNumbers: true }
                 );
                 toast.success(`Exported Customer wise (.xlsx · ${rows.length} orders)`);
@@ -1493,17 +1518,31 @@ export function WholesaleSettlementView() {
                 const rows: Array<Array<string | number>> = [];
                 let sl = 0;
                 let totalQty = 0;
+                let totalRetQty = 0;
                 let totalAmt = 0;
+                let totalRetAmt = 0;
                 vehicleOrders.forEach((ord) => {
+                  const invAmt = Number(ord.invoiceAmount) || 0;
+                  const ordRetAmt = Number(ord.returnAmount) || 0;
+                  const isFullOrderReturn =
+                    ordRetAmt > 0 && (ord.status === "returned" || (invAmt > 0 && ordRetAmt >= invAmt));
                   const items = ord.items || [];
+                  const hasItemRet = items.some(
+                    (it: any) => (Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0) > 0
+                  );
                   items.forEach((it: any) => {
                     sl += 1;
                     const qty = Number(it.qty ?? it.quantity) || 0;
+                    const rawRetQty = Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0;
+                    const retQty = rawRetQty > 0 ? rawRetQty : isFullOrderReturn && !hasItemRet ? qty : 0;
                     const rate = Number(it.rate ?? it.price) || 0;
                     const amt = Number(it.amount ?? qty * rate) || 0;
+                    const retAmt = retQty * rate;
                     const unit = it.unit || String(it.name || "").split(" ").pop() || "Unit";
                     totalQty += qty;
+                    totalRetQty += retQty;
                     totalAmt += amt;
+                    totalRetAmt += retAmt;
                     rows.push([
                       sl,
                       targetVeh,
@@ -1512,8 +1551,10 @@ export function WholesaleSettlementView() {
                       it.name || "Item",
                       unit,
                       qty,
+                      retQty,
                       rate,
                       amt,
+                      retAmt,
                     ]);
                   });
                 });
@@ -1524,9 +1565,9 @@ export function WholesaleSettlementView() {
                 downloadExcelXlsx(
                   `Settlement_${targetVeh}_Items_${appliedFromDate}_to_${appliedToDate}.xlsx`,
                   "Item Wise",
-                  ["Sl", "Vehicle No", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Rate", "Total Amount"],
+                  ["Sl", "Vehicle No", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Returned Qty", "Rate", "Total Amount", "Return Amount"],
                   rows,
-                  ["Total", "", "", "", `${rows.length} items`, "", totalQty, "", totalAmt],
+                  ["Total", "", "", "", `${rows.length} items`, "", totalQty, totalRetQty, "", totalAmt, totalRetAmt],
                   { plainNumbers: true }
                 );
                 toast.success(`Exported Item wise (.xlsx · ${rows.length} items)`);
