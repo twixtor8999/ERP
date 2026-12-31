@@ -9757,22 +9757,40 @@ def get_crm_customer_360(
 
 
 def _apply_server_prices(
+    db: Session,
     items: list[QuickOrderItemPayload],
     resolved: dict[int, ProductVariant],
     org_id: str,
+    branch_id: str | None = None,
 ) -> None:
-    """Price every line from the catalogue; the browser's unit_price is never trusted.
+    """Price every line from the branch/catalogue price; the browser's unit_price is never trusted.
 
-    Also rejects products of another organisation and non-positive quantities. A product with no
-    selling price set keeps the submitted price only if it is positive (data gap, not a discount).
+    Uses BranchProductSetting.branch_selling_price for the order's branch when set so Main Branch
+    prices never leak into secondary branches. Also rejects products of another organisation and
+    non-positive quantities.
     """
+    branch_price_map: dict[str, Decimal] = {}
+    if branch_id and resolved:
+        v_ids = list({v.id for v in resolved.values()})
+        for vid, b_sell in db.execute(
+            select(BranchProductSetting.product_variant_id, BranchProductSetting.branch_selling_price).where(
+                BranchProductSetting.organization_id == org_id,
+                BranchProductSetting.branch_id == branch_id,
+                BranchProductSetting.product_variant_id.in_(v_ids),
+                BranchProductSetting.branch_selling_price.is_not(None),
+            )
+        ).all():
+            if b_sell is not None and Decimal(str(b_sell)) > Decimal("0"):
+                branch_price_map[vid] = Decimal(str(b_sell))
+
     for idx, it in enumerate(items):
         variant = resolved[idx]
         if variant.product is None or variant.product.organization_id != org_id:
             raise HTTPException(status_code=400, detail=f"Product not found: {it.product_name or it.variant_id}")
         if it.quantity <= Decimal("0"):
             raise HTTPException(status_code=400, detail="Item quantity must be greater than zero")
-        catalogue_price = Decimal(str(variant.selling_price or 0))
+        branch_price = branch_price_map.get(variant.id)
+        catalogue_price = branch_price if branch_price is not None else Decimal(str(variant.selling_price or 0))
         if catalogue_price > Decimal("0"):
             it.unit_price = catalogue_price
         elif it.unit_price <= Decimal("0"):
@@ -9971,7 +9989,7 @@ def place_crm_quick_order(
     if payload.paid_amount < Decimal("0.00"):
         raise HTTPException(status_code=400, detail="Paid amount cannot be negative")
     resolved_variants = _batch_resolve_order_variants(db, org_id, payload.items)
-    _apply_server_prices(payload.items, resolved_variants, org_id)
+    _apply_server_prices(db, payload.items, resolved_variants, org_id, branch_id=branch_id)
 
     # Same-Day Open Order Auto-Merge:
     # If caller specified merge_into_order_id, use it; otherwise automatically merge into

@@ -1149,7 +1149,7 @@ export function CrmTelecallerPortalPage() {
     },
   });
 
-  // When switching views, immediately refresh data corresponding to that view
+  // When switching views or active branch, immediately refresh data corresponding to that view
   useEffect(() => {
     if (activeView === "home" || activeView === "place-order" || activeView === "targets") {
       loadDashboardData(false);
@@ -1160,12 +1160,12 @@ export function CrmTelecallerPortalPage() {
     } else if (activeView === "order-status") {
       loadOrderStatus(orderStatusStartDate, orderStatusEndDate);
     }
-  }, [activeView]);
+  }, [activeView, activeBranch?.id]);
 
   const loadDashboardData = async (refreshCallings = false) => {
     const shouldFetchCallings = refreshCallings || !callingsFetchedRef.current;
 
-    apiClient
+    const summaryPromise = apiClient
       .get<TelecallerSummary & { branches?: Array<{ id: string; code: string; name: string; isHeadquarters?: boolean }> }>("/api/v1/admin/crm/telecaller/summary")
       .then((res) => {
         if (res.data) {
@@ -1181,6 +1181,10 @@ export function CrmTelecallerPortalPage() {
         }
       })
       .catch(() => { });
+
+    if (!useBranchStore.getState().activeBranch) {
+      await summaryPromise;
+    }
 
     apiClient
       .get<IncentiveProduct[]>("/api/v1/admin/crm/incentive-products")
