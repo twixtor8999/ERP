@@ -125,6 +125,12 @@ function readAndCompressSlipImage(file: File): Promise<string> {
   });
 }
 
+function cleanManualUtr(raw?: string | null): string {
+  const v = (raw || "").trim();
+  if (!v || /^(pos-|crm-|idem-|ord-|inv-|pay-)/i.test(v)) return "";
+  return v;
+}
+
 function safeSavePipelineOrders(_list: PipelineOrder[]): boolean {
   // Orders are persisted directly in Railway PostgreSQL via /api/v1/admin/crm/orders
   return true;
@@ -520,7 +526,7 @@ export function WholesaleOrdersPipelineView() {
               qrPaid: existing?.qrPaid ?? (typeof bo.qr_paid === "number" ? bo.qr_paid : undefined),
               returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : existing?.returnAmount,
               totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
-              utrNumber: existing?.utrNumber || bo.utr_number || undefined,
+              utrNumber: cleanManualUtr(existing?.utrNumber) || cleanManualUtr(bo.utr_number) || undefined,
               screenshotUrl: existing?.screenshotUrl,
               packedConfirmedAt:
                 bo.packed_confirmed && bo.packed_confirmed !== "—"
@@ -694,9 +700,10 @@ export function WholesaleOrdersPipelineView() {
     setFullReturnRemarks("");
     setGeneratedQr(null);
     setQrSecondsLeft(0);
-    setDeliveryUtrNumber(viewingOrder?.utrNumber || "");
-    setDeliverySlipDataUrl(viewingOrder?.screenshotUrl || "");
-    setDeliverySlipName(viewingOrder?.screenshotUrl ? "Uploaded slip" : "");
+    const initSlip = viewingOrder?.screenshotUrl || "";
+    setDeliverySlipDataUrl(initSlip);
+    setDeliverySlipName(initSlip ? "Uploaded slip" : "");
+    setDeliveryUtrNumber(initSlip ? cleanManualUtr(viewingOrder?.utrNumber) : "");
   }, [viewingOrder?.id]);
 
   // Immediately exit any open order/drilldown view when switching Orders tabs from sidebar
@@ -1709,9 +1716,15 @@ export function WholesaleOrdersPipelineView() {
         toast.error("Please complete payment before marking delivered.");
         return;
       }
-      if (qrPaid > 0 && !deliveryUtrNumber.trim() && !deliverySlipDataUrl) {
-        toast.error("Please enter UTR Number or upload QR Payment Slip for QR payment.");
-        return;
+      if (qrPaid > 0) {
+        if (!deliverySlipDataUrl) {
+          toast.error("Please attach the QR payment proof before entering UTR Number.");
+          return;
+        }
+        if (!cleanManualUtr(deliveryUtrNumber)) {
+          toast.error("Please enter the UTR Number manually before marking the order as complete.");
+          return;
+        }
       }
 
       const dStr = getIstDateString().split("-").reverse().join("-");
@@ -1740,7 +1753,7 @@ export function WholesaleOrdersPipelineView() {
             ? "QR"
             : "Cash";
 
-      const cleanUtr = deliveryUtrNumber.trim();
+      const cleanUtr = qrPaid > 0 && deliverySlipDataUrl ? cleanManualUtr(deliveryUtrNumber) : "";
       const nextStage = (isFullReturn ? "return" : "completed") as PipelineOrder["stage"];
       setOrders(prev => {
         const updated = prev.map(o =>
@@ -2081,16 +2094,21 @@ export function WholesaleOrdersPipelineView() {
           )}
 
           {/* QR Payment Slip Upload & UTR Number */}
-          {(deliveryPaymentType === "QR" || qrBoxFocused || qrAmountNum > 0 || Boolean(deliverySlipDataUrl) || Boolean(deliveryUtrNumber)) && (
+          {(deliveryPaymentType === "QR" || qrBoxFocused || qrAmountNum > 0 || Boolean(deliverySlipDataUrl)) && (() => {
+            const canEnterUtr = (deliveryPaymentType === "QR" || qrAmountNum > 0) && Boolean(deliverySlipDataUrl);
+            return (
             <div className="flex flex-wrap items-center gap-4 text-xs pt-3 border-t border-slate-100">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-slate-600">UTR Number:</span>
                 <input
                   type="text"
-                  placeholder="Enter UTR / Ref No"
-                  value={deliveryUtrNumber}
+                  disabled={!canEnterUtr}
+                  placeholder={canEnterUtr ? "Enter UTR / Ref No manually" : "Select QR & attach proof first"}
+                  value={canEnterUtr ? deliveryUtrNumber : ""}
                   onChange={(e) => setDeliveryUtrNumber(e.target.value)}
-                  className="w-48 px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className={`w-52 px-2.5 py-1 text-xs border border-slate-300 rounded-md font-mono focus:outline-none focus:ring-1 focus:ring-blue-500 ${
+                    canEnterUtr ? "bg-white text-slate-900" : "bg-slate-100 text-slate-400 cursor-not-allowed"
+                  }`}
                 />
               </div>
 
@@ -2137,6 +2155,7 @@ export function WholesaleOrdersPipelineView() {
                       onClick={() => {
                         setDeliverySlipDataUrl("");
                         setDeliverySlipName("");
+                        setDeliveryUtrNumber("");
                       }}
                       className="text-slate-400 hover:text-rose-600 cursor-pointer"
                       title="Remove slip"
@@ -2147,7 +2166,8 @@ export function WholesaleOrdersPipelineView() {
                 )}
               </div>
             </div>
-          )}
+            );
+          })()}
         </div>
         )}
 

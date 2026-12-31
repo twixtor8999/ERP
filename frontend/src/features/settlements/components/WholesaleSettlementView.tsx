@@ -459,7 +459,10 @@ export function WholesaleSettlementView() {
           qrPaid: typeof bo.qr_paid === "number" ? bo.qr_paid : undefined,
           returnAmount: typeof bo.return_amount === "number" ? bo.return_amount : undefined,
           totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : undefined,
-          utrNumber: bo.utr_number || undefined,
+          utrNumber:
+            bo.utr_number && !/^(pos-|crm-|idem-|ord-|inv-|pay-)/i.test(String(bo.utr_number).trim())
+              ? String(bo.utr_number).trim()
+              : undefined,
           screenshotUrl: bo.screenshot_url || undefined,
           items: Array.isArray(bo.items)
             ? bo.items.map((it: any) => ({

@@ -11421,13 +11421,23 @@ def get_crm_orders_status(
             "delivered": delivered_str,
             "payment_method": o.payment_method or "CASH",
             "payment_status": o.payment_status or "UNPAID",
-            "utr_number": o.payment_transaction_id or pt_utr_by_order.get(o.id),
+            "utr_number": _clean_manual_utr(o.payment_transaction_id) or _clean_manual_utr(pt_utr_by_order.get(o.id)),
             "screenshot_url": _extract_delivery_note_tag(o.delivery_notes, "SLIP") or pt_img_by_order.get(o.id),
             "delivery_notes": o.delivery_notes,
             "items": items_by_order.get(o.id, []),
         })
     set_cached_crm_orders(cache_key, results)
     return results
+
+
+def _clean_manual_utr(raw: str | None) -> str | None:
+    """Return UTR only when manually entered, filtering internal idempotency keys (pos-, crm-, etc.)."""
+    val = (raw or "").strip()
+    if not val:
+        return None
+    if val.lower().startswith(("pos-", "crm-", "idem-", "ord-", "inv-", "pay-")):
+        return None
+    return val
 
 
 def _extract_delivery_note_tag(notes: str | None, tag: str) -> str | None:
@@ -11735,8 +11745,9 @@ def update_crm_order_stage(
                 order.delivery_notes, "PAY", f"cash={cash_val:.2f};qr={qr_val:.2f};ret={ret_val:.2f}"
             )
 
-        if payload.utr_number and payload.utr_number.strip():
-            order.payment_transaction_id = payload.utr_number.strip()[:100]
+        clean_utr = _clean_manual_utr(payload.utr_number)
+        if clean_utr:
+            order.payment_transaction_id = clean_utr[:100]
 
         if payload.screenshot_url and payload.screenshot_url.strip():
             _store_order_qr_slip(order, payload.screenshot_url)
@@ -11891,6 +11902,22 @@ def update_crm_order_stage(
             order.delivery_started_at = now_utc
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
         elif stage == "completed":
+            eff_qr_paid = float(payload.qr_paid or 0)
+            if eff_qr_paid > 0:
+                has_qr_slip = bool(
+                    (payload.screenshot_url and payload.screenshot_url.strip())
+                    or _extract_delivery_note_tag(order.delivery_notes, "SLIP")
+                )
+                if not has_qr_slip:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="QR payment proof must be attached before entering UTR and completing the order.",
+                    )
+                if not (clean_utr or _clean_manual_utr(order.payment_transaction_id)):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Manual UTR Number is required before marking a QR order as complete.",
+                    )
             order.status = "DELIVERED"
             order.delivered_at = now_utc
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
