@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Search, Award } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import { useBranchStore } from "@/stores/branch.store";
 import { fetchSettlements } from "@/lib/api/apiService";
 import { getIstDateString, isDateInRange, normalizeDateToIso } from "@/lib/utilities/istTime";
 import { IstLiveClockText } from "@/lib/utilities/IstLiveClockText";
@@ -294,6 +295,7 @@ type SubViewType = "none" | "sales" | "villages" | "callings" | "returns" | "obs
 
 export function BusinessDashboardView() {
   const navigate = useNavigate();
+  const activeBranchId = useBranchStore((s) => s.activeBranch?.id || "");
 
   const [fromDate, setFromDate] = useState(() => getIstDateString());
   const [toDate, setToDate] = useState(() => getIstDateString());
@@ -311,7 +313,7 @@ export function BusinessDashboardView() {
   const [apiSettlementRows, setApiSettlementRows] = useState<SettlementRow[]>([]);
 
   // Sync real-time orders & settlements directly from backend database
-  const syncLiveBackendOrders = useCallback(async () => {
+  const syncLiveBackendOrders = useCallback(async (forceCrmSync = false) => {
     try {
       fetchSettlements()
         .then((dbList) => {
@@ -348,12 +350,12 @@ export function BusinessDashboardView() {
 
       const [res] = await Promise.all([
         apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000"),
-        syncBackendCrmOrders(),
+        syncBackendCrmOrders(forceCrmSync),
         syncBackendCrmStaff(),
         loadEmployeesFromApi().catch(() => []),
         fetchLiveSkuProducts().catch(() => []),
       ]);
-      if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+      if (res.data && Array.isArray(res.data)) {
         const existingPipeline = getStoredPipelineOrders();
         const prevMap = new Map<string, any>(
           existingPipeline.map((o: any) => [o.orderNo, o])
@@ -425,7 +427,7 @@ export function BusinessDashboardView() {
           prevMap.delete(orderNo);
         }
 
-        const nextPipeline = [...merged, ...Array.from(prevMap.values())];
+        const nextPipeline = merged;
         memDashboardPipelineOrders = nextPipeline;
         setStaffList(
           getDynamicStaffList(appliedDateRangeRef.current.from, appliedDateRangeRef.current.to)
@@ -438,8 +440,12 @@ export function BusinessDashboardView() {
   }, []);
 
   useEffect(() => {
-    syncLiveBackendOrders();
-  }, [syncLiveBackendOrders]);
+    memDashboardPipelineOrders = [];
+    memDashboardSettlements = [];
+    setApiSettlementRows([]);
+    setDataRevision((v) => v + 1);
+    syncLiveBackendOrders(true);
+  }, [syncLiveBackendOrders, activeBranchId]);
 
   useEffect(() => {
     let lastFocusRefresh = 0;

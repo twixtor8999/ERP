@@ -581,7 +581,7 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
       const res = await apiClient.get<any[]>("/api/v1/admin/crm/orders?limit=5000");
       _lastBackendCrmSyncAt = Date.now();
 
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         const prevMap = new Map<string, any>(
           _memPipelineOrders.map((o: any) => [o.orderNo, o])
         );
@@ -674,7 +674,7 @@ export async function syncBackendCrmOrders(force = false): Promise<CrmOrderRecor
           prevMap.delete(orderNo);
         }
 
-        _memPipelineOrders = [...merged, ...Array.from(prevMap.values())];
+        _memPipelineOrders = merged;
         _crmOrdersCacheDirty = true;
       }
     } catch {
