@@ -12833,12 +12833,37 @@ def _aggregate_daily_order_and_movement_maps(
     variant_id: str | None = None,
 ) -> dict[str, Any]:
     """Aggregate daily sales, returns, pending punch orders, cancellations, purchases, transfers, and splits."""
+    ref_stmt = select(
+        StockMovement.reference_id,
+        StockMovement.movement_type,
+    ).where(
+        StockMovement.organization_id == org_id,
+        StockMovement.movement_type.in_(("SALES_FINALIZATION", "RETURN", "SALES_RETURN")),
+        StockMovement.reference_id.is_not(None),
+    )
+    if branch_id:
+        ref_stmt = ref_stmt.where(StockMovement.branch_id == branch_id)
+    elif allowed_branch_ids:
+        ref_stmt = ref_stmt.where(StockMovement.branch_id.in_(allowed_branch_ids))
+    if variant_id and variant_id != "all":
+        ref_stmt = ref_stmt.where(StockMovement.product_variant_id == variant_id)
+    finalized_order_ids: set[str] = set()
+    returned_order_ids: set[str] = set()
+    for ref_id, m_type in db.execute(ref_stmt.distinct()).all():
+        if not ref_id:
+            continue
+        if (m_type or "").upper() == "SALES_FINALIZATION":
+            finalized_order_ids.add(ref_id)
+        else:
+            returned_order_ids.add(ref_id)
+
     stmt = (
         select(
+            Order.id,
             Order.order_date,
             Order.status,
             OrderItem.product_variant_id,
-            func.coalesce(func.sum(OrderItem.quantity), 0),
+            OrderItem.quantity,
         )
         .join(OrderItem, OrderItem.order_id == Order.id)
         .where(Order.organization_id == org_id)
@@ -12853,7 +12878,6 @@ def _aggregate_daily_order_and_movement_maps(
         stmt = stmt.where(Order.order_date >= start_date)
     if end_date:
         stmt = stmt.where(Order.order_date <= end_date)
-    stmt = stmt.group_by(Order.order_date, Order.status, OrderItem.product_variant_id)
 
     sales: dict[tuple[str, str], float] = {}
     order_returned_fallback: dict[tuple[str, str], float] = {}
@@ -12862,7 +12886,7 @@ def _aggregate_daily_order_and_movement_maps(
     order_cancel: dict[tuple[str, str], float] = {}
     dates_with_activity: set[str] = set()
 
-    for o_date, o_status, var_id, qty in db.execute(stmt).all():
+    for o_id, o_date, o_status, var_id, qty in db.execute(stmt).all():
         if not o_date or not var_id:
             continue
         d_iso = o_date.isoformat()
@@ -12874,10 +12898,13 @@ def _aggregate_daily_order_and_movement_maps(
         if st == "cancelled":
             order_cancel[key] = order_cancel.get(key, 0.0) + q_val
         elif st in ("returned", "return"):
-            sales[key] = sales.get(key, 0.0) + q_val
-            order_returned_fallback[key] = order_returned_fallback.get(key, 0.0) + q_val
+            if o_id not in finalized_order_ids:
+                sales[key] = sales.get(key, 0.0) + q_val
+            if o_id not in returned_order_ids:
+                order_returned_fallback[key] = order_returned_fallback.get(key, 0.0) + q_val
         elif st in ("dispatched", "out_for_delivery", "out for delivery", "delivered", "completed"):
-            sales[key] = sales.get(key, 0.0) + q_val
+            if o_id not in finalized_order_ids:
+                sales[key] = sales.get(key, 0.0) + q_val
         else:
             punch_pending[key] = punch_pending.get(key, 0.0) + q_val
 
@@ -12963,6 +12990,8 @@ def _aggregate_daily_order_and_movement_maps(
 
         if (mt in ("RETURN", "SALES_RETURN") and m_ref != "ORDER_CANCEL") or m_ref == "ORDER_RETURN":
             mv_sales_return[key] = mv_sales_return.get(key, 0.0) + abs(q_val)
+        elif mt == "SALES_FINALIZATION":
+            sales[key] = sales.get(key, 0.0) + abs(q_val)
         elif mt in ("IN", "PURCHASE"):
             purchase[key] = purchase.get(key, 0.0) + abs(q_val)
         elif mt == "PURCHASE_RETURN":
@@ -12980,11 +13009,10 @@ def _aggregate_daily_order_and_movement_maps(
         elif mt == "ADJUSTMENT":
             adjustment[key] = adjustment.get(key, 0.0) + q_val
 
-    # Avoid double-counting: prefer authoritative StockMovement sales returns; fall back to Order status only if no movement exists
+    # Merge authoritative StockMovement sales returns with legacy-order fallback (already filtered by returned_order_ids)
     sales_return: dict[tuple[str, str], float] = dict(mv_sales_return)
     for k, ord_ret in order_returned_fallback.items():
-        if k not in sales_return:
-            sales_return[k] = ord_ret
+        sales_return[k] = sales_return.get(k, 0.0) + ord_ret
 
     return {
         "sales": sales,
