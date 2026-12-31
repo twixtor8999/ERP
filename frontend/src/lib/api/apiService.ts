@@ -643,7 +643,7 @@ export async function adjustInventoryStock(
   variantId: string,
   newClosing: number,
   reason?: string
-): Promise<{ success: boolean; closing: number; delta: number }> {
+): Promise<{ success: boolean; closing: number; reserved?: number; available?: number; delta: number }> {
   const res = await apiClient.post("/api/v1/admin/inventory/adjust", {
     variant_id: variantId,
     new_closing: newClosing,

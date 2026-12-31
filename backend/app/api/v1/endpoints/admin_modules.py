@@ -13420,38 +13420,49 @@ def adjust_inventory_stock(
         raise HTTPException(status_code=404, detail="Stock balance record not found for SKU")
 
     old_qty = Decimal(sb.quantity_on_hand or 0)
+    reserved_qty = Decimal(sb.quantity_reserved or 0)
     delta = payload.new_closing - old_qty
     sb.quantity_on_hand = payload.new_closing
-    sb.quantity_available = max(Decimal("0.00"), payload.new_closing - Decimal(sb.quantity_reserved or 0))
+    sb.quantity_available = max(Decimal("0.00"), payload.new_closing - reserved_qty)
     sb.total_value = sb.quantity_on_hand * Decimal(sb.average_unit_cost or 0)
 
-    db.add(
-        StockMovement(
-            id=str(uuid.uuid4()),
-            organization_id=org_id,
-            branch_id=sb.branch_id,
-            warehouse_id=sb.warehouse_id,
-            product_variant_id=sb.product_variant_id,
-            movement_type="ADJUSTMENT",
-            quantity=delta,
-            unit_cost=sb.average_unit_cost or Decimal("0.00"),
-            reference_type="MANUAL_ADJUSTMENT",
-            reference_id=current_user.user_id,
-            notes=payload.reason or f"Manual adjustment from {old_qty} to {payload.new_closing}",
+    if delta != 0:
+        db.add(
+            StockMovement(
+                id=str(uuid.uuid4()),
+                organization_id=org_id,
+                branch_id=sb.branch_id,
+                warehouse_id=sb.warehouse_id,
+                product_variant_id=sb.product_variant_id,
+                movement_type="ADJUSTMENT",
+                quantity=delta,
+                unit_cost=sb.average_unit_cost or Decimal("0.00"),
+                reference_type="MANUAL_ADJUSTMENT",
+                reference_id=current_user.user_id,
+                notes=payload.reason or f"Manual adjustment from {old_qty} to {payload.new_closing}",
+            )
         )
-    )
-    db.commit()
-    broadcast_inventory_updates_sync(
-        db=db,
-        org_id=org_id,
-        branch_id=sb.branch_id,
-        event_type="INVENTORY_ADJUSTED",
-        variant_ids=[sb.product_variant_id],
-        summary=f"Manual stock adjustment ({old_qty} -> {payload.new_closing})",
-        actor_id=current_user.user_id,
-        extra_data={"delta": float(delta)},
-    )
-    return {"success": True, "variant_id": payload.variant_id, "closing": float(sb.quantity_on_hand), "delta": float(delta)}
+        db.commit()
+        broadcast_inventory_updates_sync(
+            db=db,
+            org_id=org_id,
+            branch_id=sb.branch_id,
+            event_type="INVENTORY_ADJUSTED",
+            variant_ids=[sb.product_variant_id],
+            summary=f"Manual stock adjustment ({old_qty} -> {payload.new_closing})",
+            actor_id=current_user.user_id,
+            extra_data={"delta": float(delta)},
+        )
+    else:
+        db.commit()
+    return {
+        "success": True,
+        "variant_id": payload.variant_id,
+        "closing": float(sb.quantity_on_hand),
+        "reserved": float(reserved_qty),
+        "available": float(sb.quantity_available),
+        "delta": float(delta),
+    }
 
 
 class StockSplitItemPayload(BaseModel):

@@ -198,10 +198,31 @@ export function WholesaleRealtimeInventoryView() {
       return;
     }
 
+    if (newQty === editingSku.closing) {
+      if (editingSku.punchOrders > 0) {
+        const avail = Math.max(0, editingSku.closing - editingSku.punchOrders);
+        toast.info(`No change — On Hand is already ${editingSku.closing}`, {
+          description: `${editingSku.punchOrders} qty is reserved in Punch Orders, so Available stock is ${avail}.`,
+        });
+      } else {
+        toast.info(`Stock of ${editingSku.name} is already ${newQty} — no change needed`);
+      }
+      setEditingSku(null);
+      return;
+    }
+
     try {
-      await adjustInventoryStock(editingSku.variantId, newQty, adjustReason);
+      const res = await adjustInventoryStock(editingSku.variantId, newQty, adjustReason);
       await syncRealtime();
-      toast.success(`Stock of ${editingSku.name} adjusted to ${newQty} in Railway DB`);
+      const reservedQty = res?.reserved ?? editingSku.punchOrders;
+      const availQty = res?.available ?? Math.max(0, newQty - reservedQty);
+      if (reservedQty > 0) {
+        toast.warning(`Stock On Hand adjusted to ${newQty}`, {
+          description: `${reservedQty} qty is reserved in Punch Orders, so Available stock is ${availQty}.`,
+        });
+      } else {
+        toast.success(`Stock of ${editingSku.name} adjusted to ${newQty}`);
+      }
       setEditingSku(null);
     } catch {
       toast.error("Failed to save stock adjustment to Railway DB");
@@ -564,11 +585,20 @@ export function WholesaleRealtimeInventoryView() {
             </div>
 
             <form onSubmit={handleSaveAdjust} className="p-4 space-y-4">
+              <div className="bg-slate-50 border border-slate-200 rounded p-2.5 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <span>On Hand: <b className="text-slate-900">{editingSku.closing}</b></span>
+                <span>Reserved: <b className="text-amber-700">{editingSku.punchOrders}</b></span>
+                <span>Available: <b className="text-emerald-700">{Math.max(0, editingSku.closing - editingSku.punchOrders)}</b></span>
+              </div>
+              {editingSku.punchOrders > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded p-2.5 text-[11px] text-amber-900">
+                  <b>Note:</b> {editingSku.punchOrders} qty is currently reserved in Punch Orders (Confirmed/Packed). Setting On Hand to{" "}
+                  <b>{Number(adjustedStock) || 0}</b> will make Available ={" "}
+                  <b>{Math.max(0, (Number(adjustedStock) || 0) - editingSku.punchOrders)}</b>.
+                </div>
+              )}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Current Stock: <span className="font-bold text-slate-900">{editingSku.closing}</span>
-                </label>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">New Stock Count</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">New On-Hand Stock Count</label>
                 <input
                   type="number"
                   required
