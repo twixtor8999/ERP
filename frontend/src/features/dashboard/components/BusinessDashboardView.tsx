@@ -441,7 +441,6 @@ export function BusinessDashboardView() {
 
   useEffect(() => {
     memDashboardPipelineOrders = [];
-    memDashboardSettlements = [];
     setApiSettlementRows([]);
     setDataRevision((v) => v + 1);
     syncLiveBackendOrders(true);
