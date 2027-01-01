@@ -899,6 +899,151 @@ export function WholesaleSettlementView() {
     return { rows, overallSales, overallReturned, overallDieselToll, overallVehDriver, overallExpenses, overallProfit };
   }, [filteredRows, vehicleProfitExpenses, pageSearch]);
 
+  const exportCustomerWiseXlsx = (
+    entries: Array<{ vehicleNumber: string; order: SettlementInvoiceOrder }>,
+    filename: string
+  ) => {
+    if (entries.length === 0) {
+      toast.error("No orders to export");
+      return;
+    }
+    const rows = entries.map(({ vehicleNumber, order: ord }, idx) => {
+      const invAmt = Number(ord.invoiceAmount) || 0;
+      const retAmt = Number(ord.returnAmount) || 0;
+      const isFullOrderReturn =
+        retAmt > 0 && (ord.status === "returned" || (invAmt > 0 && retAmt >= invAmt));
+      const items = ord.items || [];
+      const hasItemRet = items.some(
+        (it: any) => (Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0) > 0
+      );
+      const returnedItemsList = items
+        .map((it: any) => {
+          const q = Number(it.qty ?? it.quantity) || 0;
+          const rq = Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0;
+          const effRq = rq > 0 ? rq : isFullOrderReturn && !hasItemRet ? q : 0;
+          return effRq > 0 ? `${it.name || "Item"} (${effRq})` : "";
+        })
+        .filter(Boolean);
+      const returnedItemsText =
+        returnedItemsList.length > 0
+          ? returnedItemsList.join(", ")
+          : retAmt > 0
+            ? "Returned"
+            : "-";
+      return [
+        idx + 1,
+        vehicleNumber,
+        ord.invoiceNo || "",
+        ord.orderNo || "",
+        ord.customerName || "",
+        ord.village || "",
+        invAmt,
+        returnedItemsText,
+        retAmt,
+        Number(ord.qr) || 0,
+        Number(ord.cash) || 0,
+      ];
+    });
+    const totInv = entries.reduce((s, { order: o }) => s + (Number(o.invoiceAmount) || 0), 0);
+    const totRet = entries.reduce((s, { order: o }) => s + (Number(o.returnAmount) || 0), 0);
+    const totQr = entries.reduce((s, { order: o }) => s + (Number(o.qr) || 0), 0);
+    const totCash = entries.reduce((s, { order: o }) => s + (Number(o.cash) || 0), 0);
+    downloadExcelXlsx(
+      filename,
+      "Customer Wise",
+      ["Sl No", "Vehicle No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Returned Items", "Return Amount", "QR", "Cash"],
+      rows,
+      ["Total", "", "", `${rows.length} orders`, "", "", totInv, "", totRet, totQr, totCash],
+      { plainNumbers: true }
+    );
+    toast.success(`Exported Customer wise (.xlsx · ${rows.length} orders)`);
+  };
+
+  const exportItemWiseXlsx = (
+    entries: Array<{ vehicleNumber: string; order: SettlementInvoiceOrder }>,
+    filename: string
+  ) => {
+    if (entries.length === 0) {
+      toast.error("No items to export");
+      return;
+    }
+    const rows: Array<Array<string | number>> = [];
+    let sl = 0;
+    let totalQty = 0;
+    let totalRetQty = 0;
+    let totalAmt = 0;
+    let totalRetAmt = 0;
+    entries.forEach(({ vehicleNumber, order: ord }) => {
+      const invAmt = Number(ord.invoiceAmount) || 0;
+      const ordRetAmt = Number(ord.returnAmount) || 0;
+      const isFullOrderReturn =
+        ordRetAmt > 0 && (ord.status === "returned" || (invAmt > 0 && ordRetAmt >= invAmt));
+      const items = ord.items || [];
+      const hasItemRet = items.some(
+        (it: any) => (Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0) > 0
+      );
+      items.forEach((it: any) => {
+        sl += 1;
+        const qty = Number(it.qty ?? it.quantity) || 0;
+        const rawRetQty = Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0;
+        const retQty = rawRetQty > 0 ? rawRetQty : isFullOrderReturn && !hasItemRet ? qty : 0;
+        const rate = Number(it.rate ?? it.price) || 0;
+        const amt = Number(it.amount ?? qty * rate) || 0;
+        const retAmt = retQty * rate;
+        const unit = it.unit || String(it.name || "").split(" ").pop() || "Unit";
+        totalQty += qty;
+        totalRetQty += retQty;
+        totalAmt += amt;
+        totalRetAmt += retAmt;
+        rows.push([
+          sl,
+          vehicleNumber,
+          ord.customerName,
+          ord.village,
+          it.name || "Item",
+          unit,
+          qty,
+          retQty,
+          rate,
+          amt,
+          retAmt,
+        ]);
+      });
+    });
+    if (rows.length === 0) {
+      toast.error("No item details available to export");
+      return;
+    }
+    downloadExcelXlsx(
+      filename,
+      "Item Wise",
+      ["Sl", "Vehicle No", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Returned Qty", "Rate", "Total Amount", "Return Amount"],
+      rows,
+      ["Total", "", "", "", `${rows.length} items`, "", totalQty, totalRetQty, "", totalAmt, totalRetAmt],
+      { plainNumbers: true }
+    );
+    toast.success(`Exported Item wise (.xlsx · ${rows.length} items)`);
+  };
+
+  const getOverallFilteredOrderEntries = (): Array<{ vehicleNumber: string; order: SettlementInvoiceOrder }> => {
+    const visibleVehicles = new Set(
+      filteredRows.map((r) => (r.vehicleNumber || "Unassigned").trim().toUpperCase())
+    );
+    const entries: Array<{ vehicleNumber: string; order: SettlementInvoiceOrder }> = [];
+    Object.entries(deliveredOrdersByGroup).forEach(([gKey, list]) => {
+      const sepIdx = gKey.indexOf("_");
+      if (sepIdx === -1) return;
+      const gDate = gKey.slice(0, sepIdx);
+      const gVeh = gKey.slice(sepIdx + 1).trim().toUpperCase();
+      if (!visibleVehicles.has(gVeh)) return;
+      if (!isDateInRange(gDate, appliedFromDate, appliedToDate)) return;
+      mapPipelineOrdersToInvoiceOrders(list, gDate).forEach((ord) => {
+        entries.push({ vehicleNumber: gVeh, order: ord });
+      });
+    });
+    return entries;
+  };
+
   const handleExport = (type = "Vehicle") => {
     setShowExportMenu(false);
     if (!filteredRows.length) {
@@ -1462,129 +1607,23 @@ export function WholesaleSettlementView() {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => {
-                if (vehicleOrders.length === 0) {
-                  toast.error("No orders to export for this vehicle");
-                  return;
-                }
-                const rows = vehicleOrders.map((ord, idx) => {
-                  const invAmt = Number(ord.invoiceAmount) || 0;
-                  const retAmt = Number(ord.returnAmount) || 0;
-                  const isFullOrderReturn =
-                    retAmt > 0 && (ord.status === "returned" || (invAmt > 0 && retAmt >= invAmt));
-                  const items = ord.items || [];
-                  const hasItemRet = items.some(
-                    (it: any) => (Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0) > 0
-                  );
-                  const returnedItemsList = items
-                    .map((it: any) => {
-                      const q = Number(it.qty ?? it.quantity) || 0;
-                      const rq = Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0;
-                      const effRq = rq > 0 ? rq : isFullOrderReturn && !hasItemRet ? q : 0;
-                      return effRq > 0 ? `${it.name || "Item"} (${effRq})` : "";
-                    })
-                    .filter(Boolean);
-                  const returnedItemsText =
-                    returnedItemsList.length > 0
-                      ? returnedItemsList.join(", ")
-                      : retAmt > 0
-                        ? "Returned"
-                        : "-";
-                  return [
-                    idx + 1,
-                    targetVeh,
-                    ord.invoiceNo || "",
-                    ord.orderNo || "",
-                    ord.customerName || "",
-                    ord.village || "",
-                    invAmt,
-                    returnedItemsText,
-                    retAmt,
-                    Number(ord.qr) || 0,
-                    Number(ord.cash) || 0,
-                  ];
-                });
-                const totInv = vehicleOrders.reduce((s, o) => s + (Number(o.invoiceAmount) || 0), 0);
-                const totRet = vehicleOrders.reduce((s, o) => s + (Number(o.returnAmount) || 0), 0);
-                const totQr = vehicleOrders.reduce((s, o) => s + (Number(o.qr) || 0), 0);
-                const totCash = vehicleOrders.reduce((s, o) => s + (Number(o.cash) || 0), 0);
-                downloadExcelXlsx(
-                  `Settlement_${targetVeh}_Customer_${appliedFromDate}_to_${appliedToDate}.xlsx`,
-                  "Customer Wise",
-                  ["Sl No", "Vehicle No", "Invoice No", "Order No", "Customer Name", "Village", "Invoice Amount", "Returned Items", "Return Amount", "QR", "Cash"],
-                  rows,
-                  ["Total", "", "", `${rows.length} orders`, "", "", totInv, "", totRet, totQr, totCash],
-                  { plainNumbers: true }
-                );
-                toast.success(`Exported Customer wise (.xlsx · ${rows.length} orders)`);
-              }}
+              onClick={() =>
+                exportCustomerWiseXlsx(
+                  vehicleOrders.map((order) => ({ vehicleNumber: targetVeh, order })),
+                  `Settlement_${targetVeh}_Customer_${appliedFromDate}_to_${appliedToDate}.xlsx`
+                )
+              }
               className="inline-flex items-center gap-1 bg-[#0d1b4c] hover:bg-[#1a2d73] text-white px-3 py-1.5 rounded-full text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <span>⬇ Customer wise</span>
             </button>
             <button
-              onClick={() => {
-                if (vehicleOrders.length === 0) {
-                  toast.error("No items to export for this vehicle");
-                  return;
-                }
-                const rows: Array<Array<string | number>> = [];
-                let sl = 0;
-                let totalQty = 0;
-                let totalRetQty = 0;
-                let totalAmt = 0;
-                let totalRetAmt = 0;
-                vehicleOrders.forEach((ord) => {
-                  const invAmt = Number(ord.invoiceAmount) || 0;
-                  const ordRetAmt = Number(ord.returnAmount) || 0;
-                  const isFullOrderReturn =
-                    ordRetAmt > 0 && (ord.status === "returned" || (invAmt > 0 && ordRetAmt >= invAmt));
-                  const items = ord.items || [];
-                  const hasItemRet = items.some(
-                    (it: any) => (Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0) > 0
-                  );
-                  items.forEach((it: any) => {
-                    sl += 1;
-                    const qty = Number(it.qty ?? it.quantity) || 0;
-                    const rawRetQty = Number(it.returnedQty ?? it.returned_quantity ?? it.returnQty ?? 0) || 0;
-                    const retQty = rawRetQty > 0 ? rawRetQty : isFullOrderReturn && !hasItemRet ? qty : 0;
-                    const rate = Number(it.rate ?? it.price) || 0;
-                    const amt = Number(it.amount ?? qty * rate) || 0;
-                    const retAmt = retQty * rate;
-                    const unit = it.unit || String(it.name || "").split(" ").pop() || "Unit";
-                    totalQty += qty;
-                    totalRetQty += retQty;
-                    totalAmt += amt;
-                    totalRetAmt += retAmt;
-                    rows.push([
-                      sl,
-                      targetVeh,
-                      ord.customerName,
-                      ord.village,
-                      it.name || "Item",
-                      unit,
-                      qty,
-                      retQty,
-                      rate,
-                      amt,
-                      retAmt,
-                    ]);
-                  });
-                });
-                if (rows.length === 0) {
-                  toast.error("No item details available to export");
-                  return;
-                }
-                downloadExcelXlsx(
-                  `Settlement_${targetVeh}_Items_${appliedFromDate}_to_${appliedToDate}.xlsx`,
-                  "Item Wise",
-                  ["Sl", "Vehicle No", "Customer Name", "Village", "Item Name", "Unit", "Total Qty", "Returned Qty", "Rate", "Total Amount", "Return Amount"],
-                  rows,
-                  ["Total", "", "", "", `${rows.length} items`, "", totalQty, totalRetQty, "", totalAmt, totalRetAmt],
-                  { plainNumbers: true }
-                );
-                toast.success(`Exported Item wise (.xlsx · ${rows.length} items)`);
-              }}
+              onClick={() =>
+                exportItemWiseXlsx(
+                  vehicleOrders.map((order) => ({ vehicleNumber: targetVeh, order })),
+                  `Settlement_${targetVeh}_Items_${appliedFromDate}_to_${appliedToDate}.xlsx`
+                )
+              }
               className="inline-flex items-center gap-1 bg-[#0d1b4c] hover:bg-[#1a2d73] text-white px-3 py-1.5 rounded-full text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <span>⬇ Item wise</span>
@@ -1763,18 +1802,36 @@ export function WholesaleSettlementView() {
           </button>
 
           {showExportMenu && (
-            <div className="absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs font-semibold text-slate-700 animate-in fade-in">
+            <div className="absolute right-0 mt-1 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs font-semibold text-slate-700 animate-in fade-in">
               <button
                 onClick={() => handleExport("Vehicle")}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-100 block"
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-100 block cursor-pointer"
               >
-                Vehicle Settlement Excel
+                Vehicle Settlement (Summary)
               </button>
               <button
-                onClick={() => handleExport("Customer")}
-                className="w-full text-left px-3 py-1.5 hover:bg-slate-100 block"
+                onClick={() => {
+                  setShowExportMenu(false);
+                  exportCustomerWiseXlsx(
+                    getOverallFilteredOrderEntries(),
+                    `Settlement_All_Vehicles_Customer_${appliedFromDate}_to_${appliedToDate}.xlsx`
+                  );
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-100 block cursor-pointer"
               >
-                Customer Orders Export
+                Customer Wise (All Vehicles)
+              </button>
+              <button
+                onClick={() => {
+                  setShowExportMenu(false);
+                  exportItemWiseXlsx(
+                    getOverallFilteredOrderEntries(),
+                    `Settlement_All_Vehicles_Items_${appliedFromDate}_to_${appliedToDate}.xlsx`
+                  );
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-slate-100 block cursor-pointer"
+              >
+                Item Wise (All Vehicles)
               </button>
             </div>
           )}
@@ -1990,135 +2047,6 @@ export function WholesaleSettlementView() {
             </tfoot>
           )}
         </table>
-      </div>
-
-      {/* ======================================================== */}
-      {/* VEHICLE PROFIT SUMMARY SECTION (ADDITIVE, BELOW TABLE)   */}
-      {/* ======================================================== */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 space-y-3 mt-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-[#132038]">
-              Vehicle Profit Summary
-            </h2>
-            <p className="text-[11px] text-slate-500">
-              {appliedFromDate.split("-").reverse().join("-")} to {appliedToDate.split("-").reverse().join("-")} · Net Profit = Total Sales − Total Expenses
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
-            <span className="text-[11px] font-semibold text-slate-500 block">Total Sales</span>
-            <span className="text-lg font-extrabold font-mono text-slate-900">
-              ₹{vehicleProfitSummary.overallSales.toLocaleString("en-IN")}
-            </span>
-          </div>
-          <div className="bg-amber-50/60 border border-amber-200 rounded-lg px-4 py-3">
-            <span className="text-[11px] font-semibold text-amber-700 block">Total Returned</span>
-            <span className="text-lg font-extrabold font-mono text-amber-700">
-              ₹{vehicleProfitSummary.overallReturned.toLocaleString("en-IN")}
-            </span>
-          </div>
-          <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
-            <span className="text-[11px] font-semibold text-slate-500 block">Total Expenses</span>
-            <span className="text-lg font-extrabold font-mono text-rose-600">
-              ₹{vehicleProfitSummary.overallExpenses.toLocaleString("en-IN")}
-            </span>
-          </div>
-          <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-4 py-3">
-            <span className="text-[11px] font-semibold text-emerald-700 block">Overall Net Profit</span>
-            <span
-              className={`text-lg font-extrabold font-mono ${
-                vehicleProfitSummary.overallProfit < 0 ? "text-rose-600" : "text-emerald-700"
-              }`}
-            >
-              ₹{vehicleProfitSummary.overallProfit.toLocaleString("en-IN")}
-            </span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="bg-[#2563eb] text-white font-extrabold text-[12px] whitespace-nowrap">
-                <th className="py-2.5 px-3 text-left">Vehicle</th>
-                <th className="py-2.5 px-3 text-right">Total Sales</th>
-                <th className="py-2.5 px-3 text-right">Returned</th>
-                <th className="py-2.5 px-3 text-right">Diesel, Toll &amp; Unloading Charges</th>
-                <th className="py-2.5 px-3 text-right">Vehicle / Driver Charges</th>
-                <th className="py-2.5 px-3 text-right">Total Expenses</th>
-                <th className="py-2.5 px-3 text-right">Net Profit</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-semibold">
-              {vehicleProfitSummary.rows.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-6 text-center text-slate-400 italic">
-                    No vehicle profit records found for this date range.
-                  </td>
-                </tr>
-              ) : (
-                vehicleProfitSummary.rows.map((p) => (
-                  <tr key={p.vehicleNumber} className="hover:bg-slate-50/80 whitespace-nowrap">
-                    <td className="py-2.5 px-3 font-bold text-slate-900 font-mono">{p.vehicleNumber}</td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-800">
-                      ₹{p.totalSales.toLocaleString("en-IN")}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-amber-700">
-                      ₹{p.returned.toLocaleString("en-IN")}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                      ₹{p.dieselTollUnloading.toLocaleString("en-IN")}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-slate-700">
-                      ₹{p.vehicleDriverCharges.toLocaleString("en-IN")}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono text-rose-600">
-                      ₹{p.totalExpenses.toLocaleString("en-IN")}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 text-right font-mono font-bold ${
-                        p.netProfit < 0 ? "text-rose-600" : "text-emerald-700"
-                      }`}
-                    >
-                      ₹{p.netProfit.toLocaleString("en-IN")}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            {vehicleProfitSummary.rows.length > 0 && (
-              <tfoot>
-                <tr className="bg-slate-50 border-t-2 border-slate-200 font-black text-slate-900 whitespace-nowrap">
-                  <td className="py-2.5 px-3">Total</td>
-                  <td className="py-2.5 px-3 text-right font-mono">
-                    ₹{vehicleProfitSummary.overallSales.toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-amber-700">
-                    ₹{vehicleProfitSummary.overallReturned.toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono">
-                    ₹{vehicleProfitSummary.overallDieselToll.toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono">
-                    ₹{vehicleProfitSummary.overallVehDriver.toLocaleString("en-IN")}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-rose-600">
-                    ₹{vehicleProfitSummary.overallExpenses.toLocaleString("en-IN")}
-                  </td>
-                  <td
-                    className={`py-2.5 px-3 text-right font-mono ${
-                      vehicleProfitSummary.overallProfit < 0 ? "text-rose-600" : "text-emerald-700"
-                    }`}
-                  >
-                    ₹{vehicleProfitSummary.overallProfit.toLocaleString("en-IN")}
-                  </td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
       </div>
 
       {/* ======================================================== */}
