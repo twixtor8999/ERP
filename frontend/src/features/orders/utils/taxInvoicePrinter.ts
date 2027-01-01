@@ -553,6 +553,10 @@ ${rollPaperFitScript({ widthMm: 80, marginMm: 2, contentSelector: "#pr" })}
       }
     }
 ${autoPrint ? `    var printed = false;
+    window.addEventListener('afterprint', function () {
+      try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (e) {}
+      setTimeout(function () { try { window.close(); } catch (e) {} }, 150);
+    }, { once: true });
     function triggerAutoPrint() {
       if (printed) return;
       printed = true;

@@ -1216,7 +1216,11 @@ export function WholesaleOrdersPipelineView() {
     }
     window.dispatchEvent(new Event("settlements_updated"));
     window.dispatchEvent(new Event("crm_order_placed"));
-    setViewingOrder(null);
+    setViewingOrder((prev) =>
+      prev && prev.id === orderId
+        ? { ...prev, stage: "dispatch", vehicleNo: assignedVehicle, dispatchedAt: timestampStr }
+        : prev
+    );
   };
 
   const handleMoveToDelivery = (orderId: string) => {
@@ -2516,7 +2520,6 @@ export function WholesaleOrdersPipelineView() {
                 <button
                   onClick={() => {
                     handlePrintAndDispatch(viewingOrder.id);
-                    setViewingOrder(null);
                   }}
                   className="px-5 py-2 bg-[#0d1b4c] hover:bg-[#081233] text-white rounded-full text-xs font-semibold cursor-pointer shadow-xs transition-colors"
                 >
