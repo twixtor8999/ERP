@@ -507,7 +507,7 @@ export function WholesaleSettlementView() {
     };
   }, [syncDeliveredFromBackend]);
 
-  const handleDuplicatePrint = (order: SettlementInvoiceOrder) => {
+  const handleDuplicatePrint = (order: SettlementInvoiceOrder, formatOverride?: "a4") => {
     const taxOrder: TaxInvoiceOrder = {
       orderNo: order.orderNo,
       invoiceNo: order.invoiceNo,
@@ -539,7 +539,7 @@ export function WholesaleSettlementView() {
       total: order.invoiceAmount,
     };
 
-    openTaxInvoiceWindow(taxOrder, true);
+    openTaxInvoiceWindow(taxOrder, true, formatOverride);
   };
 
   // Denomination Modal state matching client v4.79
@@ -1409,6 +1409,14 @@ export function WholesaleSettlementView() {
           >
             Duplicate Print
           </button>
+          {Boolean((selectedInvoiceOrder as any).customerGstin && (selectedInvoiceOrder as any).customerGstin !== "N/A") && (
+            <button
+              onClick={() => handleDuplicatePrint(selectedInvoiceOrder, "a4")}
+              className="px-5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+            >
+              A4 Print
+            </button>
+          )}
           <button
             onClick={() => {
               setSelectedInvoiceOrder(null);

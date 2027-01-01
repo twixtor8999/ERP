@@ -643,6 +643,11 @@ export function openTaxInvoiceWindow(
         "@page { size: 80mm auto; margin: 2mm; }",
         "@page { size: A5 landscape; margin: 8mm; }"
       );
+    } else if (effectiveFormat === "a4") {
+      doc = generateTaxInvoiceDocument(order, isDuplicate, effectiveConfig, autoPrint)
+        .replace("@page { size: 80mm auto; margin: 2mm; }", "@page { size: A4 portrait; margin: 10mm; }")
+        .replace("width: 330px;", "width: 100%; max-width: 190mm;")
+        .replace(/max-width:\s*76mm;/g, "max-width: 190mm;");
     } else {
       doc = generateTaxInvoiceDocument(order, isDuplicate, effectiveConfig, autoPrint);
     }

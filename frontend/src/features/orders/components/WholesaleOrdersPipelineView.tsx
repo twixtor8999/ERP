@@ -881,7 +881,12 @@ export function WholesaleOrdersPipelineView() {
     });
   };
 
-  const handleDuplicatePrint = (order: PipelineOrder, isDuplicate = true, targetWindow?: Window | null) => {
+  const handleDuplicatePrint = (
+    order: PipelineOrder,
+    isDuplicate = true,
+    targetWindow?: Window | null,
+    formatOverride?: "a4"
+  ) => {
     const taxOrder: TaxInvoiceOrder = {
       orderNo: order.orderNo,
       invoiceNo: order.invoiceNo || "INV-469",
@@ -927,7 +932,7 @@ export function WholesaleOrdersPipelineView() {
       total: order.total,
     };
 
-    openTaxInvoiceWindow(taxOrder, isDuplicate, undefined, undefined, true, targetWindow);
+    openTaxInvoiceWindow(taxOrder, isDuplicate, formatOverride, undefined, true, targetWindow);
   };
 
   const availableVehicleOptions = useMemo(() => {
@@ -2473,6 +2478,14 @@ export function WholesaleOrdersPipelineView() {
               className="px-5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
             >
               <span>Duplicate Print</span>
+            </button>
+          )}
+          {Boolean(viewingOrder.customerGstin && viewingOrder.customerGstin !== "N/A") && (
+            <button
+              onClick={() => handleDuplicatePrint(viewingOrder, false, undefined, "a4")}
+              className="px-5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-300 rounded-full text-xs font-semibold cursor-pointer shadow-2xs transition-colors"
+            >
+              <span>A4 Print</span>
             </button>
           )}
 
