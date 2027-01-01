@@ -91,6 +91,7 @@ export interface PipelineOrder {
   qrPaid?: number;
   utrNumber?: string;
   screenshotUrl?: string;
+  customerGstin?: string;
 }
 
 function readAndCompressSlipImage(file: File): Promise<string> {
@@ -528,6 +529,7 @@ export function WholesaleOrdersPipelineView() {
               totalReturnAmount: typeof bo.total_return_amount === "number" ? bo.total_return_amount : existing?.totalReturnAmount,
               utrNumber: cleanManualUtr(existing?.utrNumber) || cleanManualUtr(bo.utr_number) || undefined,
               screenshotUrl: existing?.screenshotUrl,
+              customerGstin: bo.customer_gstin || existing?.customerGstin || undefined,
               packedConfirmedAt:
                 bo.packed_confirmed && bo.packed_confirmed !== "—"
                   ? bo.packed_confirmed
@@ -895,7 +897,7 @@ export function WholesaleOrdersPipelineView() {
       customerTaluka: "Vijayapura",
       customerDistrict: "Vijayapura",
       customerRoute: order.route,
-      customerGstin: "N/A",
+      customerGstin: order.customerGstin || "N/A",
       vehicleNo: order.vehicleNo || "",
       createdBy: stripRoleSuffix(order.createdBy),
       creatorPhone: (order as any).creatorPhone || "",

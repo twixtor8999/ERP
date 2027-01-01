@@ -11107,10 +11107,10 @@ def get_crm_orders_status(
         return []
 
     cust_ids = list({o.customer_id for o in orders if o.customer_id})
-    cust_rows: dict[str, tuple[str | None, str | None, str | None, str | None, str | None]] = {}
+    cust_rows: dict[str, tuple[str | None, str | None, str | None, str | None, str | None, str | None]] = {}
     addr_by_cust: dict[str, tuple[str | None, str | None, str | None]] = {}
     if cust_ids:
-        for cid, fname, lname, dname, cname, cphone in db.execute(
+        for cid, fname, lname, dname, cname, cphone, cgstin in db.execute(
             select(
                 Customer.id,
                 Customer.first_name,
@@ -11118,9 +11118,10 @@ def get_crm_orders_status(
                 Customer.display_name,
                 Customer.company_name,
                 Customer.phone,
+                Customer.gstin,
             ).where(Customer.id.in_(cust_ids))
         ).all():
-            cust_rows[cid] = (fname, lname, dname, cname, cphone)
+            cust_rows[cid] = (fname, lname, dname, cname, cphone, cgstin)
         for cid, line1, line2, acity in db.execute(
             select(
                 CustomerAddress.customer_id,
@@ -11340,7 +11341,7 @@ def get_crm_orders_status(
 
     for o in orders:
         c_row = cust_rows.get(o.customer_id) if o.customer_id else None
-        c_fname, c_lname, c_dname, c_cname, c_phone = c_row if c_row else (None, None, None, None, None)
+        c_fname, c_lname, c_dname, c_cname, c_phone, c_gstin = c_row if c_row else (None, None, None, None, None, None)
         full_person_name = f"{(c_fname or '').strip()} {(c_lname or '').strip()}".strip()
         if full_person_name:
             contact_person = full_person_name
@@ -11476,6 +11477,7 @@ def get_crm_orders_status(
             "updated_at": o.updated_at.isoformat() if o.updated_at else None,
             "customer_name": contact_person,
             "customer_phone": o.shipping_phone or (c_phone or "-"),
+            "customer_gstin": (c_gstin or "").strip(),
             "shop_name": (c_cname or c_dname or "Retail Store"),
             "village": raw_vil or "Bijapur",
             "route": raw_route or "Bijapur",

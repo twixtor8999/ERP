@@ -141,6 +141,7 @@ function mapPipelineOrdersToInvoiceOrders(orders: any[], fallbackDate: string): 
       status: isFullRet ? "returned" : "completed",
       utrNumber: po.utrNumber || undefined,
       screenshotUrl: po.screenshotUrl || undefined,
+      customerGstin: po.customerGstin || undefined,
       items: Array.isArray(po.items)
         ? po.items.map((it: any) => ({
             name: it.name || it.product_name || "Item",
@@ -464,6 +465,7 @@ export function WholesaleSettlementView() {
               ? String(bo.utr_number).trim()
               : undefined,
           screenshotUrl: bo.screenshot_url || undefined,
+          customerGstin: bo.customer_gstin || undefined,
           items: Array.isArray(bo.items)
             ? bo.items.map((it: any) => ({
                 name: it.product_name || it.name || "Item",
@@ -521,7 +523,7 @@ export function WholesaleSettlementView() {
       customerTaluka: order.taluka || "Vijayapura",
       customerDistrict: order.district || "Vijayapura",
       customerRoute: order.route || "Bijapur",
-      customerGstin: "N/A",
+      customerGstin: (order as any).customerGstin || "N/A",
       vehicleNo: order.vehicleNo,
       createdBy: order.createdBy || "Staff",
       creatorPhone: order.creatorPhone || "9916801495",
