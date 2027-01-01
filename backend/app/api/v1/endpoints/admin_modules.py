@@ -13398,6 +13398,44 @@ def get_sku_journey(
     )
     order_rows = db.execute(_apply_branch_filter(ord_j_stmt, Order, eff_branch_id, allowed_branches)).all()
 
+    # 2. StockMovement logs (Purchases, Adjustments, Splits, Return Restocks, Sales Finalizations)
+    ist_tz = ZoneInfo("Asia/Kolkata")
+    mv_stmt = (
+        select(StockMovement)
+        .where(StockMovement.organization_id == org_id, StockMovement.product_variant_id == variant_id)
+        .order_by(StockMovement.created_at.desc())
+        .limit(250)
+    )
+    mv_rows = db.scalars(_apply_branch_filter(mv_stmt, StockMovement, eff_branch_id, allowed_branches)).all()
+
+    finalized_order_ids = {
+        mv.reference_id for mv in mv_rows
+        if (mv.movement_type or "").upper() == "SALES_FINALIZATION" and mv.reference_id
+    }
+    returned_order_ids = {
+        mv.reference_id for mv in mv_rows
+        if (mv.movement_type or "").upper() in ("RETURN", "SALES_RETURN") and mv.reference_id
+    }
+
+    order_meta_by_id: dict[str, tuple[str, str, float]] = {}
+    for ord_obj, item_obj, cust_obj in order_rows:
+        cust_name = cust_obj.display_name if cust_obj else (ord_obj.shipping_recipient_name or "Customer")
+        order_meta_by_id[ord_obj.id] = (ord_obj.order_number, cust_name, float(item_obj.unit_price or 0))
+
+    missing_ref_ids = [
+        ref_id for ref_id in (finalized_order_ids | returned_order_ids)
+        if ref_id not in order_meta_by_id
+    ]
+    if missing_ref_ids:
+        for ord_obj, item_obj, cust_obj in db.execute(
+            select(Order, OrderItem, Customer)
+            .join(OrderItem, OrderItem.order_id == Order.id)
+            .outerjoin(Customer, Order.customer_id == Customer.id)
+            .where(Order.id.in_(missing_ref_ids), OrderItem.product_variant_id == variant_id)
+        ).all():
+            cust_name = cust_obj.display_name if cust_obj else (ord_obj.shipping_recipient_name or "Customer")
+            order_meta_by_id[ord_obj.id] = (ord_obj.order_number, cust_name, float(item_obj.unit_price or 0))
+
     for ord_obj, item_obj, cust_obj in order_rows:
         st = (ord_obj.status or "").upper()
         event_type = "SALE"
@@ -13406,10 +13444,15 @@ def get_sku_journey(
             event_type = "ORDER_CANCEL"
             qty_delta = 0.0
         elif st in ("RETURNED", "RETURN"):
+            if ord_obj.id in returned_order_ids:
+                continue
             event_type = "SALES_RETURN"
             qty_delta = float(item_obj.quantity or 0)
-        elif st in ("PLACED", "CONFIRMED", "PROCESSING", "INVOICED", "PACKING"):
+        elif st in ("PLACED", "CONFIRMED", "PROCESSING", "INVOICED", "PACKING", "PACKED"):
             event_type = "PUNCH_ORDER"
+        else:
+            if ord_obj.id in finalized_order_ids:
+                continue
 
         events.append({
             "date": ord_obj.order_date.isoformat() if ord_obj.order_date else "",
@@ -13423,31 +13466,58 @@ def get_sku_journey(
             "status": ord_obj.status,
         })
 
-    # 2. StockMovement logs (Purchases, Adjustments, Splits, Return Restocks)
-    ist_tz = ZoneInfo("Asia/Kolkata")
-    mv_stmt = (
-        select(StockMovement)
-        .where(StockMovement.organization_id == org_id, StockMovement.product_variant_id == variant_id)
-        .order_by(StockMovement.created_at.desc())
-        .limit(200)
-    )
-    mv_rows = db.scalars(_apply_branch_filter(mv_stmt, StockMovement, eff_branch_id, allowed_branches)).all()
-
     for mv in mv_rows:
         dt = mv.created_at
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=UTC)
-        events.append({
-            "date": dt.astimezone(ist_tz).date().isoformat(),
-            "type": mv.movement_type,
-            "reference": mv.reference_id or mv.id[:8],
-            "party": mv.notes or mv.reference_type or "Warehouse",
-            "quantity": abs(float(mv.quantity or 0)),
-            "qtyDelta": float(mv.quantity or 0),
-            "unitPrice": float(mv.unit_cost or cost),
-            "amount": abs(float(mv.quantity or 0)) * float(mv.unit_cost or cost),
-            "status": mv.reference_type or mv.movement_type,
-        })
+        mt = (mv.movement_type or "").upper()
+        m_ref = (mv.reference_type or "").upper()
+        if mt == "ORDER_RESERVATION" or (mt == "RESERVATION_RELEASE" and m_ref != "ORDER_CANCEL"):
+            # Keep raw reservation logs only in general journey if needed; skip clutter for sales/returns
+            pass
+        ord_meta = order_meta_by_id.get(mv.reference_id or "")
+        qty_abs = abs(float(mv.quantity or 0))
+        if mt == "SALES_FINALIZATION" and ord_meta:
+            o_num, c_name, u_price = ord_meta
+            u_eff = u_price or float(mv.unit_cost or price or cost)
+            events.append({
+                "date": dt.astimezone(ist_tz).date().isoformat(),
+                "type": "SALE",
+                "reference": o_num,
+                "party": c_name,
+                "quantity": qty_abs,
+                "qtyDelta": float(mv.quantity or 0),
+                "unitPrice": u_eff,
+                "amount": qty_abs * u_eff,
+                "status": "DELIVERED",
+            })
+        elif (mt in ("RETURN", "SALES_RETURN") and m_ref != "ORDER_CANCEL") or m_ref == "ORDER_RETURN":
+            o_num = ord_meta[0] if ord_meta else (mv.reference_id or mv.id[:8])
+            c_name = ord_meta[1] if ord_meta else (mv.notes or mv.reference_type or "Customer")
+            u_eff = (ord_meta[2] if ord_meta and ord_meta[2] > 0 else float(mv.unit_cost or price or cost))
+            events.append({
+                "date": dt.astimezone(ist_tz).date().isoformat(),
+                "type": "SALES_RETURN",
+                "reference": o_num,
+                "party": c_name,
+                "quantity": qty_abs,
+                "qtyDelta": qty_abs,
+                "unitPrice": u_eff,
+                "amount": qty_abs * u_eff,
+                "status": "RETURNED",
+            })
+        else:
+            events.append({
+                "date": dt.astimezone(ist_tz).date().isoformat(),
+                "type": mv.movement_type,
+                "reference": mv.reference_id or mv.id[:8],
+                "party": mv.notes or mv.reference_type or "Warehouse",
+                "quantity": qty_abs,
+                "qtyDelta": float(mv.quantity or 0),
+                "unitPrice": float(mv.unit_cost or cost),
+                "amount": qty_abs * float(mv.unit_cost or cost),
+                "status": mv.reference_type or mv.movement_type,
+            })
 
     events.sort(key=lambda e: e["date"], reverse=True)
 

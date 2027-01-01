@@ -42,9 +42,25 @@ export function WholesaleStockMovementView() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Product Journey Modal State (when user clicks a product row)
+  // Product Journey Modal State (when user clicks a product row or specific quantity cell)
+  type JourneyCategory =
+    | "purchase"
+    | "purchaseReturn"
+    | "sales"
+    | "salesReturn"
+    | "splitIn"
+    | "splitOut"
+    | "adjustment"
+    | "punchOrders"
+    | "orderCancel";
   const [journeyData, setJourneyData] = useState<ApiSkuJourney | null>(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
+  const [journeyFilter, setJourneyFilter] = useState<{
+    date: string;
+    category: JourneyCategory;
+    label: string;
+    qty: number;
+  } | null>(null);
 
   const PAGE_SIZE = 1000;
 
@@ -155,7 +171,11 @@ export function WholesaleStockMovementView() {
     };
   }, [syncMovement, searchQuery]);
 
-  const handleOpenJourney = async (variantId: string) => {
+  const handleOpenJourney = async (
+    variantId: string,
+    filter?: { date: string; category: JourneyCategory; label: string; qty: number }
+  ) => {
+    setJourneyFilter(filter || null);
     setJourneyLoading(true);
     try {
       const data = await fetchSkuJourney(variantId);
@@ -166,6 +186,41 @@ export function WholesaleStockMovementView() {
       setJourneyLoading(false);
     }
   };
+
+  const displayedJourneyEvents = useMemo(() => {
+    if (!journeyData) return [];
+    if (!journeyFilter) return journeyData.events;
+    return journeyData.events.filter((ev) => {
+      const t = (ev.type || "").toUpperCase();
+      const dateMatch =
+        journeyFilter.category === "punchOrders" && journeyFilter.date === todayIso
+          ? true
+          : ev.date === journeyFilter.date;
+      if (!dateMatch) return false;
+      switch (journeyFilter.category) {
+        case "purchase":
+          return t === "PURCHASE" || t === "IN";
+        case "purchaseReturn":
+          return t === "PURCHASE_RETURN";
+        case "sales":
+          return t === "SALE" || t === "SALES_FINALIZATION";
+        case "salesReturn":
+          return t === "SALES_RETURN" || t === "RETURN";
+        case "splitIn":
+          return t === "SPLIT" && ev.qtyDelta >= 0;
+        case "splitOut":
+          return t === "SPLIT" && ev.qtyDelta < 0;
+        case "adjustment":
+          return t === "ADJUSTMENT" || t === "STOCK_ADJUSTMENT";
+        case "punchOrders":
+          return t === "PUNCH_ORDER";
+        case "orderCancel":
+          return t === "ORDER_CANCEL";
+        default:
+          return true;
+      }
+    });
+  }, [journeyData, journeyFilter, todayIso]);
 
   const filteredMovementRows = useMemo(() => {
     if (!searchQuery.trim()) return movementRows;
@@ -445,22 +500,82 @@ export function WholesaleStockMovementView() {
                       {s.skuName}
                     </td>
                     <td className="py-2 px-2 border-r border-slate-100 text-right">{rowOpening(s)}</td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right text-emerald-700 font-medium">
+                    <td
+                      onClick={(e) => {
+                        if (s.purchase > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "purchase", label: "Purchase", qty: s.purchase });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-right text-emerald-700 font-medium ${s.purchase > 0 ? "hover:underline cursor-pointer" : ""}`}
+                    >
                       {s.purchase}
                     </td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right text-rose-600">
+                    <td
+                      onClick={(e) => {
+                        if (s.purchaseReturn > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "purchaseReturn", label: "Purchase Return", qty: s.purchaseReturn });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-right text-rose-600 ${s.purchaseReturn > 0 ? "hover:underline cursor-pointer font-medium" : ""}`}
+                    >
                       {s.purchaseReturn}
                     </td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right text-indigo-700 font-medium">
+                    <td
+                      onClick={(e) => {
+                        if (s.sales > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "sales", label: "Sales", qty: s.sales });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-right text-indigo-700 font-medium ${s.sales > 0 ? "hover:underline cursor-pointer" : ""}`}
+                    >
                       {s.sales}
                     </td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right text-amber-600">
+                    <td
+                      onClick={(e) => {
+                        if (s.salesReturn > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "salesReturn", label: "Sales Return", qty: s.salesReturn });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-right text-amber-600 ${s.salesReturn > 0 ? "hover:underline cursor-pointer font-medium" : ""}`}
+                    >
                       {s.salesReturn}
                     </td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right">{s.splitIn}</td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-right">{s.splitOut}</td>
                     <td
+                      onClick={(e) => {
+                        if (s.splitIn > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "splitIn", label: "Split In", qty: s.splitIn });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-right ${s.splitIn > 0 ? "hover:underline cursor-pointer font-medium text-blue-700" : ""}`}
+                    >
+                      {s.splitIn}
+                    </td>
+                    <td
+                      onClick={(e) => {
+                        if (s.splitOut > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "splitOut", label: "Split Out", qty: s.splitOut });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-right ${s.splitOut > 0 ? "hover:underline cursor-pointer font-medium text-blue-700" : ""}`}
+                    >
+                      {s.splitOut}
+                    </td>
+                    <td
+                      onClick={(e) => {
+                        if ((s.adjustment || 0) !== 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "adjustment", label: "Adjustment", qty: s.adjustment || 0 });
+                        }
+                      }}
                       className={`py-2 px-2 border-r border-slate-100 text-right font-medium ${
+                        (s.adjustment || 0) !== 0 ? "hover:underline cursor-pointer " : ""
+                      }${
                         (s.adjustment || 0) > 0
                           ? "text-emerald-700"
                           : (s.adjustment || 0) < 0
@@ -476,10 +591,26 @@ export function WholesaleStockMovementView() {
                     <td className="py-2 px-2.5 border-r border-slate-100 text-right font-medium text-slate-900 whitespace-nowrap">
                       ₹{s.stockValue.toLocaleString("en-IN")}
                     </td>
-                    <td className="py-2 px-2.5 border-r border-slate-100 text-right font-semibold text-amber-700">
+                    <td
+                      onClick={(e) => {
+                        if (s.punchOrders > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "punchOrders", label: "Punch Orders (Pending)", qty: s.punchOrders });
+                        }
+                      }}
+                      className={`py-2 px-2.5 border-r border-slate-100 text-right font-semibold text-amber-700 ${s.punchOrders > 0 ? "hover:underline cursor-pointer" : ""}`}
+                    >
                       {s.punchOrders}
                     </td>
-                    <td className="py-2 px-2 border-r border-slate-100 text-center">
+                    <td
+                      onClick={(e) => {
+                        if (s.orderCancel > 0) {
+                          e.stopPropagation();
+                          void handleOpenJourney(s.variantId, { date: s.date, category: "orderCancel", label: "Order Cancel", qty: s.orderCancel });
+                        }
+                      }}
+                      className={`py-2 px-2 border-r border-slate-100 text-center ${s.orderCancel > 0 ? "hover:underline cursor-pointer" : ""}`}
+                    >
                       {s.orderCancel > 0 ? (
                         <span className="font-semibold text-slate-600">{s.orderCancel}</span>
                       ) : (
@@ -584,33 +715,54 @@ export function WholesaleStockMovementView() {
                 <History className="w-5 h-5 text-amber-400" />
                 <div>
                   <h3 className="font-bold text-sm sm:text-base">
-                    {journeyLoading ? "Loading SKU Journey..." : journeyData?.name}
+                    {journeyLoading
+                      ? "Loading SKU Journey..."
+                      : journeyFilter
+                        ? `${journeyData?.name} — ${journeyFilter.label} (${journeyFilter.date})`
+                        : journeyData?.name}
                   </h3>
                   {journeyData && (
                     <p className="text-[11px] text-blue-200">
-                      SKU: {journeyData.sku} • Live Stock: {journeyData.closing} • Cost: ₹{journeyData.cost} • Value: ₹
-                      {journeyData.stockValue.toLocaleString("en-IN")}
+                      {journeyFilter
+                        ? `Showing ${displayedJourneyEvents.length} transaction(s) · Qty: ${journeyFilter.qty} · SKU: ${journeyData.sku}`
+                        : `SKU: ${journeyData.sku} • Live Stock: ${journeyData.closing} • Cost: ₹${journeyData.cost} • Value: ₹${journeyData.stockValue.toLocaleString("en-IN")}`}
                     </p>
                   )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setJourneyData(null)}
-                className="p-1 rounded hover:bg-white/15 transition cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {journeyFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setJourneyFilter(null)}
+                    className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    Show All History
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJourneyData(null);
+                    setJourneyFilter(null);
+                  }}
+                  className="p-1 rounded hover:bg-white/15 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="overflow-y-auto p-4 flex-1">
               {journeyLoading ? (
                 <div className="py-12 text-center text-slate-500 text-sm">
-                  Fetching full product journey from Railway PostgreSQL...
+                  Fetching transaction details from Railway PostgreSQL...
                 </div>
-              ) : !journeyData || journeyData.events.length === 0 ? (
+              ) : !journeyData || displayedJourneyEvents.length === 0 ? (
                 <div className="py-12 text-center text-slate-400 text-sm italic">
-                  No purchase, sale, or adjustment events recorded for this SKU yet.
+                  {journeyFilter
+                    ? `No ${journeyFilter.label} records found for ${journeyFilter.date}.`
+                    : "No purchase, sale, or adjustment events recorded for this SKU yet."}
                 </div>
               ) : (
                 <table className="w-full text-left text-xs border-collapse">
@@ -626,7 +778,7 @@ export function WholesaleStockMovementView() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {journeyData.events.map((ev, i) => (
+                    {displayedJourneyEvents.map((ev, i) => (
                       <tr key={i} className="hover:bg-slate-50">
                         <td className="py-2 px-3 whitespace-nowrap text-slate-600">{ev.date}</td>
                         <td className="py-2 px-3">
