@@ -18,10 +18,12 @@ import {
   DeletedEntityType,
 } from '../types';
 import { apiClient } from '@/lib/api/client';
+import { useBranchStore } from '@/stores/branch.store';
 import { toast } from 'sonner';
 
 export const DeletedRecordsPage: React.FC = () => {
   const navigate = useNavigate();
+  const activeBranchId = useBranchStore((s) => s.activeBranch?.id || '');
   const [records, setRecords] = useState<DeletedRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<DeletedEntityType | 'all'>('all');
@@ -30,6 +32,7 @@ export const DeletedRecordsPage: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
+    setRecords([]);
     apiClient
       .get<DeletedRecord[]>('/api/v1/admin/deleted-records')
       .then((res) => {
@@ -43,7 +46,7 @@ export const DeletedRecordsPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeBranchId]);
 
   const handleRestore = async (rec: DeletedRecord) => {
     try {

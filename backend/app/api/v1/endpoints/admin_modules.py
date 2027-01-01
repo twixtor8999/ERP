@@ -1235,6 +1235,7 @@ def delete_admin_product(
         details=f"SKU {first_sku} deactivated",
         amount=0.0,
         deleted_by=current_user.email or current_user.phone or "Admin",
+        branch_id=current_user.active_branch_id,
     )
     db.commit()
 
@@ -3146,13 +3147,13 @@ def _ensure_deleted_records_table(db: Session) -> None:
             "CREATE INDEX IF NOT EXISTS ix_deleted_vault_org ON deleted_records_vault (organization_id, created_at DESC)"
         )
     )
-    try:
-        db.execute(text("ALTER TABLE deleted_records_vault ADD COLUMN IF NOT EXISTS metadata_json TEXT"))
-        db.commit()
-    except Exception:
-        db.rollback()
+    for col_sql in (
+        "ALTER TABLE deleted_records_vault ADD COLUMN IF NOT EXISTS metadata_json TEXT",
+        "ALTER TABLE deleted_records_vault ADD COLUMN IF NOT EXISTS branch_id VARCHAR(36)",
+        "CREATE INDEX IF NOT EXISTS ix_deleted_vault_org_branch ON deleted_records_vault (organization_id, branch_id, created_at DESC)",
+    ):
         try:
-            db.execute(text("ALTER TABLE deleted_records_vault ADD COLUMN metadata_json TEXT"))
+            db.execute(text(col_sql))
             db.commit()
         except Exception:
             db.rollback()
@@ -3194,6 +3195,7 @@ def _log_deleted_record(
     deleted_by: str,
     reason: str | None = None,
     metadata: dict[str, Any] | None = None,
+    branch_id: str | None = None,
 ) -> None:
     _ensure_deleted_records_table(db)
     ist_now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%d-%m-%Y %I:%M %p")
@@ -3201,13 +3203,14 @@ def _log_deleted_record(
         text(
             """
             INSERT INTO deleted_records_vault
-            (id, organization_id, original_id, entity_type, title, identifier, details, amount, deleted_at, deleted_by, reason, status, metadata_json)
-            VALUES (:id, :org_id, :original_id, :entity_type, :title, :identifier, :details, :amount, :deleted_at, :deleted_by, :reason, 'deleted', :metadata_json)
+            (id, organization_id, branch_id, original_id, entity_type, title, identifier, details, amount, deleted_at, deleted_by, reason, status, metadata_json)
+            VALUES (:id, :org_id, :branch_id, :original_id, :entity_type, :title, :identifier, :details, :amount, :deleted_at, :deleted_by, :reason, 'deleted', :metadata_json)
             """
         ),
         {
             "id": str(uuid.uuid4()),
             "org_id": org_id,
+            "branch_id": branch_id,
             "original_id": str(original_id),
             "entity_type": entity_type,
             "title": (title or "Record")[:255],
@@ -3224,22 +3227,41 @@ def _log_deleted_record(
 
 @router.get("/deleted-records", dependencies=[Depends(require_admin_user)])
 def list_deleted_records(
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     _ensure_deleted_records_table(db)
+    org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    params: dict[str, Any] = {"org_id": org_id}
+    branch_clause = ""
+    if eff_branch_id:
+        br = db.scalar(select(Branch).where(Branch.id == eff_branch_id, Branch.organization_id == org_id))
+        is_sec = bool(br and br.branch_code != "BR-MAIN")
+        params["branch_id"] = eff_branch_id
+        branch_clause = "AND branch_id = :branch_id" if is_sec else "AND (branch_id = :branch_id OR branch_id IS NULL)"
+    elif allowed_branches is not None:
+        if not allowed_branches:
+            return []
+        placeholders = ", ".join(f":b_{i}" for i in range(len(allowed_branches)))
+        for i, bid in enumerate(allowed_branches):
+            params[f"b_{i}"] = bid
+        branch_clause = f"AND branch_id IN ({placeholders})"
+
     rows = db.execute(
         text(
-            """
+            f"""
             SELECT id, original_id, entity_type, title, identifier, details, amount,
                    deleted_at, deleted_by, reason, status, restored_at, restored_by
             FROM deleted_records_vault
             WHERE organization_id = :org_id
+            {branch_clause}
             ORDER BY created_at DESC
             LIMIT 250
             """
         ),
-        {"org_id": current_user.organization_id},
+        params,
     ).all()
     return [
         {
@@ -4399,6 +4421,7 @@ def update_customer_route(
 @router.delete("/customers/{customer_id}", dependencies=[Depends(require_admin_user)])
 def delete_admin_customer(
     customer_id: str,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
     current_user: AuthContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -4418,6 +4441,7 @@ def delete_admin_customer(
         details=f"Shop: {c.company_name or '-'} · Phone: {c.phone or '-'}",
         amount=float(c.current_balance or 0),
         deleted_by=current_user.email or current_user.phone or "Admin",
+        branch_id=c.branch_id or x_branch_id or current_user.active_branch_id,
     )
     db.commit()
     return {"id": c.id, "message": "Customer deleted"}
@@ -5423,6 +5447,7 @@ def delete_admin_employee(
         amount=float(emp.base_salary or 0),
         deleted_by=current_user.email or current_user.phone or "Admin",
         metadata={"prev_status": prev_status},
+        branch_id=emp.branch_id or current_user.active_branch_id,
     )
     db.commit()
     _invalidate_roles_cache(current_user.organization_id)
@@ -7172,6 +7197,7 @@ def delete_admin_purchase(
         deleted_by=current_user.email or current_user.phone or "Admin",
         reason="Deleted from Purchase List",
         metadata={"prev_status": prev_status, "had_stock": had_stock},
+        branch_id=po.branch_id or touched_branch_id or current_user.active_branch_id,
     )
 
     po.status = "DELETED"
