@@ -32,6 +32,7 @@ export function WholesaleCreateNewSkuView() {
   const [mrp, setMrp] = useState("");
   const [stock, setStock] = useState("");
   const [min, setMin] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const categories = [
     "Atta And Sooji Flours",
@@ -87,6 +88,8 @@ export function WholesaleCreateNewSkuView() {
       return;
     }
 
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     try {
       const generatedCode = `SKU-${Date.now().toString().slice(-6)}`;
       const displayName = kannadaName.trim() ? `${trimName} (${kannadaName.trim()})` : trimName;
@@ -142,6 +145,8 @@ export function WholesaleCreateNewSkuView() {
       navigate("/products?tab=list");
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || "Failed to create SKU on server");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -361,9 +366,10 @@ export function WholesaleCreateNewSkuView() {
             {canCreateSaveSku && (
             <button
               type="submit"
-              className="px-6 py-2 bg-[#0f2d59] hover:bg-[#1a3d6d] text-white rounded text-xs font-semibold shadow-sm transition"
+              disabled={isSubmitting}
+              className="px-6 py-2 bg-[#0f2d59] hover:bg-[#1a3d6d] disabled:opacity-50 text-white rounded text-xs font-semibold shadow-sm transition"
             >
-              Save SKU
+              {isSubmitting ? "Saving..." : "Save SKU"}
             </button>
             )}
           </div>

@@ -702,6 +702,18 @@ def create_admin_product(
                     "sku": existing_var.sku,
                 }
 
+    existing_by_name = db.scalar(
+        select(Product).where(
+            Product.organization_id == current_user.organization_id,
+            func.lower(func.trim(Product.name)) == payload.name.strip().lower(),
+        )
+    )
+    if existing_by_name:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"An SKU named '{existing_by_name.name}' already exists.",
+        )
+
     # Check for duplicate product code or variant SKU
     existing = db.scalar(
         select(Product).where(
