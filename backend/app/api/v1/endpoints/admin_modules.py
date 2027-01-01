@@ -9771,17 +9771,20 @@ def _apply_server_prices(
     """
     branch_price_map: dict[str, Decimal] = {}
     if branch_id and resolved:
-        v_ids = list({v.id for v in resolved.values()})
-        for vid, b_sell in db.execute(
-            select(BranchProductSetting.product_variant_id, BranchProductSetting.branch_selling_price).where(
-                BranchProductSetting.organization_id == org_id,
-                BranchProductSetting.branch_id == branch_id,
-                BranchProductSetting.product_variant_id.in_(v_ids),
-                BranchProductSetting.branch_selling_price.is_not(None),
-            )
-        ).all():
-            if b_sell is not None and Decimal(str(b_sell)) > Decimal("0"):
-                branch_price_map[vid] = Decimal(str(b_sell))
+        branch_obj = db.get(Branch, branch_id)
+        is_sec_branch = bool(branch_obj and branch_obj.branch_code != "BR-MAIN")
+        if is_sec_branch:
+            v_ids = list({v.id for v in resolved.values()})
+            for vid, b_sell in db.execute(
+                select(BranchProductSetting.product_variant_id, BranchProductSetting.branch_selling_price).where(
+                    BranchProductSetting.organization_id == org_id,
+                    BranchProductSetting.branch_id == branch_id,
+                    BranchProductSetting.product_variant_id.in_(v_ids),
+                    BranchProductSetting.branch_selling_price.is_not(None),
+                )
+            ).all():
+                if b_sell is not None and Decimal(str(b_sell)) > Decimal("0"):
+                    branch_price_map[vid] = Decimal(str(b_sell))
 
     for idx, it in enumerate(items):
         variant = resolved[idx]
