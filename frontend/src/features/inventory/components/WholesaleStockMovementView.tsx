@@ -55,6 +55,8 @@ export function WholesaleStockMovementView() {
     | "orderCancel";
   const [journeyData, setJourneyData] = useState<ApiSkuJourney | null>(null);
   const [journeyLoading, setJourneyLoading] = useState(false);
+  const [journeyScope, setJourneyScope] = useState<"day" | "range" | "all">("day");
+  const [journeyClickedDate, setJourneyClickedDate] = useState<string>("");
   const [journeyFilter, setJourneyFilter] = useState<{
     date: string;
     category: JourneyCategory;
@@ -173,9 +175,20 @@ export function WholesaleStockMovementView() {
 
   const handleOpenJourney = async (
     variantId: string,
-    filter?: { date: string; category: JourneyCategory; label: string; qty: number }
+    filter?: { date: string; category: JourneyCategory; label: string; qty: number },
+    clickedDate?: string
   ) => {
     setJourneyFilter(filter || null);
+    if (clickedDate) {
+      setJourneyClickedDate(clickedDate);
+      setJourneyScope("day");
+    } else if (filter) {
+      setJourneyClickedDate(filter.date);
+      setJourneyScope("day");
+    } else {
+      setJourneyClickedDate("");
+      setJourneyScope("range");
+    }
     setJourneyLoading(true);
     try {
       const data = await fetchSkuJourney(variantId);
@@ -189,7 +202,15 @@ export function WholesaleStockMovementView() {
 
   const displayedJourneyEvents = useMemo(() => {
     if (!journeyData) return [];
-    if (!journeyFilter) return journeyData.events;
+    if (!journeyFilter) {
+      if (journeyScope === "day" && journeyClickedDate) {
+        return journeyData.events.filter((ev) => ev.date === journeyClickedDate);
+      }
+      if (journeyScope === "range") {
+        return journeyData.events.filter((ev) => ev.date >= fromDate && ev.date <= toDate);
+      }
+      return journeyData.events;
+    }
     return journeyData.events.filter((ev) => {
       const t = (ev.type || "").toUpperCase();
       const dateMatch =
@@ -220,7 +241,7 @@ export function WholesaleStockMovementView() {
           return true;
       }
     });
-  }, [journeyData, journeyFilter, todayIso]);
+  }, [journeyData, journeyFilter, journeyScope, journeyClickedDate, fromDate, toDate, todayIso]);
 
   const filteredMovementRows = useMemo(() => {
     if (!searchQuery.trim()) return movementRows;
@@ -489,8 +510,8 @@ export function WholesaleStockMovementView() {
                 filteredMovementRows.map((s, idx) => (
                   <tr
                     key={`${s.variantId}-${s.date}-${idx}`}
-                    onClick={() => void handleOpenJourney(s.variantId)}
-                    title="Click to view full Purchase → Sales → Return journey"
+                    onClick={() => void handleOpenJourney(s.variantId, undefined, s.date)}
+                    title={`Click to view ${s.date} journey (or switch to full range inside)`}
                     className="hover:bg-blue-50/70 transition cursor-pointer"
                   >
                     <td className="py-2 px-3 border-r border-slate-100 text-slate-600 whitespace-nowrap font-medium">
@@ -719,26 +740,71 @@ export function WholesaleStockMovementView() {
                       ? "Loading SKU Journey..."
                       : journeyFilter
                         ? `${journeyData?.name} — ${journeyFilter.label} (${journeyFilter.date})`
-                        : journeyData?.name}
+                        : journeyScope === "day" && journeyClickedDate
+                          ? `${journeyData?.name} — ${journeyClickedDate}`
+                          : journeyScope === "range"
+                            ? `${journeyData?.name} — ${fromDate} to ${toDate}`
+                            : journeyData?.name}
                   </h3>
                   {journeyData && (
                     <p className="text-[11px] text-blue-200">
                       {journeyFilter
                         ? `Showing ${displayedJourneyEvents.length} transaction(s) · Qty: ${journeyFilter.qty} · SKU: ${journeyData.sku}`
-                        : `SKU: ${journeyData.sku} • Live Stock: ${journeyData.closing} • Cost: ₹${journeyData.cost} • Value: ₹${journeyData.stockValue.toLocaleString("en-IN")}`}
+                        : `SKU: ${journeyData.sku} • Live Stock: ${journeyData.closing} • Cost: ₹${journeyData.cost} • Value: ₹${journeyData.stockValue.toLocaleString("en-IN")} • ${displayedJourneyEvents.length} event(s)`}
                     </p>
                   )}
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                {journeyFilter && (
+                {journeyFilter ? (
                   <button
                     type="button"
-                    onClick={() => setJourneyFilter(null)}
+                    onClick={() => {
+                      setJourneyFilter(null);
+                      setJourneyScope(journeyClickedDate ? "day" : "range");
+                    }}
                     className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold cursor-pointer"
                   >
-                    Show All History
+                    Show Day Journey
                   </button>
+                ) : (
+                  <div className="inline-flex rounded-md bg-white/10 p-0.5 text-[11px] font-semibold">
+                    {journeyClickedDate && (
+                      <button
+                        type="button"
+                        onClick={() => setJourneyScope("day")}
+                        className={`px-2 py-1 rounded transition cursor-pointer ${
+                          journeyScope === "day"
+                            ? "bg-white text-[#0d1b4c]"
+                            : "text-blue-100 hover:text-white"
+                        }`}
+                      >
+                        {journeyClickedDate}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setJourneyScope("range")}
+                      className={`px-2 py-1 rounded transition cursor-pointer ${
+                        journeyScope === "range"
+                          ? "bg-white text-[#0d1b4c]"
+                          : "text-blue-100 hover:text-white"
+                      }`}
+                    >
+                      Range ({fromDate} → {toDate})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setJourneyScope("all")}
+                      className={`px-2 py-1 rounded transition cursor-pointer ${
+                        journeyScope === "all"
+                          ? "bg-white text-[#0d1b4c]"
+                          : "text-blue-100 hover:text-white"
+                      }`}
+                    >
+                      All History
+                    </button>
+                  </div>
                 )}
                 <button
                   type="button"
@@ -762,7 +828,11 @@ export function WholesaleStockMovementView() {
                 <div className="py-12 text-center text-slate-400 text-sm italic">
                   {journeyFilter
                     ? `No ${journeyFilter.label} records found for ${journeyFilter.date}.`
-                    : "No purchase, sale, or adjustment events recorded for this SKU yet."}
+                    : journeyScope === "day" && journeyClickedDate
+                      ? `No events recorded for ${journeyClickedDate}.`
+                      : journeyScope === "range"
+                        ? `No events recorded between ${fromDate} and ${toDate}.`
+                        : "No purchase, sale, or adjustment events recorded for this SKU yet."}
                 </div>
               ) : (
                 <table className="w-full text-left text-xs border-collapse">
