@@ -80,6 +80,7 @@ export function WholesaleCreateTripView() {
 
   // Invoiced orders loaded from live Railway API
   const [invoicedOrders, setInvoicedOrders] = useState<LoadableOrder[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   React.useEffect(() => {
     if (invoicedOrders.length > 0) return;
@@ -139,8 +140,9 @@ export function WholesaleCreateTripView() {
     setInvoicedOrders((prev) => prev.map((o) => ({ ...o, checked: check })));
   };
 
-  const handleCreateTrip = (e: React.FormEvent) => {
+  const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!selectedVehicle) {
       toast.error("Please select a vehicle");
       return;
@@ -184,25 +186,22 @@ export function WholesaleCreateTripView() {
       })),
     } as VehicleTripRecord;
 
-    // 1. Save new trip to Railway backend + local cache
-    const currentTrips = getStoredTrips();
-    saveStoredTrips([newTrip, ...currentTrips]);
-    void createTripInApi(newTrip).then((saved) => {
-      if (saved.id !== newTrip.id) {
-        const latest = getStoredTrips().map((t) => (t.id === newTrip.id ? saved : t));
-        saveStoredTrips(latest);
-        window.dispatchEvent(new Event("vehicle_trips_updated"));
-      }
-    });
-
-    window.dispatchEvent(new Event("pipeline_orders_updated"));
-
-    window.dispatchEvent(new Event("vehicle_trips_updated"));
-
-    toast.success(
-      `Trip successfully created for ${selectedVehicle.no} with ${selectedOrders.length} orders loaded!`
-    );
-    navigate("/vehicles?tab=trips");
+    setIsSubmitting(true);
+    try {
+      const saved = await createTripInApi(newTrip);
+      const currentTrips = getStoredTrips();
+      saveStoredTrips([saved, ...currentTrips]);
+      window.dispatchEvent(new Event("pipeline_orders_updated"));
+      window.dispatchEvent(new Event("vehicle_trips_updated"));
+      toast.success(
+        `Trip successfully created for ${selectedVehicle.no} with ${selectedOrders.length} orders loaded!`
+      );
+      navigate("/vehicles?tab=trips");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to create vehicle trip");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -581,10 +580,11 @@ export function WholesaleCreateTripView() {
                 {canCreateTrip && (
                   <button
                     type="submit"
-                    className="px-6 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors cursor-pointer flex items-center gap-2"
+                    disabled={isSubmitting}
+                    className="px-6 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition-colors cursor-pointer flex items-center gap-2"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Create Trip &amp; Dispatch</span>
+                    <span>{isSubmitting ? "Creating..." : "Create Trip & Dispatch"}</span>
                   </button>
                 )}
               </div>

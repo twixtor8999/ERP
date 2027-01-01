@@ -387,6 +387,11 @@ export async function createTrip(payload: {
   return res.data;
 }
 
+export async function deleteTrip(tripId: string): Promise<{ success: boolean; deleted_id?: string }> {
+  const res = await apiClient.delete(`/api/v1/admin/trips/${encodeURIComponent(tripId)}`);
+  return res.data;
+}
+
 // ─── SETTLEMENTS ─────────────────────────────────────────────────────────────
 export interface ApiSettlement {
   id: string;

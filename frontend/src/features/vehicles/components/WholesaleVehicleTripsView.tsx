@@ -6,6 +6,7 @@ import {
   Plus,
   Download,
   AlertTriangle,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/auth.store";
@@ -16,6 +17,7 @@ import {
   getStoredTrips,
   saveStoredTrips,
   loadTripsFromApi,
+  deleteTripInApi,
   type VehicleTripRecord,
 } from "../data/mockVehicles";
 import { WholesaleVehicleTripDetailEditView } from "./WholesaleVehicleTripDetailEditView";
@@ -61,6 +63,8 @@ export function WholesaleVehicleTripsView() {
 
   // Sync trips from Railway backend + storage when trips are created, updated, or branch changes
   useEffect(() => {
+    setTrips([]);
+    setInProgressAlert(null);
     refreshTrips();
     const handleTripsUpdated = () => {
       refreshTrips();
@@ -74,6 +78,23 @@ export function WholesaleVehicleTripsView() {
       window.removeEventListener("storage", handleTripsUpdated);
     };
   }, [activeBranchId]);
+
+  const handleDeleteTrip = async (trip: VehicleTripRecord) => {
+    if (!window.confirm(`Delete vehicle trip for ${trip.vehNo} (${trip.date})? This cannot be undone.`)) {
+      return;
+    }
+    try {
+      await deleteTripInApi(trip.id);
+      setTrips((prev) => {
+        const next = prev.filter((item) => String(item.id) !== String(trip.id));
+        saveStoredTrips(next);
+        return next;
+      });
+      toast.success(`Deleted trip for ${trip.vehNo} (${trip.date})`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Failed to delete vehicle trip");
+    }
+  };
 
   const filteredTrips = useMemo(() => {
     return trips.filter((t) => {
@@ -437,6 +458,17 @@ export function WholesaleVehicleTripsView() {
                         >
                           {t.status === "closed" ? "View" : "Details"}
                         </button>
+                        {canTripsEdit && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTrip(t)}
+                            title="Delete trip"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 rounded-full transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

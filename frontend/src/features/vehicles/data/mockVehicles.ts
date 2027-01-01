@@ -560,7 +560,7 @@ export function saveStoredDieselRates(list: DieselRateRecord[]): void {
 }
 
 // ─── API-FIRST LOADERS ────────────────────────────────────────────────────────
-import { fetchVehicles as _fetchVehicles, fetchTrips as _fetchTrips, createTrip as _createTrip } from "@/lib/api/apiService";
+import { fetchVehicles as _fetchVehicles, fetchTrips as _fetchTrips, createTrip as _createTrip, deleteTrip as _deleteTrip } from "@/lib/api/apiService";
 
 export async function loadVehiclesFromApi(): Promise<VehicleRecord[]> {
   const apiData = await _fetchVehicles();
@@ -638,33 +638,28 @@ export async function loadTripsFromApi(): Promise<{ trips: VehicleTripRecord[]; 
         : [],
     };
   });
-  const existingLocal = getStoredTrips();
-  const seenIds = new Set(mapped.map((m: VehicleTripRecord) => String(m.id || m.vehNo + m.date)));
-  const merged = [
-    ...existingLocal.filter((l) => !seenIds.has(String(l.id || l.vehNo + l.date))),
-    ...mapped,
-  ];
-  const finalTrips = merged.length > 0 ? merged : INITIAL_TRIPS;
-  saveStoredTrips(finalTrips);
-  return { trips: finalTrips, inProgressAlert };
+  saveStoredTrips(mapped);
+  return { trips: mapped, inProgressAlert };
 }
 
 export async function createTripInApi(trip: VehicleTripRecord): Promise<VehicleTripRecord> {
-  try {
-    const res = await _createTrip({
-      vehicle_id: String(trip.vehId || trip.vehNo),
-      route_name: trip.vehNo,
-      trip_date: trip.date,
-      start_odometer: trip.startKm,
-      stops: trip.orders.map((o) => ({
-        customer_name: o.custName || "Customer",
-        invoice_number: o.no,
-        amount_to_collect: o.amount,
-      })),
-    });
-    if (res?.id) {
-      return { ...trip, id: res.id as unknown as number };
-    }
-  } catch { /* fallback to local */ }
+  const res = await _createTrip({
+    vehicle_id: String(trip.vehId || trip.vehNo),
+    route_name: trip.vehNo,
+    trip_date: trip.date,
+    start_odometer: trip.startKm,
+    stops: trip.orders.map((o) => ({
+      customer_name: o.custName || "Customer",
+      invoice_number: o.no,
+      amount_to_collect: o.amount,
+    })),
+  });
+  if (res?.id) {
+    return { ...trip, id: res.id as unknown as number };
+  }
   return trip;
+}
+
+export async function deleteTripInApi(tripId: string | number): Promise<void> {
+  await _deleteTrip(String(tripId));
 }

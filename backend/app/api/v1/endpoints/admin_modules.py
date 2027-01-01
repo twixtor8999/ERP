@@ -8518,17 +8518,16 @@ def list_admin_trips(
             "stops": stops_data,
         })
 
-    # Check for unclosed prior trips for warning header
+    # Check for unclosed prior trips (branch-scoped) for warning header
     now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
     today_ist_date = now_ist.date()
-    open_prior_trips = db.scalars(
-        select(DeliveryTrip)
-        .where(
-            DeliveryTrip.organization_id == org_id,
-            DeliveryTrip.status != "COMPLETED",
-            DeliveryTrip.trip_date < today_ist_date,
-        )
-    ).all()
+    prior_stmt = select(DeliveryTrip).where(
+        DeliveryTrip.organization_id == org_id,
+        DeliveryTrip.status != "COMPLETED",
+        DeliveryTrip.trip_date < today_ist_date,
+    )
+    prior_stmt = _apply_branch_filter(prior_stmt, DeliveryTrip, eff_branch_id, allowed_branches)
+    open_prior_trips = db.scalars(prior_stmt).all()
     prior_unclosed_list = [
         f"{vehicles_map.get(t.vehicle_id, 'Vehicle').split(' ')[0]} ({t.trip_date.isoformat()})"
         for t in open_prior_trips
@@ -8558,10 +8557,24 @@ def create_admin_trip(
         first_b = db.scalar(select(Branch).where(Branch.organization_id == org_id))
         target_branch = first_b.id if first_b else str(uuid.uuid4())
 
-    count = db.scalar(select(func.count(DeliveryTrip.id)).where(DeliveryTrip.organization_id == org_id)) or 0
-    trip_num = f"TRIP-{datetime.now(UTC).strftime('%y%m%d')}-{count + 1:03d}"
+    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    t_date = date.fromisoformat(payload.trip_date) if payload.trip_date else now_ist.date()
 
-    t_date = date.fromisoformat(payload.trip_date) if payload.trip_date else datetime.now(UTC).date()
+    existing_trip = db.scalar(
+        select(DeliveryTrip).where(
+            DeliveryTrip.organization_id == org_id,
+            DeliveryTrip.branch_id == target_branch,
+            DeliveryTrip.vehicle_id == payload.vehicle_id,
+            DeliveryTrip.trip_date == t_date,
+        )
+    )
+    if existing_trip:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A trip ({existing_trip.trip_number}) already exists for this vehicle on {t_date.isoformat()} in this store.",
+        )
+
+    trip_num = f"TRIP-{t_date.strftime('%y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
     total_cod = sum(s.amount_to_collect for s in payload.stops)
 
     trip = DeliveryTrip(
@@ -8628,7 +8641,28 @@ def create_admin_trip(
                     )
 
     db.commit()
-    return {"message": "Delivery trip created", "trip_id": trip.id, "trip_number": trip_num}
+    return {"message": "Delivery trip created", "id": trip.id, "trip_id": trip.id, "trip_number": trip_num}
+
+
+@router.delete("/trips/{trip_id}", dependencies=[Depends(require_admin_user)])
+def delete_admin_trip(
+    trip_id: str,
+    x_branch_id: str | None = Header(None, alias="X-Branch-ID"),
+    current_user: AuthContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a vehicle trip and its stops within the caller's branch scope (orders remain untouched)."""
+    org_id = current_user.organization_id
+    eff_branch_id, allowed_branches = _resolve_inventory_branch_scope(current_user, None, x_branch_id)
+    trip = _get_org_trip(db, trip_id, org_id)
+    if eff_branch_id and trip.branch_id and trip.branch_id != eff_branch_id:
+        raise HTTPException(status_code=403, detail="Cannot delete a trip belonging to another branch")
+    if allowed_branches is not None and trip.branch_id and trip.branch_id not in allowed_branches:
+        raise HTTPException(status_code=403, detail="Access denied to trip branch")
+    db.execute(delete(DeliveryTripStop).where(DeliveryTripStop.trip_id == trip.id))
+    db.delete(trip)
+    db.commit()
+    return {"success": True, "deleted_id": trip_id}
 
 
 @router.post("/trips/{trip_id}/dispatch", dependencies=[Depends(require_admin_user)])
@@ -11818,87 +11852,9 @@ def update_crm_order_stage(
                     func.upper(func.replace(Vehicle.vehicle_number, " ", "")) == v_no_norm,
                 )
             )
-            if veh_obj and not is_rollback_to_dispatch:
-                unclosed_prior_trip = db.scalar(
-                    select(DeliveryTrip).where(
-                        DeliveryTrip.organization_id == org_id,
-                        DeliveryTrip.vehicle_id == veh_obj.id,
-                        DeliveryTrip.status != "COMPLETED",
-                        DeliveryTrip.trip_date < today_ist_date,
-                    )
-                )
-                if unclosed_prior_trip:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"Trip in Progress: {v_no} ({unclosed_prior_trip.trip_date.isoformat()}). "
-                            "Close this trip to bill this vehicle again."
-                        )
-                    )
-
             order.status = "DISPATCHED"
             order.dispatched_at = order.dispatched_at or now_utc
             finalize_order_reservations_to_sales(db=db, org_id=org_id, order=order, actor_id=current_user.user_id)
-
-            # Auto-create or update today's DeliveryTrip + DeliveryTripStop for the assigned vehicle
-            if veh_obj:
-                trip = db.scalar(
-                    select(DeliveryTrip).where(
-                        DeliveryTrip.organization_id == org_id,
-                        DeliveryTrip.vehicle_id == veh_obj.id,
-                        DeliveryTrip.trip_date == today_ist_date,
-                        DeliveryTrip.status != "COMPLETED",
-                    )
-                )
-                if not trip:
-                    trip_num = f"TRIP-{today_ist_date.strftime('%y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
-                    trip = DeliveryTrip(
-                        id=str(uuid.uuid4()),
-                        organization_id=org_id,
-                        branch_id=order.branch_id,
-                        trip_number=trip_num,
-                        vehicle_id=veh_obj.id,
-                        driver_id=None,
-                        trip_date=today_ist_date,
-                        route_name=(order.shipping_city or "Bijapur")[:100],
-                        status="IN_TRANSIT",
-                        total_stops=0,
-                        total_invoice_amount=Decimal("0.00"),
-                        cod_to_collect=Decimal("0.00"),
-                        cod_collected=Decimal("0.00"),
-                        fuel_expense=Decimal("0.00"),
-                        toll_expense=Decimal("0.00"),
-                        driver_allowance=Decimal("0.00"),
-                    )
-                    db.add(trip)
-                    db.flush()
-
-                inv_ref = db.scalar(select(Invoice.invoice_number).where(Invoice.order_id == order.id)) or order.order_number
-                existing_stop = db.scalar(
-                    select(DeliveryTripStop.id).where(
-                        DeliveryTripStop.trip_id == trip.id,
-                        DeliveryTripStop.invoice_number == inv_ref,
-                    )
-                )
-                if not existing_stop:
-                    ord_amt = order.total_amount or Decimal("0.00")
-                    db.add(
-                        DeliveryTripStop(
-                            id=str(uuid.uuid4()),
-                            trip_id=trip.id,
-                            customer_id=order.customer_id,
-                            customer_name=(order.shipping_recipient_name or "Customer")[:200],
-                            customer_phone=(order.shipping_phone or "0000000000")[:50],
-                            delivery_address=(order.shipping_address_line1 or order.shipping_city or "Bijapur"),
-                            invoice_number=inv_ref,
-                            amount_to_collect=ord_amt,
-                            amount_collected=Decimal("0.00"),
-                            status="PENDING",
-                        )
-                    )
-                    trip.total_stops = int(trip.total_stops or 0) + 1
-                    trip.total_invoice_amount = (trip.total_invoice_amount or Decimal("0.00")) + ord_amt
-                    trip.cod_to_collect = (trip.cod_to_collect or Decimal("0.00")) + ord_amt
         elif stage == "delivery":
             order.status = "OUT_FOR_DELIVERY"
             order.dispatched_at = order.dispatched_at or now_utc
